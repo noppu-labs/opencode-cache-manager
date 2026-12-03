@@ -50,7 +50,7 @@ src/
 │   ├── debug.ts               # debug option: default filename, ~/ prefix, excerpt and field caps, file mode, instance ID length
 │   ├── keepalive.ts           # TTL_MS, PING_OFFSET_MS, HIT_RATIO, PING_PROMPT, ...
 │   ├── savings.ts             # savings ledger: price multipliers per token kind and TTL, models.dev and catalog timeouts
-│   ├── openai.ts              # /chat/completions and /responses suffixes, Claude-model and GPT-5.6+ regexes, OpenAI TTL per mode, finish-reason map
+│   ├── openai.ts              # /chat/completions and /responses suffixes, Claude-model and GPT-5.6+ regexes, OpenAI TTL per mode, finish-reason map, WebSocket event names, cache-field rejection pattern
 │   ├── sse.ts                 # SSE_DATA_PREFIX
 │   └── units.ts               # time units, THOUSAND, MILLION, PERCENT
 ├── models/
@@ -87,7 +87,7 @@ src/
 │   ├── openai-breakpoints.ts  # stripBreakpoints: prompt_cache_breakpoint removal on both OpenAI wires
 │   ├── openai-responses-cache.ts # openai-responses input walking: breakpoint targets on messages and tool output
 │   ├── profiles/              # one CacheProfile per provider: anthropic.ts, openai.ts, implicit.ts; index.ts maps profile ID -> profile
-│   ├── classify.ts            # wire + cache profile (anthropic/openai/implicit) classification on all three wires (Messages-wire requests from non-Anthropic provider IDs are classified by model), Anthropic endpoint detection, request routing (routeRequest, shouldInject)
+│   ├── classify.ts            # wire + cache profile (anthropic/openai/implicit) classification on all three wires (Messages-wire requests from non-Anthropic provider IDs are classified by model), Anthropic endpoint detection, request routing (routeRequest, shouldInject), socket turn classification (classifySocketTurn)
 │   ├── model-patterns.ts      # matchProfilePatterns: first pattern matching <providerID>/<id> gives the profile
 │   ├── profile-store.ts       # profiles learned from responses, kept in memory and plugin storage
 │   ├── ping-alignment.ts      # aligning a ping's messages (or Responses input) with the last primary request; holes keep the ping's own item
@@ -99,7 +99,7 @@ src/
 │   ├── response-observer.ts   # observeResponseUsage: response tee that feeds a ResponseParsers set
 │   ├── usage.ts               # Anthropic usage/SSE parsing and response model identity (ANTHROPIC_PARSERS), shared helpers: contextTokens, hasCacheActivity, grantedTtl
 │   ├── usage-openai.ts        # openai-chat usage, finish reason and model identity parsing (OPENAI_PARSERS)
-│   └── usage-responses.ts     # openai-responses usage, status and model parsing (RESPONSES_PARSERS)
+│   └── usage-responses.ts     # openai-responses usage, status and model parsing (RESPONSES_PARSERS), and of one socket event (observeResponsesEvent)
 ├── ui/
 │   ├── command.ts             # TUI /cache-manager runner (typed arguments, toasts)
 │   ├── picker.ts              # Session/Global picker

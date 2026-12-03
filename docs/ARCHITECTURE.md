@@ -56,7 +56,7 @@ OpenCode's built-in `openai` provider sends primary turns over a WebSocket by de
 2. `experimental.ws.send` (`src/middleware/ws-send.ts`) sees each frame the host sends. A `response.create` frame is the Responses create body, so the turn is classified by the same rules as on HTTP. The mode is the handshake's, else the session's effective setting. For a GPT-5.6+ turn the frame gets the breakpoints of that mode (`src/services/socket-frame.ts`). A full frame is rewritten exactly as an HTTP request. A continuation frame (`previous_response_id`) carries only the new items: in `hybrid` it gets nothing, since the prefix breakpoint from the full frame is already in the server-side chain; in `1h` its last input text gets the 12h breakpoint; in `5m` nothing changes. `prompt_cache_options` is never added. The frame is written back only if it changed. The hook then tells the keepalive engine a turn went out.
 3. `experimental.ws.receive` (`src/middleware/ws-receive.ts`) reads each server event and never changes it. It counts a turn's output items. On `response.completed` or `response.incomplete` it parses the usage and the model the response names, learns the profile from that model and reports the usage to the engine. On `error` or `response.failed` it reports a failed turn.
 
-With `openaiCompatible` off, the send and receive hooks do nothing; the handshake hook still removes `x-cache-ttl`. Every hook swallows its own errors, and a frame that fails to parse or rewrite goes out as the host built it.
+With `openaiCompatible` off, the send and receive hooks do nothing and the provider transform changes nothing, so `websocket: false` has no effect; the handshake hook still removes `x-cache-ttl`. Every hook swallows its own errors, and a frame that fails to parse or rewrite goes out as the host built it.
 
 If OpenAI rejects a frame over the cache fields (an `error` or `response.failed` whose message names `prompt_cache_breakpoint` or `prompt_cache_options`) on a turn the plugin rewrote, that turn fails once. The plugin then stops adding breakpoints to socket frames until OpenCode restarts (or reloads the plugin), and writes one warning to the console. Usage, the sidebar and keepalive keep working, and HTTP turns are unaffected.
 
@@ -83,7 +83,7 @@ Settings are layered: built-in defaults, plugin options, a stored global value, 
 
 Every change is validated, stored, applied to the keepalive schedule and announced with a `settings.updated` event.
 
-`websocket` is global only: the picker shows it in the Global section only, a typed `/cache-manager websocket on|off` writes the global layer, and `setSession` rejects a patch that holds it. When it changes, the server part re-reads the stored global settings and calls `ctx.provider.reload()`. That re-runs the plugin's provider transform (`src/server.ts`, `src/services/transport.ts`): with `websocket` off, every provider whose `settings.transport` is `"websocket"` and that has a model the `openai` profile manages, by name or by a `cacheProfiles` entry, is switched to `"http"`. Learned profiles don't count. With `websocket` on, the transform changes nothing, so the next turn uses the socket again. The switch applies to running sessions from their next turn, with no restart. An agent whose own `request.settings` set `"transport": "websocket"` keeps the socket.
+`websocket` is global only: the picker shows it in the Global section only, a typed `/cache-manager websocket on|off` writes the global layer, and `setSession` rejects a patch that holds it. When it changes, the server part re-reads the stored global settings and calls `ctx.provider.reload()`. That re-runs the plugin's provider transform (`src/server.ts`, `src/services/transport.ts`): with `websocket` off, every provider whose `settings.transport` is `"websocket"` and that has a model the `openai` profile manages, by name or by a `cacheProfiles` entry, is switched to `"http"`. Learned profiles don't count. With `websocket` on, or with `openaiCompatible` off, the transform changes nothing, so the next turn uses the socket again. The switch applies to running sessions from their next turn, with no restart. An agent whose own `request.settings` set `"transport": "websocket"` keeps the socket.
 
 OpenCode runs one plugin instance per directory, and each instance keeps the global settings it loaded. The TUI sends every global change (any field, not only `websocket`) to the instance serving the current session, or to the default instance outside a session (`src/ui/located-rpc.ts`). Instances in other directories pick it up on their next reload or restart.
 
@@ -159,7 +159,7 @@ From a response or a socket event it reads the usage block, the stop or finish r
 
 ### Provider transport
 
-With `websocket` off, the plugin's `ctx.provider.transform` sets `settings.transport` to `"http"` on providers that use the WebSocket and have a GPT-5.6+ model it manages (see [Changing settings](#changing-settings)). It changes no other provider setting and never sets `"websocket"`.
+With `websocket` off and `openaiCompatible` on, the plugin's `ctx.provider.transform` sets `settings.transport` to `"http"` on providers that use the WebSocket and have a model the `openai` profile manages (see [Changing settings](#changing-settings)). It changes no other provider setting and never sets `"websocket"`.
 
 ### Plugin storage
 

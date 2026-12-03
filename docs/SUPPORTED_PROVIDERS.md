@@ -63,7 +63,7 @@ Checked against OpenAI on OpenCode 2.4.4 with `gpt-5.6-luna` (December 2026):
 
 `gpt-6-luna` behaved the same way.
 
-The WebSocket setting is the way back to HTTP if socket support misbehaves. Turn it off in the picker's Global section, with `/cache-manager websocket off`, or with `"websocket": false` in the plugin options. The plugin then sets `"transport": "http"` on every provider that uses the WebSocket and has a GPT-5.6+ model it manages (by name or by a `cacheProfiles` entry), from the next turn and without a restart. Other providers, such as xAI's, keep their socket. Turning it back on returns those providers to the socket.
+The WebSocket setting is the way back to HTTP if socket support misbehaves. Turn it off in the picker's Global section, with `/cache-manager websocket off`, or with `"websocket": false` in the plugin options. The plugin then sets `"transport": "http"` on every provider that uses the WebSocket and has a model the `openai` profile manages (a GPT-5.6+ name or an `"openai"` entry in `cacheProfiles`), from the next turn and without a restart. With `openaiCompatible` off the setting has no effect. Other providers, such as xAI's, keep their socket. Turning it back on returns those providers to the socket.
 
 Known limitations:
 
