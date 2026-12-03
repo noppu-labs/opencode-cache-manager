@@ -1090,6 +1090,138 @@ describe('keepalive wiring', () => {
     expect(lastSnapshot(host)).toMatchObject({ ttl: '1h', contextTokens: 60_010 });
   });
 
+  describe('pings answered locally', () => {
+    const ONE_HOUR = 3_600_000;
+    const pingBody = () => ({
+      ...sampleBody(),
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'earlier' }] },
+        { role: 'user', content: [{ type: 'text', text: PING_PROMPT }] },
+      ],
+    });
+
+    /**
+     * A generate stand-in for a host from 2.4.4 on: the HTTP request is built `delay` ms after the ping fired, and a
+     * response a request hook set is passed to the response hook instead of a provider's.
+     */
+    function answeringGenerate(host: MockCtx, delay: number, stripHeaders = false) {
+      const answered: Response[] = [];
+      host.generate.mockImplementation(async (input: any) => {
+        jest.setSystemTime(Date.now() + delay);
+        const model = { providerID: 'anthropic', id: 'claude-sonnet-5-5' };
+        const request = new Request('https://api.anthropic.com/v1/messages', {
+          body: JSON.stringify(pingBody()),
+          headers: { 'content-type': 'application/json' },
+          method: 'POST',
+        });
+        const requestEvt: Record<string, unknown> = {
+          kind: 'generate',
+          model,
+          request,
+          response: undefined,
+          sessionID: input.sessionID,
+        };
+        await host.hook()(requestEvt);
+        const response =
+          (requestEvt.response as Response | undefined) ?? Response.json({ usage: READ_HIT });
+        if (requestEvt.response !== undefined) answered.push(response);
+        const seen = stripHeaders
+          ? new Response(response.body, { status: response.status })
+          : response;
+        await host.responseHook()({ ...requestEvt, response: seen });
+        return {};
+      });
+      return answered;
+    }
+
+    test('a ping whose request is built within the expiry margin is answered and ends keepalive', async () => {
+      const host = await start();
+      await roundTrip(host);
+      await flush();
+      const answered = answeringGenerate(host, ONE_HOUR - FIFTY_MIN - 14_000);
+
+      jest.advanceTimersByTime(FIFTY_MIN);
+      await flush();
+
+      expect(host.generate).toHaveBeenCalledTimes(1);
+      expect(answered).toHaveLength(1);
+      expect(lastSnapshot(host)).toMatchObject({
+        lastPing: null,
+        nextPingAt: null,
+        pingsUsed: 0,
+        skipReason: 'too-late',
+      });
+      jest.advanceTimersByTime(TEN_HOURS);
+      await flush();
+      expect(host.generate).toHaveBeenCalledTimes(1);
+    });
+
+    test('a late ping whose answer another plugin rebuilt without headers still ends keepalive', async () => {
+      const host = await start();
+      await roundTrip(host);
+      await flush();
+      const answered = answeringGenerate(host, ONE_HOUR - FIFTY_MIN - 14_000, true);
+
+      jest.advanceTimersByTime(FIFTY_MIN);
+      await flush();
+
+      expect(answered).toHaveLength(1);
+      expect(lastSnapshot(host)).toMatchObject({
+        lastPing: null,
+        nextPingAt: null,
+        pingsUsed: 0,
+        skipReason: 'too-late',
+      });
+    });
+
+    test('a ping an earlier plugin answers is not judged, and counts as failed once its call settles', async () => {
+      const host = await start();
+      await roundTrip(host);
+      await flush();
+      host.generate.mockImplementation(async (input: any) => {
+        const request = new Request('https://api.anthropic.com/v1/messages', {
+          body: JSON.stringify(pingBody()),
+          headers: { 'content-type': 'application/json' },
+          method: 'POST',
+        });
+        // The earlier plugin's hook ran first and answered with a canned hit.
+        const requestEvt: Record<string, unknown> = {
+          kind: 'generate',
+          model: { providerID: 'anthropic', id: 'claude-sonnet-5-5' },
+          request,
+          response: Response.json({ usage: READ_HIT }),
+          sessionID: input.sessionID,
+        };
+        await host.hook()(requestEvt);
+        await host.responseHook()({ ...requestEvt });
+        return {};
+      });
+
+      jest.advanceTimersByTime(FIFTY_MIN);
+      await flush();
+
+      expect(host.generate).toHaveBeenCalledTimes(1);
+      expect(lastSnapshot(host)).toMatchObject({
+        lastPing: 'failed',
+        lastRequestAt: T0,
+        pingsUsed: 1,
+      });
+    });
+
+    test('a ping built on time is sent and hits', async () => {
+      const host = await start();
+      await roundTrip(host);
+      await flush();
+      const answered = answeringGenerate(host, 1000);
+
+      jest.advanceTimersByTime(FIFTY_MIN);
+      await flush();
+
+      expect(answered).toHaveLength(0);
+      expect(lastSnapshot(host)).toMatchObject({ lastPing: 'hit', pingsUsed: 1 });
+    });
+  });
+
   describe('plugin reloads', () => {
     const RELOAD_AFTER = 300_000;
     const GONE_PID = 2_147_483_646;

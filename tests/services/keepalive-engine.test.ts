@@ -9,7 +9,7 @@ import {
 } from '../../src/constants/keepalive.ts';
 import { SAVINGS_EXPIRY_MARGIN_MS } from '../../src/constants/savings.ts';
 import type { CacheUsage, ModelRef, Ttl } from '../../src/models/cache.ts';
-import type { KeepaliveSnapshot, RequestKind } from '../../src/models/keepalive.ts';
+import type { KeepaliveSnapshot, PingSkip, RequestKind } from '../../src/models/keepalive.ts';
 import type { SavingsReadout } from '../../src/models/savings.ts';
 import { type EngineDeps, KeepaliveEngine } from '../../src/services/keepalive-engine.ts';
 import { LedgerStore } from '../../src/services/ledger-store.ts';
@@ -104,7 +104,28 @@ type Behavior =
   | { kind: 'notok-then-reject' }
   | { kind: 'silent' }
   | { kind: 'hold' }
-  | { kind: 'respond-then-hold' };
+  | { kind: 'respond-then-hold' }
+  /**
+   * The host builds the ping's HTTP request: `before` runs first (time passing, a real request), then the request hook
+   * asks for a verdict. A skipped ping is answered locally (`afterVerdict` runs before the response hook reports it);
+   * otherwise it is sent and hits.
+   */
+  | {
+      kind: 'check';
+      before?: () => void | Promise<void>;
+      afterVerdict?: () => void | Promise<void>;
+    }
+  /**
+   * The first attempt fails; after `gapMs` the host sends the same call again, `between` runs, and `retry` answers it.
+   * `pingPrompt: false` makes the second request another caller's `generate` rather than the host's retry.
+   */
+  | {
+      kind: 'host-retry';
+      gapMs: number;
+      retry: { usage?: CacheUsage; ok: boolean };
+      between?: () => void;
+      pingPrompt?: boolean;
+    };
 
 function harness(
   options: {
@@ -122,6 +143,7 @@ function harness(
   const changes: KeepaliveSnapshot[] = [];
   const queue: Behavior[] = [];
   const held: (() => void)[] = [];
+  const verdicts: (PingSkip | null)[] = [];
   let isChildCalls = 0;
   let isChildResult = options.child ?? false;
   let isChildFails = false;
@@ -162,7 +184,10 @@ function harness(
   async function ping(sessionID: string): Promise<void> {
     pings.push({ sessionID, at: clock });
     const behavior: Behavior = queue.shift() ?? { kind: 'respond' };
-    engine.requestSent(sessionID, { requestedTtl: requested, isPing: true });
+    const sent = () =>
+      engine.requestSent(sessionID, { requestedTtl: requested, isPing: true, pingPrompt: true });
+    // A checked ping's request reaches the engine only once the verdict lets it go out.
+    if (behavior.kind !== 'check') sent();
     switch (behavior.kind) {
       case 'reject': {
         throw new Error('network');
@@ -188,6 +213,46 @@ function harness(
           kind: 'generate',
         });
         await new Promise<void>((resolve) => held.push(resolve));
+        return;
+      }
+      case 'check': {
+        await behavior.before?.();
+        const verdict = engine.pingVerdict(sessionID);
+        verdicts.push(verdict);
+        if (verdict) {
+          await behavior.afterVerdict?.();
+          engine.pingSkipped(sessionID, verdict);
+          return;
+        }
+        sent();
+        await engine.responseObserved(sessionID, {
+          usage: hit,
+          ok: true,
+          isPing: true,
+          kind: 'generate',
+        });
+        return;
+      }
+      case 'host-retry': {
+        await engine.responseObserved(sessionID, {
+          usage: undefined,
+          ok: false,
+          isPing: true,
+          kind: 'generate',
+        });
+        clock += behavior.gapMs;
+        engine.requestSent(sessionID, {
+          requestedTtl: requested,
+          isPing: true,
+          pingPrompt: behavior.pingPrompt ?? true,
+        });
+        behavior.between?.();
+        await engine.responseObserved(sessionID, {
+          usage: behavior.retry.usage,
+          ok: behavior.retry.ok,
+          isPing: true,
+          kind: 'generate',
+        });
         return;
       }
       case 'notok-then-reject': {
@@ -235,6 +300,11 @@ function harness(
     changes,
     queue,
     held,
+    verdicts,
+    /** Moves the clock without running timers, as time passing inside a host call. */
+    pass(ms: number) {
+      clock += ms;
+    },
     get clock() {
       return clock;
     },
@@ -764,6 +834,271 @@ describe('keepalive engine: ping outcomes', () => {
     await h.advance(5 * 60 * MIN);
     expect(h.pings).toHaveLength(2);
   });
+
+  test('a host retry that hits after a failed ping attempt confirms the cache and cancels the engine retry', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    let retrySentAt = 0;
+    h.queue.push({
+      kind: 'host-retry',
+      gapMs: 2000,
+      retry: { usage: hit, ok: true },
+      between: () => {
+        retrySentAt = h.clock;
+      },
+    });
+    await h.advance(PING_OFFSET_MS['5m']);
+    expect(retrySentAt).toBe(PING_OFFSET_MS['5m'] + 2000);
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      lastPing: 'hit',
+      lastRequestAt: retrySentAt,
+      expiresAt: retrySentAt + TTL_MS['5m'],
+      nextPingAt: retrySentAt + PING_OFFSET_MS['5m'],
+      pingsUsed: 1,
+    });
+    await h.advance(RETRY_DELAY_MS);
+    expect(h.pings).toHaveLength(1);
+    expect(h.ledger.calls.filter(([name]) => name === 'pingCharged')).toHaveLength(1);
+  });
+
+  test('a host retry that also fails keeps the engine retry', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    h.queue.push({ kind: 'host-retry', gapMs: 2000, retry: { usage: undefined, ok: false } });
+    await h.advance(PING_OFFSET_MS['5m']);
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      lastPing: 'failed',
+      lastRequestAt: 0,
+      nextPingAt: PING_OFFSET_MS['5m'] + RETRY_DELAY_MS,
+    });
+    await h.advance(RETRY_DELAY_MS);
+    expect(h.pings.map((p) => p.at)).toEqual([
+      PING_OFFSET_MS['5m'],
+      PING_OFFSET_MS['5m'] + RETRY_DELAY_MS,
+    ]);
+    expect(h.engine.snapshot('s1')).toMatchObject({ lastPing: 'hit', pingsUsed: 2 });
+  });
+
+  test('a host retry hit after a new session turn does not move the new anchor', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    let turnAt = 0;
+    h.queue.push({
+      kind: 'host-retry',
+      gapMs: 2000,
+      retry: { usage: hit, ok: true },
+      between: () => {
+        h.pass(1000);
+        turnAt = h.clock;
+        h.engine.requestSent('s1', { requestedTtl: '5m', isPing: false, kind: 'primary' });
+      },
+    });
+    await h.advance(PING_OFFSET_MS['5m']);
+    expect(turnAt).toBe(PING_OFFSET_MS['5m'] + 3000);
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      lastPing: null,
+      lastRequestAt: turnAt,
+      pingsUsed: 0,
+    });
+  });
+
+  test("another caller's generate after a failed ping attempt is not taken for the host's retry", async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    h.queue.push({
+      kind: 'host-retry',
+      gapMs: 2000,
+      pingPrompt: false,
+      retry: { usage: miss, ok: true },
+    });
+    await h.advance(PING_OFFSET_MS['5m']);
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      lastPing: 'failed',
+      lastRequestAt: 0,
+      nextPingAt: PING_OFFSET_MS['5m'] + RETRY_DELAY_MS,
+      skipReason: null,
+    });
+    await h.advance(RETRY_DELAY_MS);
+    expect(h.pings).toHaveLength(2);
+    expect(h.engine.snapshot('s1')).toMatchObject({ lastPing: 'hit', pingsUsed: 2 });
+  });
+});
+
+describe('keepalive engine: pings answered locally', () => {
+  test('a ping built on time and not overtaken is sent', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    h.queue.push({ kind: 'check' });
+    await h.advance(PING_OFFSET_MS['5m']);
+    expect(h.verdicts).toEqual([null]);
+    expect(h.engine.snapshot('s1')).toMatchObject({ lastPing: 'hit', pingsUsed: 1 });
+  });
+
+  test('a ping whose request is built past the expiry margin is skipped as too late', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    const expiresAt = TTL_MS['5m'];
+    h.queue.push({
+      kind: 'check',
+      before: () => {
+        h.pass(expiresAt - EXPIRY_MARGIN_MS + 1 - h.clock);
+      },
+    });
+    await h.advance(PING_OFFSET_MS['5m']);
+    expect(h.verdicts).toEqual(['too-late']);
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      lastPing: null,
+      nextPingAt: null,
+      // Nothing reached the provider, so the ping is not counted.
+      pingsUsed: 0,
+      skipReason: 'too-late',
+    });
+    expect(h.ledger.calls.filter(([name]) => name === 'pingCharged')).toEqual([]);
+    expect(h.timerCount).toBe(0);
+    await h.advance(10 * MIN);
+    expect(h.pings).toHaveLength(1);
+  });
+
+  test('the expiry margin itself is still on time', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    h.queue.push({
+      kind: 'check',
+      before: () => {
+        h.pass(TTL_MS['5m'] - EXPIRY_MARGIN_MS - h.clock);
+      },
+    });
+    await h.advance(PING_OFFSET_MS['5m']);
+    expect(h.verdicts).toEqual([null]);
+  });
+
+  test('a host retry of a failed ping that would land too late is skipped and not retried again', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    h.queue.push({
+      kind: 'check',
+      before: async () => {
+        // The first attempt is answered 529, then the host waits before its own retry.
+        h.engine.requestSent('s1', { requestedTtl: '5m', isPing: true, pingPrompt: true });
+        await h.engine.responseObserved('s1', {
+          usage: undefined,
+          ok: false,
+          isPing: true,
+          kind: 'generate',
+        });
+        h.pass(TTL_MS['5m'] - h.clock);
+      },
+    });
+    await h.advance(PING_OFFSET_MS['5m']);
+    expect(h.verdicts).toEqual(['too-late']);
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      lastPing: 'failed',
+      nextPingAt: null,
+      // The first attempt was sent, so it still counts.
+      pingsUsed: 1,
+      skipReason: 'too-late',
+    });
+    expect(h.timerCount).toBe(0);
+    await h.advance(10 * MIN);
+    expect(h.pings).toHaveLength(1);
+  });
+
+  test('a late retry of an attempt that was sent but never answered is not refunded', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    h.queue.push({
+      kind: 'check',
+      before: () => {
+        // The first attempt went out and failed in transport, so no response reached the hook.
+        h.engine.requestSent('s1', { requestedTtl: '5m', isPing: true, pingPrompt: true });
+        h.pass(TTL_MS['5m'] - h.clock);
+      },
+    });
+    await h.advance(PING_OFFSET_MS['5m']);
+    expect(h.verdicts).toEqual(['too-late']);
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      nextPingAt: null,
+      pingsUsed: 1,
+      skipReason: 'too-late',
+    });
+  });
+
+  test('a session turn between the verdict and the skip report keeps its schedule', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    let turnAt = 0;
+    h.queue.push({
+      kind: 'check',
+      before: () => {
+        h.pass(TTL_MS['5m'] - EXPIRY_MARGIN_MS + 1 - h.clock);
+      },
+      afterVerdict: async () => {
+        turnAt = h.clock;
+        await h.request('s1', { ...write5m, cacheReadTokens: 80_100 }, '5m');
+      },
+    });
+    await h.advance(PING_OFFSET_MS['5m']);
+    await h.flush();
+    expect(h.verdicts).toEqual(['too-late']);
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      lastRequestAt: turnAt,
+      nextPingAt: turnAt + PING_OFFSET_MS['5m'],
+      skipReason: null,
+    });
+    expect(h.timerCount).toBe(1);
+  });
+
+  test('a ping overtaken by a session turn is skipped and the turn keeps its schedule', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    h.queue.push({
+      kind: 'check',
+      before: () => {
+        h.engine.requestSent('s1', { requestedTtl: '5m', isPing: false, kind: 'primary' });
+      },
+    });
+    await h.advance(PING_OFFSET_MS['5m']);
+    expect(h.verdicts).toEqual(['overtaken']);
+    const turnAt = h.clock;
+    await h.engine.responseObserved('s1', {
+      usage: { ...write5m, cacheReadTokens: 80_100 },
+      ok: true,
+      isPing: false,
+      kind: 'primary',
+    });
+    await h.flush();
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      lastPing: null,
+      pingsUsed: 0,
+      skipReason: null,
+      nextPingAt: turnAt + PING_OFFSET_MS['5m'],
+    });
+    await h.advance(PING_OFFSET_MS['5m']);
+    expect(h.pings).toHaveLength(2);
+  });
+
+  test('a title request does not overtake a ping', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    h.queue.push({
+      kind: 'check',
+      before: () => {
+        h.engine.requestSent('s1', { requestedTtl: null, isPing: false, kind: 'title' });
+      },
+    });
+    await h.advance(PING_OFFSET_MS['5m']);
+    expect(h.verdicts).toEqual([null]);
+  });
+
+  test('an unknown or disposed session gets no verdict', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    expect(h.engine.pingVerdict('nobody')).toBeNull();
+    await h.request('s1', write5m);
+    h.engine.dispose();
+    expect(h.engine.pingVerdict('s1')).toBeNull();
+    h.engine.pingSkipped('s1', 'too-late');
+    expect(h.engine.snapshot('s1').skipReason).toBeNull();
+  });
 });
 
 describe('keepalive engine: races and lifecycle', () => {
@@ -969,6 +1304,34 @@ describe('keepalive engine: review fixes', () => {
       lastRequestAt: MIN,
       expiresAt: 6 * MIN,
       nextPingAt: 5 * MIN,
+    });
+  });
+
+  test('an ok response without usage after a sent request moves the anchor to the send time', async () => {
+    /*
+     * A real stream cancelled before its usage block arrives this way (response-observer.ts keeps reading a
+     * cancelled stream for the same reason). A plugin registered after this one that answers locally gives
+     * the same signal, requestSent then an ok response without usage, and cannot be told apart here.
+     */
+    const h = harness({ settings: { maxPings: 1 } });
+    await h.request('s1', write5m, '5m');
+    expect(h.engine.snapshot('s1')).toMatchObject({ lastRequestAt: 0, expiresAt: 5 * MIN });
+
+    await h.advance(3 * MIN);
+    h.engine.requestSent('s1', { requestedTtl: '5m', isPing: false });
+    await h.flush();
+    await h.engine.responseObserved('s1', {
+      usage: undefined,
+      ok: true,
+      isPing: false,
+      kind: 'primary',
+    });
+    await h.flush();
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      contextTokens: 80_100,
+      lastRequestAt: 3 * MIN,
+      expiresAt: 8 * MIN,
+      nextPingAt: 7 * MIN,
     });
   });
 

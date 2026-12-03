@@ -166,6 +166,29 @@ describe('PingTracker.send', () => {
   });
 });
 
+describe('PingTracker.answered', () => {
+  const request = () => new Request('https://api.anthropic.com/v1/messages', { method: 'POST' });
+
+  test('is read back once, for the request it was recorded on', () => {
+    const pings = new PingTracker();
+    const answered = request();
+    pings.answered(answered, 'too-late');
+    expect(pings.takeAnswered(request())).toBeUndefined();
+    expect(pings.takeAnswered(answered)).toBe('too-late');
+    expect(pings.takeAnswered(answered)).toBeUndefined();
+  });
+
+  test('keeps the record of each request apart', () => {
+    const pings = new PingTracker();
+    const first = request();
+    const second = request();
+    pings.answered(first, 'overtaken');
+    pings.answered(second, 'too-late');
+    expect(pings.takeAnswered(second)).toBe('too-late');
+    expect(pings.takeAnswered(first)).toBe('overtaken');
+  });
+});
+
 describe('debug log', () => {
   const trace = useDebugTrace();
 

@@ -14,6 +14,7 @@ import type {
   CacheReadout,
   KeepaliveRecord,
   KeepaliveSnapshot,
+  PingSkip,
   RequestKind,
   SkipReason,
 } from '../models/keepalive.ts';
@@ -47,6 +48,8 @@ interface EngineDeps {
 interface RequestInfo {
   requestedTtl: Ttl | null;
   isPing: boolean;
+  /** The request's last message is exactly the ping prompt; only such a request can be the host's retry of a ping. */
+  pingPrompt?: boolean;
   kind?: RequestKind;
   split?: boolean;
   model?: ModelRef;
@@ -103,6 +106,8 @@ interface SessionState {
   busy: boolean;
   retryAt: number | null;
   inflight: PingInFlight | null;
+  /** Send time of the host's own retry of a ping whose first attempt failed; its response is judged like an in-flight ping's. */
+  hostRetrySentAt: number | null;
   /** A `deps.ping` call that has not settled yet, whether or not its response was seen. */
   pingPending: boolean;
   /** A timer fired while `pingPending`; the schedule runs again once the call settles. */
@@ -151,12 +156,20 @@ class KeepaliveEngine {
 
     if (info.isPing) {
       if (state.inflight) state.inflight.sentAt = this.deps.now();
+      else if (
+        info.pingPrompt === true &&
+        state.lastPing === 'failed' &&
+        state.pingStretch === state.stretch
+      ) {
+        state.hostRetrySentAt = this.deps.now();
+      }
       return;
     }
 
     this.cancelTimer(state);
     state.generation++;
     state.inflight = null;
+    state.hostRetrySentAt = null;
     state.lastRequestAt = this.deps.now();
     state.requestSentAt = state.lastRequestAt;
     const kind = info.kind ?? 'primary';
@@ -257,6 +270,47 @@ class KeepaliveEngine {
     await this.schedule(sessionID);
   }
 
+  /**
+   * Checked when a ping's HTTP request is built, which can be long after `fire()`: `overtaken` once a session turn has
+   * gone out since the ping fired, `too-late` past `expiresAt - EXPIRY_MARGIN_MS` (a host retry after a 429 or 529 can
+   * wait minutes). Null sends the ping, as does a session with no known expiry.
+   */
+  public pingVerdict(sessionID: string): PingSkip | null {
+    const state = this.sessions.get(sessionID);
+    if (this.disposed || !state) return null;
+    if (state.pingStretch !== state.stretch) return 'overtaken';
+    if (state.lastRequestAt === null || state.ttl === null) return null;
+    const expiresAt = state.lastRequestAt + TTL_MS[state.ttl];
+    return this.deps.now() > expiresAt - EXPIRY_MARGIN_MS ? 'too-late' : null;
+  }
+
+  /**
+   * A ping answered locally instead of sent. An overtaking turn has already reset the schedule, as has any session turn
+   * since the ping fired. A late one ends it as `too-late`, without counting as failed or charged; the ping is refunded
+   * unless an earlier attempt was sent.
+   */
+  public pingSkipped(sessionID: string, reason: PingSkip): void {
+    const state = this.sessions.get(sessionID);
+    dbg('engine.pingSkipped', {
+      hasInflight: state?.inflight !== null && state?.inflight !== undefined,
+      reason,
+      sessionID,
+    });
+    if (this.disposed || !state || state.pingStretch !== state.stretch) return;
+    state.hostRetrySentAt = null;
+    if (reason === 'overtaken') return;
+    if (state.inflight) {
+      if (state.inflight.sentAt === null) state.pingsUsed = Math.max(0, state.pingsUsed - 1);
+      state.inflight = null;
+    }
+    this.cancelTimer(state);
+    state.generation++;
+    state.nextPingAt = null;
+    state.retryAt = null;
+    state.skipReason = 'too-late';
+    this.commit(sessionID, state);
+  }
+
   public snapshot(sessionID: string): KeepaliveSnapshot {
     const state = this.sessions.get(sessionID);
     return state
@@ -289,7 +343,7 @@ class KeepaliveEngine {
     // Charged even when a real request already ended the ping's stretch: it was still billed.
     if (info.usage) this.chargePing(sessionID, state, info.usage, info);
     if (!inflight) {
-      dbg('engine.pingObserved.noInflight', { sessionID });
+      await this.hostRetryObserved(sessionID, state, info);
       return;
     }
     state.inflight = null;
@@ -302,12 +356,42 @@ class KeepaliveEngine {
       await this.failPing(sessionID, state);
       return;
     }
-    const { usage } = info;
-    const before = inflight.contextBefore ?? contextTokens(usage);
+    await this.judgePing(
+      sessionID,
+      state,
+      info.usage,
+      inflight.contextBefore,
+      inflight.sentAt ?? inflight.firedAt
+    );
+  }
+
+  /** The host's own retry after a failed first attempt; a failed retry leaves the engine's retry armed. */
+  private async hostRetryObserved(
+    sessionID: string,
+    state: SessionState,
+    info: ResponseInfo
+  ): Promise<void> {
+    const sentAt = state.hostRetrySentAt;
+    state.hostRetrySentAt = null;
+    if (sentAt === null || state.pingStretch !== state.stretch || !info.ok || !info.usage) {
+      dbg('engine.pingObserved.noInflight', { hostRetry: sentAt !== null, sessionID });
+      return;
+    }
+    await this.judgePing(sessionID, state, info.usage, state.contextTokens, sentAt);
+  }
+
+  private async judgePing(
+    sessionID: string,
+    state: SessionState,
+    usage: CacheUsage,
+    contextBefore: number | null,
+    sentAt: number
+  ): Promise<void> {
+    const before = contextBefore ?? contextTokens(usage);
     const hit = usage.cacheReadTokens >= HIT_RATIO * before;
     // A miss did not refresh the whole prefix, so the expiry stays anchored where it was.
     if (hit) {
-      state.lastRequestAt = inflight.sentAt ?? inflight.firedAt;
+      state.lastRequestAt = sentAt;
       state.confirmedAt = state.lastRequestAt;
       state.stretchHits++;
     }
@@ -489,6 +573,7 @@ class KeepaliveEngine {
       deferred: false,
       firstPrimaryContext: null,
       generation: 0,
+      hostRetrySentAt: null,
       inflight: null,
       lastCache: null,
       lastEmitted: '',
@@ -741,6 +826,7 @@ class KeepaliveEngine {
     state.nextPingAt = null;
     state.pingTtl = state.ttl;
     state.pingStretch = state.stretch;
+    state.hostRetrySentAt = null;
     const inflight: PingInFlight = {
       contextBefore: state.contextTokens,
       firedAt: now,

@@ -57,15 +57,15 @@ src/
 │   ├── cache.ts               # CacheTtlMode, Ttl, CacheUsage, Wire, CacheProfileId, ModelRef, ResponseIdentity, ObservedResponse, ResponseParsers, ProfilePattern
 │   ├── profile.ts             # CacheProfile interface and RewriteContext
 │   ├── savings.ts             # ModelPrice, LedgerTotals, SavingsReadout
-│   ├── keepalive.ts           # KeepaliveSnapshot, KeepaliveRecord, CacheReadout, SkipReason, RequestKind
+│   ├── keepalive.ts           # KeepaliveSnapshot, KeepaliveRecord, CacheReadout, SkipReason, PingSkip, RequestKind
 │   └── storage.ts             # KV and ScannableKV plugin storage interfaces
 ├── controllers/
 │   ├── command.ts             # server /cache-manager handler
 │   ├── command-args.ts        # /cache-manager argument parsing (shared with the TUI)
 │   └── rpc-handlers.ts        # getSettings / setGlobal / setSession / resetSession / getKeepalive
 ├── middleware/
-│   ├── request.ts             # http.request hook: classification, ping alignment, TTL rewrite, breakpoint injection, request bookkeeping
-│   └── response.ts            # http.response hook: usage observation and profile learning
+│   ├── request.ts             # http.request hook: classification, ping alignment, TTL rewrite, breakpoint injection, request bookkeeping, local answers to skipped pings, requests other plugins answered left alone
+│   └── response.ts            # http.response hook: usage observation and profile learning; responses to requests other plugins answered are ignored
 ├── services/
 │   ├── keepalive-engine.ts    # scheduling engine
 │   ├── savings-math.ts        # pure savings maths: ping cost and avoided cost in input-token units and USD, totals -> readout
@@ -75,7 +75,8 @@ src/
 │   ├── ledger-store.ts        # storage-backed per-session ledger totals
 │   ├── keepalive-store.ts     # storage-backed records of armed sessions, so a schedule outlives a plugin reload; each owned by the process and directory that wrote it
 │   ├── savings-ledger.ts      # SavingsLedger: records ping costs and rescued stretches per session
-│   ├── ping-tracker.ts        # which generate calls are pings, and their response promises
+│   ├── ping-tracker.ts        # which generate calls are pings, their response promises, and the record of pings answered locally
+│   ├── ping-answer.ts         # local answer to a skipped ping: per-wire SSE stream, marker header, ping-prompt check
 │   ├── settings-store.ts      # storage-backed SettingsStore and the deleted-session sweep (settings, ledger and keepalive keys, one lookup per session)
 │   ├── cache-ttl.ts           # TTL rewrite of the request body and beta header merge (both wires)
 │   ├── cache-control.ts       # cache_control block helpers shared by both wires

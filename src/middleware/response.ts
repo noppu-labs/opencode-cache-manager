@@ -9,6 +9,7 @@ import {
   requestWire,
 } from '../services/classify.ts';
 import type { KeepaliveEngine } from '../services/keepalive-engine.ts';
+import { skippedPingReason } from '../services/ping-answer.ts';
 import type { PingTracker } from '../services/ping-tracker.ts';
 import type { ProfileStore } from '../services/profile-store.ts';
 import { observeResponseUsage } from '../services/response-observer.ts';
@@ -28,6 +29,8 @@ interface HttpResponseEvent {
 }
 
 interface ResponseHookDeps {
+  /** Requests an earlier plugin answered, filled by the request hook. */
+  answeredElsewhere: WeakSet<Request>;
   engine: KeepaliveEngine;
   pings: PingTracker;
   options: PluginOptions;
@@ -44,11 +47,36 @@ const PARSERS_BY_WIRE: Record<Wire, ResponseParsers> = {
  * `http.response`: reads usage and the stop reason in the background, reports them to the engine and learns the
  * profile from the model a response reports. A Messages request a non-Anthropic provider rejects (400 or 422) drops
  * the learned entry, so a stale `anthropic` cannot keep sending a rewrite the upstream rejects.
+ *
+ * A response to a request an earlier plugin answered passes through untouched: it says nothing about the provider or
+ * its cache. For a ping the engine hears nothing, so the ping counts as failed once its call settles and is retried
+ * within `maxPings`; that plugin answers each retry too, at no cost.
  */
-function createResponseHook({ engine, pings, options, profiles }: ResponseHookDeps) {
+function createResponseHook({
+  answeredElsewhere,
+  engine,
+  pings,
+  options,
+  profiles,
+}: ResponseHookDeps) {
   // oxlint-disable-next-line typescript/require-await -- observation runs in the background; the host only needs a promise that never rejects
   return async (evt: HttpResponseEvent): Promise<void> => {
     try {
+      if (answeredElsewhere.has(evt.request)) {
+        dbg('response.answeredElsewhere', { kind: evt.kind, sessionID: evt.sessionID });
+        return;
+      }
+      // A ping the request hook answered never reached the provider: report the skip, read nothing, learn nothing.
+      // The in-memory record still identifies it when another plugin rebuilt the response without the marker header.
+      const { kind, sessionID } = evt;
+      const isPing = pings.isPing(kind, sessionID);
+      const recorded = isPing ? pings.takeAnswered(evt.request) : undefined;
+      const skipped = isPing ? (skippedPingReason(evt.response) ?? recorded) : undefined;
+      if (skipped) {
+        dbg('response.pingSkipped', { reason: skipped, sessionID });
+        engine.pingSkipped(sessionID, skipped);
+        return;
+      }
       const ref: ModelRef = { id: evt.model.id, providerID: evt.model.providerID };
       const sentWire = requestWire(evt.request);
       const wire = observedWireFor(
@@ -68,8 +96,6 @@ function createResponseHook({ engine, pings, options, profiles }: ResponseHookDe
       });
       if (!wire) return;
 
-      const { kind, sessionID } = evt;
-      const isPing = pings.isPing(kind, sessionID);
       const { ok } = evt.response;
       dbg('response.classified', {
         ct: evt.response.headers.get('content-type'),
