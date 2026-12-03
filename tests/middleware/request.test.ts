@@ -46,6 +46,7 @@ function harness(
       kind: string;
       split: boolean;
       model: ModelRef;
+      pingPrompt?: boolean;
     };
   }[] = [];
   const fake = {
@@ -75,7 +76,16 @@ function harness(
       if (fake.failRequestSent) throw new Error('engine down');
     },
   } as unknown as KeepaliveEngine;
-  const hook = createRequestHook({ store, engine, pings, options, profiles, primaryMessages });
+  const answeredElsewhere = new WeakSet<Request>();
+  const hook = createRequestHook({
+    answeredElsewhere,
+    engine,
+    options,
+    pings,
+    primaryMessages,
+    profiles,
+    store,
+  });
 
   async function dispatch(
     request: Request,
@@ -118,7 +128,7 @@ function harness(
     }
   }
 
-  return { store, pings, primaryMessages, sent, fake, dispatch, duringPing };
+  return { store, pings, primaryMessages, answeredElsewhere, sent, fake, dispatch, duringPing };
 }
 
 const body = (value: Record<string, unknown> = sampleBody()) => makeRequest(JSON.stringify(value));
@@ -230,6 +240,7 @@ describe('createRequestHook TTL rewrite', () => {
       throw new Error('storage down');
     };
     const hook = createRequestHook({
+      answeredElsewhere: new WeakSet(),
       store,
       engine: {
         snapshot: () => ({ skipReason: null }),
@@ -476,6 +487,20 @@ describe('createRequestHook with a request another plugin answered', () => {
     expect(out.request.headers.get('anthropic-beta')).toBeNull();
     expect(h.sent).toHaveLength(0);
     expect(h.primaryMessages.size).toBe(0);
+  });
+
+  test('the request is remembered, so the response hook leaves its answer alone', async () => {
+    const h = harness();
+    const request = body();
+    await h.dispatch(request, { response: answered() });
+    expect(h.answeredElsewhere.has(request)).toBe(true);
+  });
+
+  test('a request sent as usual is not remembered', async () => {
+    const h = harness();
+    const request = body();
+    await h.dispatch(request);
+    expect(h.answeredElsewhere.has(request)).toBe(false);
   });
 
   test('a stored primary is kept, so a later ping can still align with it', async () => {
@@ -754,6 +779,7 @@ describe('createRequestHook ping alignment', () => {
         info: {
           requestedTtl: '5m',
           isPing: true,
+          pingPrompt: false,
           kind: 'generate',
           split: false,
           model: { providerID: 'anthropic', id: 'claude-sonnet-5-5' },
@@ -810,11 +836,52 @@ describe('createRequestHook pings answered locally', () => {
     const h = harness();
     h.fake.verdict = 'too-late';
     let recorded: PingSkip | undefined;
+    const request = body(pingBody());
     await h.duringPing('ses_a', async () => {
-      await h.dispatch(body(pingBody()), { kind: 'generate', ...answers });
-      recorded = h.pings.takeAnswered('ses_a');
+      await h.dispatch(request, { kind: 'generate', ...answers });
+      recorded = h.pings.takeAnswered(request);
     });
     expect(recorded).toBe('too-late');
+  });
+
+  test('a ping on a chat completions URL of an Anthropic provider gets a Chat Completions stream', async () => {
+    const h = harness({ options: { openaiCompatible: false } });
+    h.fake.verdict = 'too-late';
+    const request = new Request('https://api.anthropic.com/v1/chat/completions', {
+      body: JSON.stringify({
+        messages: [
+          { role: 'user', content: 'hello' },
+          { role: 'user', content: PING_PROMPT },
+        ],
+        model: 'claude-sonnet-5-5',
+        stream: true,
+      }),
+      headers: { 'content-type': 'application/json' },
+      method: 'POST',
+    });
+    const evt = await h.duringPing('ses_a', () =>
+      h.dispatch(request, { kind: 'generate', ...answers })
+    );
+    expect(evt.response?.headers.get(SKIPPED_PING_HEADER)).toBe('too-late');
+    const text = await evt.response?.text();
+    expect(text).toContain('"object":"chat.completion.chunk"');
+    expect(text).not.toContain('message_start');
+  });
+
+  test('a ping sent to the provider is reported as carrying the ping prompt', async () => {
+    const h = harness();
+    await h.duringPing('ses_a', () =>
+      h.dispatch(body(pingBody()), { kind: 'generate', ...answers })
+    );
+    expect(h.sent.at(-1)?.info).toMatchObject({ isPing: true, pingPrompt: true });
+  });
+
+  test("another caller's generate during a ping is reported without the ping prompt", async () => {
+    const h = harness();
+    const other = sampleBody();
+    other.messages = [userText('Summarize this session')];
+    await h.duringPing('ses_a', () => h.dispatch(body(other), { kind: 'generate', ...answers }));
+    expect(h.sent.at(-1)?.info).toMatchObject({ isPing: true, pingPrompt: false });
   });
 
   test('an overtaken ping on openai-chat gets a Chat Completions stream', async () => {
@@ -1286,6 +1353,7 @@ describe('createRequestHook with the real keepalive engine', () => {
       cacheProfiles: [],
     };
     const hook = createRequestHook({
+      answeredElsewhere: new WeakSet(),
       store,
       engine,
       pings: new PingTracker(),
@@ -1449,6 +1517,7 @@ describe('createRequestHook with the openai profile', () => {
     expect(h.sent[1]?.info).toEqual({
       requestedTtl: '12h',
       isPing: true,
+      pingPrompt: true,
       kind: 'generate',
       split: false,
       model: { providerID: 'openrouter', id: 'openai/gpt-6-luna' },

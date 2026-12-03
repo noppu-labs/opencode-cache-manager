@@ -167,36 +167,25 @@ describe('PingTracker.send', () => {
 });
 
 describe('PingTracker.answered', () => {
-  test('is read back once for the pending ping', async () => {
+  const request = () => new Request('https://api.anthropic.com/v1/messages', { method: 'POST' });
+
+  test('is read back once, for the request it was recorded on', () => {
     const pings = new PingTracker();
-    const g = gate();
-    const sending = pings.send('ses_a', () => g.promise);
-    pings.answered('ses_a', 'too-late');
-    expect(pings.takeAnswered('ses_b')).toBeUndefined();
-    expect(pings.takeAnswered('ses_a')).toBe('too-late');
-    expect(pings.takeAnswered('ses_a')).toBeUndefined();
-    g.open();
-    await sending;
+    const answered = request();
+    pings.answered(answered, 'too-late');
+    expect(pings.takeAnswered(request())).toBeUndefined();
+    expect(pings.takeAnswered(answered)).toBe('too-late');
+    expect(pings.takeAnswered(answered)).toBeUndefined();
   });
 
-  test('is dropped once the ping settles unread', async () => {
+  test('keeps the record of each request apart', () => {
     const pings = new PingTracker();
-    const g = gate();
-    const sending = pings.send('ses_a', () => g.promise);
-    pings.answered('ses_a', 'overtaken');
-    g.open();
-    await sending;
-    const next = gate();
-    const again = pings.send('ses_a', () => next.promise);
-    expect(pings.takeAnswered('ses_a')).toBeUndefined();
-    next.open();
-    await again;
-  });
-
-  test('is ignored with no ping pending', () => {
-    const pings = new PingTracker();
-    pings.answered('ses_a', 'too-late');
-    expect(pings.takeAnswered('ses_a')).toBeUndefined();
+    const first = request();
+    const second = request();
+    pings.answered(first, 'overtaken');
+    pings.answered(second, 'too-late');
+    expect(pings.takeAnswered(second)).toBe('too-late');
+    expect(pings.takeAnswered(first)).toBe('overtaken');
   });
 });
 

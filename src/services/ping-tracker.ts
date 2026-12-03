@@ -10,8 +10,8 @@ export class PingTracker {
    * engine counts a ping as failed if `send()` settles before that.
    */
   private readonly responses = new Map<string, Promise<void>>();
-  /** Pings the request hook answered locally, kept until the response hook reads them or the ping settles. */
-  private readonly skips = new Map<string, PingSkip>();
+  /** Pings the request hook answered locally, by request, kept until the response hook reads them. */
+  private readonly skips = new WeakMap<Request, PingSkip>();
 
   public isPing(kind: string, sessionID: string): boolean {
     return kind === 'generate' && (this.inFlight.get(sessionID) ?? 0) > 0;
@@ -39,7 +39,6 @@ export class PingTracker {
       } else {
         this.inFlight.delete(sessionID);
         this.responses.delete(sessionID);
-        this.skips.delete(sessionID);
       }
     }
   }
@@ -50,15 +49,18 @@ export class PingTracker {
     this.responses.set(sessionID, reported);
   }
 
-  /** Records a ping the request hook answered locally, so the response hook knows it even without the marker header. */
-  public answered(sessionID: string, reason: PingSkip): void {
-    if (this.inFlight.has(sessionID)) this.skips.set(sessionID, reason);
+  /**
+   * Records a ping the request hook answered locally, so the response hook knows it even without the marker header.
+   * Keyed on the request, which the host hands back to the response hook, so another caller's response cannot take it.
+   */
+  public answered(request: Request, reason: PingSkip): void {
+    this.skips.set(request, reason);
   }
 
-  /** The skip recorded for the session's pending ping, removed as it is read. */
-  public takeAnswered(sessionID: string): PingSkip | undefined {
-    const reason = this.skips.get(sessionID);
-    this.skips.delete(sessionID);
+  /** The skip recorded for `request`, removed as it is read. */
+  public takeAnswered(request: Request): PingSkip | undefined {
+    const reason = this.skips.get(request);
+    this.skips.delete(request);
     return reason;
   }
 }

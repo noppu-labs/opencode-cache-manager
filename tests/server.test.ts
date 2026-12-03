@@ -1174,6 +1174,40 @@ describe('keepalive wiring', () => {
       });
     });
 
+    test('a ping an earlier plugin answers is not judged, and counts as failed once its call settles', async () => {
+      const host = await start();
+      await roundTrip(host);
+      await flush();
+      host.generate.mockImplementation(async (input: any) => {
+        const request = new Request('https://api.anthropic.com/v1/messages', {
+          body: JSON.stringify(pingBody()),
+          headers: { 'content-type': 'application/json' },
+          method: 'POST',
+        });
+        // The earlier plugin's hook ran first and answered with a canned hit.
+        const requestEvt: Record<string, unknown> = {
+          kind: 'generate',
+          model: { providerID: 'anthropic', id: 'claude-sonnet-5-5' },
+          request,
+          response: Response.json({ usage: READ_HIT }),
+          sessionID: input.sessionID,
+        };
+        await host.hook()(requestEvt);
+        await host.responseHook()({ ...requestEvt });
+        return {};
+      });
+
+      jest.advanceTimersByTime(FIFTY_MIN);
+      await flush();
+
+      expect(host.generate).toHaveBeenCalledTimes(1);
+      expect(lastSnapshot(host)).toMatchObject({
+        lastPing: 'failed',
+        lastRequestAt: T0,
+        pingsUsed: 1,
+      });
+    });
+
     test('a ping built on time is sent and hits', async () => {
       const host = await start();
       await roundTrip(host);

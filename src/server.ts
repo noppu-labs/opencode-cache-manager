@@ -64,6 +64,7 @@ export default Plugin.define({
     let rpcRegistration: RpcRegistration<typeof CacheTtlRpc> | undefined;
     const pings = new PingTracker();
     const primaryMessages = new Map<string, unknown[]>();
+    const answeredElsewhere = new WeakSet<Request>();
 
     const modelsDev = options.modelsDevPrices
       ? new ModelsDevPrices({
@@ -157,11 +158,19 @@ export default Plugin.define({
 
     await ctx.session.hook(
       'http.request',
-      createRequestHook({ engine, options, pings, primaryMessages, profiles, store })
+      createRequestHook({
+        answeredElsewhere,
+        engine,
+        options,
+        pings,
+        primaryMessages,
+        profiles,
+        store,
+      })
     );
     await ctx.session.hook(
       'http.response',
-      createResponseHook({ engine, options, pings, profiles })
+      createResponseHook({ answeredElsewhere, engine, options, pings, profiles })
     );
 
     const getSession = async (sessionID: string): Promise<unknown> =>

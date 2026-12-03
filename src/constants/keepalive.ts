@@ -20,7 +20,11 @@ const RETRY_DELAY_MS = 30_000;
 const EXPIRY_MARGIN_MS = 15_000;
 /** How often the sidebar refetches the shown session's snapshot. */
 const SIDEBAR_REFRESH_MS = 5000;
-const PING_PROMPT = 'Do not perform any work and do not use tools. Reply with exactly: OK';
+/** What a ping asks the model to reply, and what a ping answered locally replies. */
+const PING_REPLY = 'OK';
+const PING_PROMPT = `Do not perform any work and do not use tools. Reply with exactly: ${PING_REPLY}`;
+/** Suffix of the IDs in a ping answered locally (message, completion and response IDs). */
+const SKIPPED_PING_ID = 'skipped_ping';
 /** Marks a ping the request hook answered itself instead of sending; its value is the `PingSkip` reason. */
 const SKIPPED_PING_HEADER = 'x-cache-manager-skipped-ping';
 
@@ -32,6 +36,8 @@ export {
   RETRY_DELAY_MS,
   EXPIRY_MARGIN_MS,
   SIDEBAR_REFRESH_MS,
+  PING_REPLY,
   PING_PROMPT,
+  SKIPPED_PING_ID,
   SKIPPED_PING_HEADER,
 };

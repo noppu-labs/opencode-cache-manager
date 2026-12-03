@@ -1,14 +1,16 @@
-import { PING_PROMPT, SKIPPED_PING_HEADER } from '../constants/keepalive.ts';
+import {
+  PING_PROMPT,
+  PING_REPLY,
+  SKIPPED_PING_HEADER,
+  SKIPPED_PING_ID,
+} from '../constants/keepalive.ts';
 import type { Wire } from '../models/cache.ts';
-import type { PingSkip } from '../models/keepalive.ts';
+import { PING_SKIPS, type PingSkip } from '../models/keepalive.ts';
 import { isRecord } from '../utils/is-record.ts';
 import { readMessages } from './ping-alignment.ts';
 
-const REPLY = 'OK';
-const ID = 'skipped_ping';
-
 function isPingSkip(value: string | null): value is PingSkip {
-  return value === 'overtaken' || value === 'too-late';
+  return PING_SKIPS.some((reason) => reason === value);
 }
 
 /** One `event:`/`data:` frame; `name` is omitted on Chat Completions, which sends bare `data:` lines. */
@@ -16,10 +18,15 @@ function frame(data: unknown, name?: string): string {
   return `${name === undefined ? '' : `event: ${name}\n`}data: ${JSON.stringify(data)}\n\n`;
 }
 
-/** The Messages stream of a finished reply: start, one text block, end_turn, stop. */
 function anthropicStream(model: string): string {
   const usage = { input_tokens: 0, output_tokens: 0 };
-  const message = { content: [], id: `msg_${ID}`, model, role: 'assistant', type: 'message' };
+  const message = {
+    content: [],
+    id: `msg_${SKIPPED_PING_ID}`,
+    model,
+    role: 'assistant',
+    type: 'message',
+  };
   return [
     frame(
       {
@@ -33,7 +40,7 @@ function anthropicStream(model: string): string {
       'content_block_start'
     ),
     frame(
-      { delta: { text: REPLY, type: 'text_delta' }, index: 0, type: 'content_block_delta' },
+      { delta: { text: PING_REPLY, type: 'text_delta' }, index: 0, type: 'content_block_delta' },
       'content_block_delta'
     ),
     frame({ index: 0, type: 'content_block_stop' }, 'content_block_stop'),
@@ -49,30 +56,36 @@ function anthropicStream(model: string): string {
   ].join('');
 }
 
-/** The Chat Completions stream of a finished reply: content, `stop`, a usage-only chunk, `[DONE]`. */
 function chatStream(model: string): string {
   const chunk = (rest: Record<string, unknown>): string =>
-    frame({ created: 0, id: `chatcmpl-${ID}`, model, object: 'chat.completion.chunk', ...rest });
+    frame({
+      created: 0,
+      id: `chatcmpl-${SKIPPED_PING_ID}`,
+      model,
+      object: 'chat.completion.chunk',
+      ...rest,
+    });
   return `${[
     chunk({
-      choices: [{ delta: { content: REPLY, role: 'assistant' }, finish_reason: null, index: 0 }],
+      choices: [
+        { delta: { content: PING_REPLY, role: 'assistant' }, finish_reason: null, index: 0 },
+      ],
     }),
     chunk({ choices: [{ delta: {}, finish_reason: 'stop', index: 0 }] }),
     chunk({ choices: [], usage: { completion_tokens: 0, prompt_tokens: 0, total_tokens: 0 } }),
   ].join('')}data: [DONE]\n\n`;
 }
 
-/** The Responses stream of a finished reply: created, one output message with its text, completed. */
 function responsesStream(model: string): string {
-  const part = { annotations: [], text: REPLY, type: 'output_text' };
+  const part = { annotations: [], text: PING_REPLY, type: 'output_text' };
   const item = {
     content: [part],
-    id: `msg_${ID}`,
+    id: `msg_${SKIPPED_PING_ID}`,
     role: 'assistant',
     status: 'completed',
     type: 'message',
   };
-  const response = { created_at: 0, id: `resp_${ID}`, model, object: 'response' };
+  const response = { created_at: 0, id: `resp_${SKIPPED_PING_ID}`, model, object: 'response' };
   const usage = {
     input_tokens: 0,
     input_tokens_details: { cached_tokens: 0 },
@@ -91,8 +104,8 @@ function responsesStream(model: string): string {
       output_index: 0,
     }),
     event('response.content_part.added', { ...at, part: { ...part, text: '' } }),
-    event('response.output_text.delta', { ...at, delta: REPLY }),
-    event('response.output_text.done', { ...at, text: REPLY }),
+    event('response.output_text.delta', { ...at, delta: PING_REPLY }),
+    event('response.output_text.done', { ...at, text: PING_REPLY }),
     event('response.content_part.done', { ...at, part }),
     event('response.output_item.done', { item, output_index: 0 }),
     event('response.completed', {
@@ -118,13 +131,11 @@ function skippedPingResponse(wire: Wire, reason: PingSkip, model: string): Respo
   return new Response(STREAMS[wire](model), { headers, status: 200 });
 }
 
-/** The skip reason of a response `skippedPingResponse` built; undefined for any other response. */
 function skippedPingReason(response: Response): PingSkip | undefined {
   const value = response.headers.get(SKIPPED_PING_HEADER);
   return isPingSkip(value) ? value : undefined;
 }
 
-/** Whether a message, or one of its content parts, is exactly the ping prompt. */
 function isPingPromptMessage(message: unknown): boolean {
   if (!isRecord(message)) return false;
   const { content } = message;
@@ -145,10 +156,20 @@ async function answerPing(
   reason: PingSkip,
   fallbackModel: string
 ): Promise<Response | undefined> {
-  const parsed = await readMessages(request);
-  if (!parsed || !isPingPromptMessage(parsed.messages.at(-1))) return undefined;
+  const parsed = await readPing(request);
+  if (!parsed) return undefined;
   const model = typeof parsed.body.model === 'string' ? parsed.body.model : fallbackModel;
   return skippedPingResponse(wire, reason, model);
 }
 
-export { answerPing, skippedPingReason, skippedPingResponse };
+async function readPing(request: Request): ReturnType<typeof readMessages> {
+  const parsed = await readMessages(request);
+  return parsed && isPingPromptMessage(parsed.messages.at(-1)) ? parsed : undefined;
+}
+
+/** Whether the request's last message is exactly the ping prompt. */
+async function carriesPingPrompt(request: Request): Promise<boolean> {
+  return (await readPing(request)) !== undefined;
+}
+
+export { answerPing, carriesPingPrompt, skippedPingReason, skippedPingResponse };

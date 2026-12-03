@@ -2,6 +2,7 @@ import type { PluginOptions } from '../config/settings.ts';
 import { BETA_HEADER, SENTINEL_HEADER } from '../constants/anthropic.ts';
 import type { CacheTtlMode, ModelRef, Wire } from '../models/cache.ts';
 import type { RequestKind } from '../models/keepalive.ts';
+import type { CacheProfile } from '../models/profile.ts';
 import { resolveActiveMode, transformHttpRequest } from '../services/cache-ttl.ts';
 import {
   type Classification,
@@ -11,9 +12,9 @@ import {
   routeRequest,
   shouldInject,
 } from '../services/classify.ts';
-import type { KeepaliveEngine } from '../services/keepalive-engine.ts';
+import type { KeepaliveEngine, RequestInfo } from '../services/keepalive-engine.ts';
 import { alignPingRequest, readMessages } from '../services/ping-alignment.ts';
-import { answerPing } from '../services/ping-answer.ts';
+import { answerPing, carriesPingPrompt } from '../services/ping-answer.ts';
 import type { PingTracker } from '../services/ping-tracker.ts';
 import type { ProfileStore } from '../services/profile-store.ts';
 import { profileFor } from '../services/profiles/index.ts';
@@ -42,6 +43,8 @@ interface RequestHookDeps {
   profiles: Pick<ProfileStore, 'get'>;
   /** Latest primary request messages per session, in memory only, kept while a ping may still use them. */
   primaryMessages: Map<string, unknown[]>;
+  /** Requests an earlier plugin answered, so the response hook leaves their answers alone; shared with it. */
+  answeredElsewhere: WeakSet<Request>;
 }
 
 /** Traces a request no profile applies to, so it can be told apart from one that never reached the hook. */
@@ -79,7 +82,7 @@ async function answerLocally(
     const answer = await answerPing(evt.request, wire, reason, evt.model.id);
     if (answer === undefined) return false;
     evt.response = answer;
-    pings.answered(evt.sessionID, reason);
+    pings.answered(evt.request, reason);
     dbg('request.pingAnswered', { reason, sessionID: evt.sessionID });
     return true;
   } catch {
@@ -102,8 +105,29 @@ async function preparePing(
   }
 }
 
+/** What the engine is told of a request that went out; `original` is the request as the host built it. */
+async function sentInfo(
+  original: Request,
+  mode: CacheTtlMode,
+  profile: CacheProfile,
+  { isPing, kind, ref }: { isPing: boolean; kind: RequestKind; ref: ModelRef }
+): Promise<RequestInfo> {
+  const activeMode = resolveActiveMode(original, mode);
+  const requestedTtl = profile.ttlForMode(activeMode);
+  const info: RequestInfo = {
+    isPing,
+    kind,
+    model: ref,
+    requestedTtl,
+    split: activeMode === 'hybrid' && requestedTtl !== null,
+  };
+  if (isPing) info.pingPrompt = await carriesPingPrompt(original);
+  return info;
+}
+
 /** `http.request`: aligns pings with the last primary request, rewrites cache TTLs, and records the request. */
 function createRequestHook({
+  answeredElsewhere,
   store,
   engine,
   pings,
@@ -113,7 +137,10 @@ function createRequestHook({
 }: RequestHookDeps) {
   return async (evt: HttpRequestEvent): Promise<void> => {
     // Answered by another plugin, so nothing reaches the provider: no cache to rewrite or to treat as refreshed.
-    if (evt.response !== undefined) return;
+    if (evt.response !== undefined) {
+      answeredElsewhere.add(evt.request);
+      return;
+    }
     const ref: ModelRef = { id: evt.model.id, providerID: evt.model.providerID };
     const anthropicProvider = isAnthropicProvider(ref.providerID);
     const deps = {
@@ -151,7 +178,6 @@ function createRequestHook({
     const keptWarm = observed && profile.pings;
 
     /*
-     * A ping not worth sending is answered here and goes no further.
      * Alignment runs before the TTL rewrite so the copied primary messages
      * take the ping's own mode and beta header, keeping 1h ahead of 5m.
      */
@@ -160,7 +186,7 @@ function createRequestHook({
       const prepared = await preparePing(
         evt,
         { engine, pings },
-        route.observedWire,
+        route.wire,
         primaryMessages.get(sessionID)
       );
       if (prepared === null) return;
@@ -208,15 +234,10 @@ function createRequestHook({
         const parsed = await readMessages(request);
         if (parsed) primaryMessages.set(sessionID, parsed.messages);
       }
-      const activeMode = resolveActiveMode(original, mode);
-      const requestedTtl = profile.ttlForMode(activeMode);
-      engine.requestSent(sessionID, {
-        isPing,
-        kind: evt.kind,
-        model: ref,
-        requestedTtl,
-        split: activeMode === 'hybrid' && requestedTtl !== null,
-      });
+      engine.requestSent(
+        sessionID,
+        await sentInfo(original, mode, profile, { isPing, kind: evt.kind, ref })
+      );
     } catch {
       // Keepalive bookkeeping must never fail the host's request.
     }

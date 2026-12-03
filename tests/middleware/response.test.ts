@@ -83,8 +83,19 @@ function harness(config: { options?: Partial<PluginOptions> } = {}) {
     },
   } as unknown as KeepaliveEngine;
   const pings = new PingTracker();
-  const hook = createResponseHook({ engine, pings, options, profiles });
-  return { hook, pings, observed, skipped, fake, learnCalls, forgetCalls, store };
+  const answeredElsewhere = new WeakSet<Request>();
+  const hook = createResponseHook({ answeredElsewhere, engine, pings, options, profiles });
+  return {
+    hook,
+    pings,
+    answeredElsewhere,
+    observed,
+    skipped,
+    fake,
+    learnCalls,
+    forgetCalls,
+    store,
+  };
 }
 
 const DEFAULT_BODY = { usage: WRITE_1H };
@@ -424,6 +435,7 @@ describe('createResponseHook on openai-chat', () => {
     const { hook, observed } = harness();
     const reported: unknown[] = [];
     const throwing = createResponseHook({
+      answeredElsewhere: new WeakSet(),
       engine: {
         responseObserved: async (_: string, info: unknown) => {
           reported.push(info);
@@ -857,11 +869,72 @@ describe('debug log', () => {
   });
 });
 
+describe('createResponseHook on a request another plugin answered', () => {
+  const alias = { providerID: 'omniroute', id: 'auto/best' };
+  const messagesRequest = () =>
+    new Request('https://omni.example/v1/messages', { method: 'POST', body: '{}' });
+
+  test('a rejected answer to a Messages request neither forgets nor learns nor reaches the engine', async () => {
+    const h = harness();
+    await h.store.learnFromResponse(alias, { model: 'claude-opus-5-5' });
+    const request = messagesRequest();
+    h.answeredElsewhere.add(request);
+    const response = jsonResponse({ type: 'error', error: { type: 'invalid_request_error' } }, 400);
+    const evt = event({ model: alias, request, response });
+    await h.hook(evt);
+    await flush();
+    expect(h.forgetCalls).toEqual([]);
+    expect(h.learnCalls).toEqual([]);
+    expect(h.observed).toEqual([]);
+    expect(h.store.get(alias)).toBe('anthropic');
+    expect(evt.response).toBe(response);
+  });
+
+  test('an ok answer never reaches the engine', async () => {
+    const h = harness();
+    const request = makeRequest('{}');
+    h.answeredElsewhere.add(request);
+    const response = jsonResponse({ model: 'gpt-4o', usage: WRITE_1H });
+    const evt = event({ request, response });
+    await h.hook(evt);
+    await flush();
+    expect(h.observed).toEqual([]);
+    expect(h.learnCalls).toEqual([]);
+    expect(evt.response).toBe(response);
+  });
+
+  test('a ping another plugin answered is neither observed nor reported as skipped', async () => {
+    const h = harness();
+    const request = makeRequest('{}');
+    h.answeredElsewhere.add(request);
+    let release!: () => void;
+    const sending = h.pings.send(
+      'ses_a',
+      async () => new Promise<void>((resolve) => (release = resolve))
+    );
+    const response = skippedPingResponse('anthropic-messages', 'too-late', 'claude-sonnet-5-5');
+    await h.hook(event({ kind: 'generate', request, response }));
+    release();
+    await sending;
+    await flush();
+    expect(h.observed).toEqual([]);
+    expect(h.skipped).toEqual([]);
+  });
+
+  test('another request on the same session is still observed', async () => {
+    const h = harness();
+    h.answeredElsewhere.add(makeRequest('{}'));
+    await h.hook(event());
+    await flush();
+    expect(h.observed).toHaveLength(1);
+  });
+});
+
 describe('createResponseHook on a ping answered locally', () => {
-  const skippedEvent = (response: Response): HttpResponseEvent => ({
+  const skippedEvent = (response: Response, request = makeRequest('{}')): HttpResponseEvent => ({
     kind: 'generate',
     model: { id: 'claude-sonnet-5-5', providerID: 'anthropic' },
-    request: makeRequest('{}'),
+    request,
     response,
     sessionID: 'ses_a',
   });
@@ -904,9 +977,10 @@ describe('createResponseHook on a ping answered locally', () => {
 
   test('reports a skipped ping whose response lost the marker header', async () => {
     const h = harness();
+    const request = makeRequest('{}');
     await duringPing(h, async () => {
-      h.pings.answered('ses_a', 'too-late');
-      await h.hook(skippedEvent(stripped('anthropic-messages', 'too-late')));
+      h.pings.answered(request, 'too-late');
+      await h.hook(skippedEvent(stripped('anthropic-messages', 'too-late'), request));
     });
     expect(h.skipped).toEqual([{ reason: 'too-late', sessionID: 'ses_a' }]);
     expect(h.observed).toEqual([]);
@@ -914,25 +988,27 @@ describe('createResponseHook on a ping answered locally', () => {
 
   test('a recorded skip is consumed once, so the next ping response is observed', async () => {
     const h = harness();
+    const request = makeRequest('{}');
     await duringPing(h, async () => {
-      h.pings.answered('ses_a', 'too-late');
-      await h.hook(skippedEvent(skippedPingResponse('anthropic-messages', 'too-late', 'm')));
-      await h.hook(skippedEvent(jsonResponse()));
+      h.pings.answered(request, 'too-late');
+      await h.hook(skippedEvent(stripped('anthropic-messages', 'too-late'), request));
+      await h.hook(skippedEvent(jsonResponse(), request));
     });
     expect(h.skipped).toHaveLength(1);
     expect(h.observed).toHaveLength(1);
   });
 
-  test('a recorded skip never outlives its ping', async () => {
+  test("a recorded skip is only taken by its own request's response", async () => {
     const h = harness();
+    const request = makeRequest('{}');
     await duringPing(h, async () => {
-      h.pings.answered('ses_a', 'too-late');
-    });
-    await duringPing(h, async () => {
+      h.pings.answered(request, 'too-late');
+      // Another caller's generate on the same session, answered while the skipped ping is pending.
       await h.hook(skippedEvent(jsonResponse()));
+      await h.hook(skippedEvent(stripped('anthropic-messages', 'too-late'), request));
     });
-    expect(h.skipped).toEqual([]);
     expect(h.observed).toHaveLength(1);
+    expect(h.skipped).toEqual([{ reason: 'too-late', sessionID: 'ses_a' }]);
   });
 
   test('a failing engine never fails the response', async () => {

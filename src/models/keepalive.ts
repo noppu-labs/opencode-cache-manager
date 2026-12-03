@@ -23,7 +23,8 @@ type SkipReason =
  * Why a ping was answered locally instead of sent: a session turn went out after it was fired (`overtaken`), or it
  * would reach the provider later than `expiresAt - EXPIRY_MARGIN_MS` (`too-late`).
  */
-type PingSkip = 'overtaken' | 'too-late';
+const PING_SKIPS = ['overtaken', 'too-late'] as const;
+type PingSkip = (typeof PING_SKIPS)[number];
 
 /** OpenCode's request kind for a model call. */
 type RequestKind = 'primary' | 'compaction' | 'title' | 'generate';
@@ -69,3 +70,4 @@ interface KeepaliveRecord {
 }
 
 export type { CacheReadout, SkipReason, PingSkip, RequestKind, KeepaliveSnapshot, KeepaliveRecord };
+export { PING_SKIPS };
