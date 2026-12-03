@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
-import { SocketTurns } from '../../src/services/socket-turns.ts';
+import { TTL_MS } from '../../src/constants/keepalive.ts';
+import { createBackOff, SocketTurns } from '../../src/services/socket-turns.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -176,6 +177,15 @@ describe('SocketTurns back-off', () => {
     turns.clear();
     expect(turns.backedOff).toBe(true);
   });
+
+  test('is shared by every instance given the same flag, and outlives them', () => {
+    const backOff = createBackOff();
+    const first = new SocketTurns({ backOff });
+    first.backOff();
+    first.clear();
+    expect(new SocketTurns({ backOff }).backedOff).toBe(true);
+    expect(new SocketTurns().backedOff).toBe(false);
+  });
 });
 
 describe('SocketTurns.drop and clear', () => {
@@ -196,6 +206,23 @@ describe('SocketTurns.drop and clear', () => {
     expect(turns.takeHandshakeMode('ses_a')).toBe('1h');
     turns.completed('ses_a', 'resp_1');
     expect(turns.sent('ses_a', continuation('resp_1', [user('b')]), true)).toHaveLength(2);
+  });
+
+  test('drop forgets turns in flight for longer than an hour in any session, keeping newer ones', () => {
+    let now = 0;
+    const turns = new SocketTurns({ now: () => now });
+    turns.sent('ses_a', full([user('a')]), true);
+    now = TTL_MS['1h'];
+    turns.sent('ses_b', full([user('b')]), true);
+    turns.drop('ses_c');
+    expect(turns.rewrote('ses_a')).toBe(true);
+
+    now += 1;
+    turns.sent('ses_c', full([user('c')]), true);
+    turns.drop('ses_c');
+    expect(turns.rewrote('ses_a')).toBe(false);
+    expect(turns.rewrote('ses_b')).toBe(true);
+    expect(turns.rewrote('ses_c')).toBe(true);
   });
 
   test('clear forgets every session', () => {

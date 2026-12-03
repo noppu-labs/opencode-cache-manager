@@ -162,6 +162,26 @@ describe('createWsReceiveHook on a completed turn', () => {
     expect(h.learned).toEqual([]);
   });
 
+  test('parses only frames that can be a handled event', async () => {
+    const h = harness();
+    const deltas = [
+      { delta: 'hi', type: 'response.output_text.delta' },
+      { delta: 'an "error" in "response.completed" text', type: 'response.output_text.delta' },
+      { response: { id: 'resp_1' }, type: 'response.created' },
+    ];
+    const frames = deltas.map((frame) => JSON.stringify(frame));
+    const parse = spyOn(JSON, 'parse');
+    let parsed: unknown[] = [];
+    try {
+      for (const frame of frames) await receive(h.hook, frame);
+      parsed = parse.mock.calls.map(([text]) => text);
+    } finally {
+      parse.mockRestore();
+    }
+
+    expect(parsed).toEqual([]);
+  });
+
   test('does nothing with openaiCompatible off', async () => {
     const h = harness({ openaiCompatible: false });
     await receive(h.hook, completed());

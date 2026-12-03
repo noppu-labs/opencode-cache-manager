@@ -1,3 +1,4 @@
+import { RESPONSE_COMPLETED_EVENT, RESPONSE_INCOMPLETE_EVENT } from '../constants/openai.ts';
 import type {
   CacheUsage,
   ObservedResponse,
@@ -8,7 +9,7 @@ import { isRecord } from '../utils/is-record.ts';
 import { num } from '../utils/num.ts';
 import { sseEvents } from './usage-openai.ts';
 
-const TERMINAL_EVENTS = new Set(['response.completed', 'response.incomplete']);
+const TERMINAL_EVENTS = new Set([RESPONSE_COMPLETED_EVENT, RESPONSE_INCOMPLETE_EVENT]);
 const TOOL_CALL_ITEMS = new Set(['function_call', 'custom_tool_call']);
 
 /**

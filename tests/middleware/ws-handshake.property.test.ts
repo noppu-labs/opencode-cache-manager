@@ -12,7 +12,10 @@ const isSentinel = (key: string): boolean => key.toLowerCase() === SENTINEL_HEAD
 
 describe('createWsHandshakeHook properties', () => {
   test('removes every casing of the sentinel and keeps everything else', async () => {
-    const hook = createWsHandshakeHook({ turns: new SocketTurns() });
+    const hook = createWsHandshakeHook({
+      options: { cacheProfiles: [], modelsDevPrices: false, openaiCompatible: true },
+      turns: new SocketTurns(),
+    });
     await fc.assert(
       fc.asyncProperty(handshakeHeaders, async (input) => {
         const evt = {

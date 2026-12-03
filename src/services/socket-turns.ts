@@ -1,3 +1,4 @@
+import { TTL_MS } from '../constants/keepalive.ts';
 import type { CacheTtlMode } from '../models/cache.ts';
 import { keepLatestBreakpoint } from './ping-alignment.ts';
 
@@ -16,21 +17,47 @@ interface InFlightTurn {
   items: unknown[] | undefined;
   outputs: number;
   rewrote: boolean;
+  sentAt: number;
+}
+
+/** A turn with no terminal event (aborted, socket dropped) is forgotten once in flight this long. */
+const STALE_TURN_MS = TTL_MS['1h'];
+
+/** Whether breakpoint injection on socket frames is off. Once set it stays set. */
+interface BackOff {
+  active: boolean;
+}
+
+const createBackOff = (): BackOff => ({ active: false });
+
+/** The process's flag: every plugin instance shares it, and a plugin reload keeps it. */
+const PROCESS_BACK_OFF = createBackOff();
+
+interface SocketTurnsDeps {
+  /** Defaults to a flag of this instance's own. */
+  backOff?: BackOff;
+  now?: () => number;
 }
 
 /**
  * Per-session, in-memory state of `openai` WebSocket turns: the handshake's mode for the next frame,
  * the turn in flight, and the alignment record that keeps `primaryMessages` current for HTTP pings.
  */
-export class SocketTurns {
+class SocketTurns {
   private readonly modes = new Map<string, CacheTtlMode | undefined>();
   private readonly records = new Map<string, ChainRecord>();
   private readonly inFlight = new Map<string, InFlightTurn>();
-  private backedOffState = false;
+  private readonly backOffFlag: BackOff;
+  private readonly now: () => number;
 
-  /** Whether breakpoint injection on socket frames is off for the rest of the process. */
+  public constructor({ backOff = createBackOff(), now = Date.now }: SocketTurnsDeps = {}) {
+    this.backOffFlag = backOff;
+    this.now = now;
+  }
+
+  /** Whether breakpoint injection on socket frames is off. */
   public get backedOff(): boolean {
-    return this.backedOffState;
+    return this.backOffFlag.active;
   }
 
   public handshake(sessionID: string, mode: CacheTtlMode | undefined): void {
@@ -51,7 +78,7 @@ export class SocketTurns {
     rewrote: boolean
   ): unknown[] | undefined {
     const items = this.chainInput(sessionID, body);
-    this.inFlight.set(sessionID, { items, outputs: 0, rewrote });
+    this.inFlight.set(sessionID, { items, outputs: 0, rewrote, sentAt: this.now() });
     return items && keepLatestBreakpoint(items);
   }
 
@@ -82,17 +109,22 @@ export class SocketTurns {
     return this.inFlight.get(sessionID)?.rewrote ?? false;
   }
 
-  /** Turns breakpoint injection on socket frames off for the rest of the process. */
+  /** Turns breakpoint injection on socket frames off, for every instance sharing the flag. */
   public backOff(): void {
-    this.backedOffState = true;
+    this.backOffFlag.active = true;
   }
 
   /**
    * Forgets the session's alignment record, as `primaryMessages` is released. The turn in flight and a pending
-   * handshake mode stay: a release can come from the snapshot of the very turn being sent.
+   * handshake mode stay: a release can come from the snapshot of the very turn being sent. Turns in flight for
+   * longer than `STALE_TURN_MS`, in any session, are forgotten.
    */
   public drop(sessionID: string): void {
     this.records.delete(sessionID);
+    const now = this.now();
+    for (const [id, turn] of this.inFlight) {
+      if (now - turn.sentAt > STALE_TURN_MS) this.inFlight.delete(id);
+    }
   }
 
   /** Forgets every session; the back-off stays. */
@@ -116,3 +148,6 @@ export class SocketTurns {
     return [...record.items, ...delta];
   }
 }
+
+export type { BackOff, SocketTurnsDeps };
+export { createBackOff, PROCESS_BACK_OFF, SocketTurns };

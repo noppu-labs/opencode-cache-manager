@@ -34,6 +34,10 @@ const SOCKET_CREATE_EVENT = 'response.create';
 /** The WebSocket event that closes one of a response's output items. */
 const SOCKET_ITEM_DONE_EVENT = 'response.output_item.done';
 
+/** Responses stream and WebSocket events that end a response with its usage. */
+const RESPONSE_COMPLETED_EVENT = 'response.completed';
+const RESPONSE_INCOMPLETE_EVENT = 'response.incomplete';
+
 /** WebSocket events that carry a request error: a bare `error` frame, or a `response.failed` with `response.error`. */
 const SOCKET_ERROR_EVENT = 'error';
 const SOCKET_FAILED_EVENT = 'response.failed';
@@ -53,6 +57,8 @@ export {
   CACHE_FIELD_REJECTION,
   SOCKET_CREATE_EVENT,
   SOCKET_ITEM_DONE_EVENT,
+  RESPONSE_COMPLETED_EVENT,
+  RESPONSE_INCOMPLETE_EVENT,
   SOCKET_ERROR_EVENT,
   SOCKET_FAILED_EVENT,
 };

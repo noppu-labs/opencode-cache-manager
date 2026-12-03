@@ -1,5 +1,7 @@
 import type { PluginOptions } from '../config/settings.ts';
 import {
+  RESPONSE_COMPLETED_EVENT,
+  RESPONSE_INCOMPLETE_EVENT,
   SOCKET_ERROR_EVENT,
   SOCKET_FAILED_EVENT,
   SOCKET_ITEM_DONE_EVENT,
@@ -27,7 +29,18 @@ interface WsReceiveHookDeps {
 
 const ERROR_EVENTS: ReadonlySet<unknown> = new Set([SOCKET_ERROR_EVENT, SOCKET_FAILED_EVENT]);
 
+/** The quoted `type` values of the events this hook reads; a frame naming none of them is not parsed. */
+const HANDLED_EVENT_MARKERS = [
+  SOCKET_ITEM_DONE_EVENT,
+  RESPONSE_COMPLETED_EVENT,
+  RESPONSE_INCOMPLETE_EVENT,
+  SOCKET_ERROR_EVENT,
+  SOCKET_FAILED_EVENT,
+].map((type) => JSON.stringify(type));
+
 function parseEvent(frame: string): Record<string, unknown> | undefined {
+  // Text deltas make up most frames; skipping their parse keeps the hook cheap.
+  if (!HANDLED_EVENT_MARKERS.some((marker) => frame.includes(marker))) return undefined;
   try {
     const event: unknown = JSON.parse(frame);
     return isRecord(event) ? event : undefined;

@@ -31,7 +31,7 @@ import {
   SettingsStore,
   sweepDeletedSessions,
 } from './services/settings-store.ts';
-import { SocketTurns } from './services/socket-turns.ts';
+import { PROCESS_BACK_OFF, SocketTurns } from './services/socket-turns.ts';
 import { providersToForceHttp, toTransportProviders } from './services/transport.ts';
 import { configureDebugLog, dbg } from './utils/debug-log.ts';
 import { errorMessage } from './utils/format.ts';
@@ -81,7 +81,7 @@ export default Plugin.define({
     let rpcRegistration: RpcRegistration<typeof CacheTtlRpc> | undefined;
     const pings = new PingTracker();
     const primaryMessages = new Map<string, unknown[]>();
-    const turns = new SocketTurns();
+    const turns = new SocketTurns({ backOff: PROCESS_BACK_OFF, now: () => Date.now() });
     const answeredElsewhere = new WeakSet<Request>();
 
     const modelsDev = options.modelsDevPrices
@@ -229,7 +229,7 @@ export default Plugin.define({
       createResponseHook({ answeredElsewhere, engine, options, pings, profiles })
     );
     await optionalHook(async () =>
-      ctx.session.hook('experimental.ws.handshake', createWsHandshakeHook({ turns }))
+      ctx.session.hook('experimental.ws.handshake', createWsHandshakeHook({ options, turns }))
     );
     await optionalHook(async () =>
       ctx.session.hook(
