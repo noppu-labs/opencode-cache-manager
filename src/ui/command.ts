@@ -24,8 +24,7 @@ interface CommandRunnerDeps {
  * Runs the TUI `/cache-manager` command. With no argument it opens the picker;
  * a typed argument is applied to the current session directly, except the
  * global-only `websocket`, which goes to the global layer and needs no open
- * session. Errors become an
- * error toast.
+ * session. Errors become an error toast.
  */
 function createCommandRunner({ rpc, toast, currentSessionID, openPicker }: CommandRunnerDeps) {
   const toastChanges = (sessionPart: SettingsPatch, globalPart: SettingsPatch): void => {

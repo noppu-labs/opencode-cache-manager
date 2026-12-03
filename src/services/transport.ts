@@ -4,7 +4,6 @@ import { OPENAI_CACHE_MODEL } from '../constants/openai.ts';
 import type { ProfilePattern } from '../models/cache.ts';
 import { matchProfilePatterns } from './model-patterns.ts';
 
-/** The fields of a host provider record that decide whether its transport is forced. */
 interface TransportProvider {
   id: string;
   transport: string | undefined;

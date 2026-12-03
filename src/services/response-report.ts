@@ -3,7 +3,6 @@ import { dbg, dbgLabel } from '../utils/debug-log.ts';
 import { isNonEmptyString } from '../utils/is-non-empty-string.ts';
 import type { KeepaliveEngine, ResponseInfo } from './keepalive-engine.ts';
 
-/** Tells the engine what a response reported, with the model its identity names, and traces it as `response.parsed`. */
 async function reportResponse(
   engine: Pick<KeepaliveEngine, 'responseObserved'>,
   sessionID: string,
