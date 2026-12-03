@@ -1703,6 +1703,69 @@ describe('cache-manager RPC', () => {
       expect(reload).not.toHaveBeenCalled();
     });
 
+    async function withProviderTransform(
+      options: Record<string, unknown> = {},
+      global?: Record<string, unknown>
+    ) {
+      const host = createMockCtx(options);
+      if (global) host.store.set('global', global);
+      const transforms: ((editor: any) => void)[] = [];
+      const reload = mock(async () => {});
+      host.ctx.provider = {
+        reload,
+        transform: async (cb: (editor: any) => void) => {
+          transforms.push(cb);
+          return { dispose: async () => {} };
+        },
+      };
+      await (plugin as any).setup(host.ctx);
+      const openai = {
+        id: 'openai',
+        settings: { transport: 'websocket', timeout: 5 } as Record<string, unknown>,
+      };
+      const apply = () => {
+        for (const cb of transforms) {
+          cb({
+            list: () => [{ models: new Map([['gpt-5.6', {}]]), provider: openai }],
+            update: (id: string, fn: (p: any) => void) => {
+              if (id === 'openai') fn(openai);
+            },
+          });
+        }
+      };
+      return { apply, host, openai, reload, transforms };
+    }
+
+    test('websocket off forces http on a websocket provider with a managed GPT model', async () => {
+      const { apply, openai, transforms } = await withProviderTransform({}, { websocket: false });
+      expect(transforms).toHaveLength(1);
+
+      apply();
+
+      expect(openai.settings).toEqual({ timeout: 5, transport: 'http' });
+    });
+
+    test.each([
+      ['the default setting', {}, undefined],
+      ['openaiCompatible: false', { openaiCompatible: false }, { websocket: false }],
+    ])('%s leaves the transport alone', async (_label, options, global) => {
+      const { apply, openai } = await withProviderTransform(options, global);
+
+      apply();
+
+      expect(openai.settings.transport).toBe('websocket');
+    });
+
+    test('turning websocket off through RPC reloads the providers once and forces http', async () => {
+      const { apply, host, openai, reload } = await withProviderTransform();
+
+      await host.rpc().setGlobal({ patch: { websocket: false } });
+      apply();
+
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(openai.settings.transport).toBe('http');
+    });
+
     test('a host without ctx.provider still stores the change', async () => {
       const host = createMockCtx();
       await (plugin as any).setup(host.ctx);

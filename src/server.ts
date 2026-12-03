@@ -29,6 +29,7 @@ import {
   SettingsStore,
   sweepDeletedSessions,
 } from './services/settings-store.ts';
+import { providersToForceHttp, toTransportProviders } from './services/transport.ts';
 import { configureDebugLog, dbg } from './utils/debug-log.ts';
 import { isProcessAlive } from './utils/is-process-alive.ts';
 
@@ -166,6 +167,20 @@ export default Plugin.define({
           transportChanged,
         })
       );
+    });
+
+    await ctx.provider?.transform((editor) => {
+      if (store.global().websocket || !options.openaiCompatible) return;
+      const forced = providersToForceHttp(
+        toTransportProviders(editor.list()),
+        options.cacheProfiles
+      );
+      for (const providerID of forced) {
+        editor.update(providerID, (provider) => {
+          provider.settings = { ...provider.settings, transport: 'http' };
+        });
+      }
+      if (forced.length > 0) dbg('transport.forced', { instance, providers: forced });
     });
 
     await ctx.session.hook(
