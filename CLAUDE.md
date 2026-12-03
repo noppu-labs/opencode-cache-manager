@@ -66,7 +66,9 @@ src/
 ├── middleware/
 │   ├── request.ts             # http.request hook: classification, ping alignment, TTL rewrite, breakpoint injection, request bookkeeping, local answers to skipped pings, requests other plugins answered left alone
 │   ├── response.ts            # http.response hook: usage observation and profile learning; responses to requests other plugins answered are ignored
-│   └── ws-handshake.ts        # experimental.ws.handshake hook: strips x-cache-ttl from the WebSocket handshake
+│   ├── ws-handshake.ts        # experimental.ws.handshake hook: strips x-cache-ttl from the WebSocket handshake and keeps its mode for the session's next frame
+│   ├── ws-send.ts             # experimental.ws.send hook: socket turn classification, frame breakpoint rewrite, request bookkeeping, alignment record for pings
+│   └── ws-receive.ts          # experimental.ws.receive hook: output item count, usage observation and profile learning from socket events, breakpoint-rejection back-off
 ├── services/
 │   ├── keepalive-engine.ts    # scheduling engine
 │   ├── savings-math.ts        # pure savings maths: ping cost and avoided cost in input-token units and USD, totals -> readout
@@ -88,7 +90,12 @@ src/
 │   ├── classify.ts            # wire + cache profile (anthropic/openai/implicit) classification on all three wires (Messages-wire requests from non-Anthropic provider IDs are classified by model), Anthropic endpoint detection, request routing (routeRequest, shouldInject)
 │   ├── model-patterns.ts      # matchProfilePatterns: first pattern matching <providerID>/<id> gives the profile
 │   ├── profile-store.ts       # profiles learned from responses, kept in memory and plugin storage
-│   ├── ping-alignment.ts      # aligning a ping's messages (or Responses input) with the last primary request
+│   ├── ping-alignment.ts      # aligning a ping's messages (or Responses input) with the last primary request; holes keep the ping's own item
+│   ├── request-info.ts        # buildRequestInfo: what the engine is told of a sent turn (requested TTL, split), shared by HTTP and socket
+│   ├── response-report.ts     # reportResponse: traces a parsed response and tells the engine, shared by HTTP and socket
+│   ├── socket-frame.ts        # rewriteSocketFrame (breakpoints on a response.create frame; none on hybrid continuations) and isBreakpointRejection
+│   ├── socket-turns.ts        # SocketTurns: per-session socket state (handshake mode, turn in flight, alignment record) and the back-off flag
+│   ├── transport.ts           # providersToForceHttp: WebSocket providers with a managed GPT-5.6+ model, for the websocket-off transform
 │   ├── response-observer.ts   # observeResponseUsage: response tee that feeds a ResponseParsers set
 │   ├── usage.ts               # Anthropic usage/SSE parsing and response model identity (ANTHROPIC_PARSERS), shared helpers: contextTokens, hasCacheActivity, grantedTtl
 │   ├── usage-openai.ts        # openai-chat usage, finish reason and model identity parsing (OPENAI_PARSERS)
@@ -134,7 +141,7 @@ Other top-level files:
 Where new code goes:
 
 - Entry files (`src/server.ts`, `src/tui.ts`) only wire parts together. Logic belongs in `services/`, `controllers/` or `middleware/`.
-- `controllers/` handle user-facing input (commands, RPC calls) and delegate to services. `middleware/` holds the HTTP and WebSocket handshake hooks. `services/` holds the core logic and should stay testable without a host.
+- `controllers/` handle user-facing input (commands, RPC calls) and delegate to services. `middleware/` holds the HTTP and WebSocket hooks. `services/` holds the core logic and should stay testable without a host.
 - Types used by more than one module go in `models/`; a type used by one module stays next to it. Fixed values go in `constants/`, not inline.
 - Configuration (settings shape, defaults, option parsing) goes in `config/`.
 - `utils/` is for small pure helpers with no domain knowledge. Don't duplicate a helper; move it here.

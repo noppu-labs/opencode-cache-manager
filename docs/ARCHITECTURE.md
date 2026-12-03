@@ -6,23 +6,23 @@ The file-by-file layout is in [CONTRIBUTING.md](CONTRIBUTING.md#layout).
 
 ## Actors
 
-| Actor                   | What it is                                                                                                                                                                      | What it can do to the others                                                                                                                                           |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| User                    | The person running OpenCode                                                                                                                                                     | Sets plugin options in `opencode.jsonc`, runs `/cache-manager`, uses the picker, puts the `x-cache-ttl` header on a model variant                                      |
-| OpenCode host           | The OpenCode process                                                                                                                                                            | Loads the plugin, calls its hooks for each model request and response, sends the requests, provides sessions, storage, the model catalog, commands and the RPC channel |
-| Server part             | `src/server.ts` and what it wires: the two HTTP hooks, the WebSocket handshake hook, the keepalive engine, the stores, the savings ledger, the server command, the RPC handlers | Rewrites outgoing model requests, reads their responses, asks the host to send keepalive pings, reads and writes plugin storage                                        |
-| TUI part                | `src/tui.ts` and `src/ui/`: the slash command, the picker, the sidebar                                                                                                          | Calls the server part over RPC; reads the host's session data for the sidebar                                                                                          |
-| Model provider or proxy | Anthropic, OpenAI, OpenRouter, or a proxy such as OmniRoute                                                                                                                     | Receives the requests the host sends; its responses are input to the plugin's parsers                                                                                  |
-| Plugin storage          | The key-value store OpenCode gives the plugin, shared by every OpenCode process on the machine                                                                                  | Holds settings, learned model profiles, keepalive records, ledger totals and the cached price list                                                                     |
-| models.dev              | A public price list, used only when `modelsDevPrices` is on                                                                                                                     | Supplies model prices for the sidebar's dollar figures                                                                                                                 |
-| Other plugins           | Anything else hooked into the same requests                                                                                                                                     | Can rewrite the same request before or after this plugin does, answer it locally instead of the provider, or replace its response                                      |
-| Debug log file          | A local JSONL file, written only when `debug` is on                                                                                                                             | Receives a trace of what the plugin did                                                                                                                                |
+| Actor                   | What it is                                                                                                                                                                                           | What it can do to the others                                                                                                                                                     |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| User                    | The person running OpenCode                                                                                                                                                                          | Sets plugin options in `opencode.jsonc`, runs `/cache-manager`, uses the picker, puts the `x-cache-ttl` header on a model variant                                                |
+| OpenCode host           | The OpenCode process                                                                                                                                                                                 | Loads the plugin, calls its hooks for each model request and response, sends the requests, provides sessions, storage, the model catalog, commands and the RPC channel           |
+| Server part             | `src/server.ts` and what it wires: the two HTTP hooks, the three WebSocket hooks, the provider transform, the keepalive engine, the stores, the savings ledger, the server command, the RPC handlers | Rewrites outgoing model requests and socket frames, reads their responses, can switch a provider to HTTP, asks the host to send keepalive pings, reads and writes plugin storage |
+| TUI part                | `src/tui.ts` and `src/ui/`: the slash command, the picker, the sidebar                                                                                                                               | Calls the server part over RPC; reads the host's session data for the sidebar                                                                                                    |
+| Model provider or proxy | Anthropic, OpenAI, OpenRouter, or a proxy such as OmniRoute                                                                                                                                          | Receives the requests the host sends; its responses are input to the plugin's parsers                                                                                            |
+| Plugin storage          | The key-value store OpenCode gives the plugin, shared by every OpenCode process on the machine                                                                                                       | Holds settings, learned model profiles, keepalive records, ledger totals and the cached price list                                                                               |
+| models.dev              | A public price list, used only when `modelsDevPrices` is on                                                                                                                                          | Supplies model prices for the sidebar's dollar figures                                                                                                                           |
+| Other plugins           | Anything else hooked into the same requests                                                                                                                                                          | Can rewrite the same request before or after this plugin does, answer it locally instead of the provider, or replace its response                                                |
+| Debug log file          | A local JSONL file, written only when `debug` is on                                                                                                                                                  | Receives a trace of what the plugin did                                                                                                                                          |
 
 ## Actions
 
 ### Rewriting a request
 
-OpenCode calls the `http.request` hook (`src/middleware/request.ts`) before it sends a model request over HTTP. Requests sent another way never reach the HTTP hooks: the built-in `openai` provider's primary turns go over a WebSocket unless its `settings` set `"transport": "http"` ([details](SUPPORTED_PROVIDERS.md#native-openai-provider-use-http-transport)). On those turns only the `experimental.ws.handshake` hook (`src/middleware/ws-handshake.ts`) runs: it removes `x-cache-ttl` from the handshake headers and changes nothing else. The `http.request` hook:
+OpenCode calls the `http.request` hook (`src/middleware/request.ts`) before it sends a model request over HTTP. The built-in `openai` provider's primary turns go over a WebSocket instead and never reach the HTTP hooks; [Socket turns](#socket-turns) covers them. The `http.request` hook:
 
 1. Classifies the request. The wire comes from the URL path (`/messages`, `/chat/completions`, `/responses`). The cache profile (`anthropic`, `openai` or `implicit`) comes from the provider ID, the model name, the `cacheProfiles` option, or what an earlier response reported (`src/services/classify.ts`). A request no profile applies to is left untouched.
 2. Resolves the TTL mode: the session's setting, then the stored global one, then the plugin option, then the default. An `x-cache-ttl` header on the request wins over all of them.
@@ -48,6 +48,22 @@ OpenCode calls the `http.response` hook (`src/middleware/response.ts`) with the 
 
 A failure anywhere in this path is swallowed.
 
+### Socket turns
+
+OpenCode's built-in `openai` provider sends primary turns over a WebSocket by default (`"transport": "websocket"`). Titles, compaction and keepalive pings still go over HTTP. Three hooks handle the socket. They are registered only when the host offers them; a host without them sends socket turns as it built them.
+
+1. `experimental.ws.handshake` (`src/middleware/ws-handshake.ts`) runs once per model call, before the first frame. It removes `x-cache-ttl` from the handshake headers and keeps the mode it names for the session's next frame.
+2. `experimental.ws.send` (`src/middleware/ws-send.ts`) sees each frame the host sends. A `response.create` frame is the Responses create body, so the turn is classified by the same rules as on HTTP. The mode is the handshake's, else the session's effective setting. For a GPT-5.6+ turn the frame gets the breakpoints of that mode (`src/services/socket-frame.ts`). A full frame is rewritten exactly as an HTTP request. A continuation frame (`previous_response_id`) carries only the new items: in `hybrid` it gets nothing, since the prefix breakpoint from the full frame is already in the server-side chain; in `1h` its last input text gets the 12h breakpoint; in `5m` nothing changes. `prompt_cache_options` is never added. The frame is written back only if it changed. The hook then tells the keepalive engine a turn went out.
+3. `experimental.ws.receive` (`src/middleware/ws-receive.ts`) reads each server event and never changes it. It counts a turn's output items. On `response.completed` or `response.incomplete` it parses the usage and the model the response names, learns the profile from that model and reports the usage to the engine. On `error` or `response.failed` it reports a failed turn.
+
+With `openaiCompatible` off, the send and receive hooks do nothing; the handshake hook still removes `x-cache-ttl`. Every hook swallows its own errors, and a frame that fails to parse or rewrite goes out as the host built it.
+
+If OpenAI rejects a frame over the cache fields (an `error` or `response.failed` whose message names `prompt_cache_breakpoint` or `prompt_cache_options`) on a turn the plugin rewrote, that turn fails once. The plugin then stops adding breakpoints to socket frames until OpenCode restarts (or reloads the plugin), and writes one warning to the console. Usage, the sidebar and keepalive keep working, and HTTP turns are unaffected.
+
+A mode change in the middle of a chain applies from the next frame. The sentinel is removed before the host decides whether a turn needs a new socket, so the change does not open one, and the next frame is still a continuation. Switching to `hybrid` adds no prefix breakpoint until the next full frame, which comes with a new socket (at the latest after OpenAI's 60-minute connection limit). Switching to `5m` leaves earlier 12h breakpoints in the server-side chain, which costs nothing more.
+
+Keepalive pings for a socket session go over HTTP, through the `http.request` hook, and are aligned with the session's turns. `src/services/socket-turns.ts` keeps, per session in memory, the chain's full input as the plugin sent it, with a placeholder for each of the server's output items. A full frame starts the record; a continuation of the recorded response extends it; a continuation of any other response leaves it as it was. After each send the record becomes the session's last request messages, keeping only its latest breakpoint, since an HTTP primary carries at most one. When the ping is aligned, a placeholder keeps the ping's own item at that position. The record is dropped with those messages, when the cache expires or keepalive is turned off. Later continuation turns on the same socket then don't extend it, so pings go out without the copied breakpoint until the next full frame. Against OpenAI such pings still read the cache the socket turns wrote.
+
 ### Keeping a cache warm
 
 The keepalive engine (`src/services/keepalive-engine.ts`) keeps one schedule per session. After a request whose response showed cache activity, it sets a timer for shortly before the cache expires. When the timer fires, it asks the host for a transient generation on that session with a fixed prompt (`ctx.session.generate`); the host builds and sends that request, so it passes through both hooks like any other. A ping that reads at least 90% of the context from cache is a hit and the next ping is scheduled; anything less stops keepalive for the session until its next real request.
@@ -67,6 +83,10 @@ Settings are layered: built-in defaults, plugin options, a stored global value, 
 
 Every change is validated, stored, applied to the keepalive schedule and announced with a `settings.updated` event.
 
+`websocket` is global only: the picker shows it in the Global section only, a typed `/cache-manager websocket on|off` writes the global layer, and `setSession` rejects a patch that holds it. When it changes, the server part re-reads the stored global settings and calls `ctx.provider.reload()`. That re-runs the plugin's provider transform (`src/server.ts`, `src/services/transport.ts`): with `websocket` off, every provider whose `settings.transport` is `"websocket"` and that has a model the `openai` profile manages, by name or by a `cacheProfiles` entry, is switched to `"http"`. Learned profiles don't count. With `websocket` on, the transform changes nothing, so the next turn uses the socket again. The switch applies to running sessions from their next turn, with no restart. An agent whose own `request.settings` set `"transport": "websocket"` keeps the socket.
+
+OpenCode runs one plugin instance per directory, and each instance keeps the global settings it loaded. The TUI sends every global change (any field, not only `websocket`) to the instance serving the current session, or to the default instance outside a session (`src/ui/located-rpc.ts`). Instances in other directories pick it up on their next reload or restart.
+
 ### Showing the sidebar
 
 The TUI subscribes to `keepalive.updated` events and also fetches snapshots with `getKeepalive` (`src/ui/snapshot-feed.ts`), then formats them (`src/ui/sidebar-lines.ts`). A Claude Agent session never reaches the HTTP hooks, so for those the sidebar reads token counts from the host's own session data (`src/ui/claude-agent.ts`).
@@ -77,7 +97,7 @@ The engine tells the savings ledger about each ping and each idle stretch a ping
 
 ### Starting and stopping
 
-At setup the server part loads settings and learned profiles, registers the RPC handlers, the command, the two HTTP hooks and the WebSocket handshake hook, removes stored entries of sessions that were deleted while it was not running, and resumes the keepalive records it owns. On disposal it cancels every timer and drops the in-memory messages.
+At setup the server part loads settings and learned profiles, registers the RPC handlers, the command, the provider transform, the two HTTP hooks and the three WebSocket hooks, removes stored entries of sessions that were deleted while it was not running, and resumes the keepalive records it owns. On disposal it cancels every timer and drops the in-memory messages and socket records.
 
 ## External interfaces
 
@@ -92,15 +112,15 @@ At setup the server part loads settings and learned profiles, registers the RPC 
 
 ### Plugin options
 
-The plugin reads its options once at startup from its entry in `opencode.jsonc`: `defaultMode`, `keepalive.enabled`, `keepalive.maxPings`, `keepalive.minContextTokens`, `savings`, `modelsDevPrices`, `openaiCompatible`, `cacheProfiles`, `debug`. [The README](../README.md#settings) documents each one. An invalid value is ignored and the default applies.
+The plugin reads its options once at startup from its entry in `opencode.jsonc`: `defaultMode`, `keepalive.enabled`, `keepalive.maxPings`, `keepalive.minContextTokens`, `savings`, `websocket`, `modelsDevPrices`, `openaiCompatible`, `cacheProfiles`, `debug`. [The README](../README.md#settings) documents each one. An invalid value is ignored and the default applies.
 
 ### The `/cache-manager` command
 
-Input is the argument text: nothing, `5m`, `1h`, `hybrid`, `keepalive on|off`, `pings <0-100>`, `min <tokens>` (`50000` or `50k`), `savings on|off`, `status`, `reset`. With no argument the TUI opens the picker; the server-side command, which is the one that runs headless, toggles the session between `5m` and `1h`. Output is a toast in the TUI and a synthetic message in the session when headless. An argument that doesn't parse changes nothing and prints the list of valid ones. See [Usage](../README.md#usage).
+Input is the argument text: nothing, `5m`, `1h`, `hybrid`, `keepalive on|off`, `pings <0-100>`, `min <tokens>` (`50000` or `50k`), `savings on|off`, `websocket on|off`, `status`, `reset`. Every argument but `websocket` edits the current session; `websocket` edits the global settings. With no argument the TUI opens the picker; the server-side command, which is the one that runs headless, toggles the session between `5m` and `1h`. Output is a toast in the TUI and a synthetic message in the session when headless. An argument that doesn't parse changes nothing and prints the list of valid ones. See [Usage](../README.md#usage).
 
 ### The `x-cache-ttl` request header
 
-A model variant can carry `x-cache-ttl` with a TTL mode. The plugin reads it, applies that mode to the request it is on, and removes it before the request leaves. On the built-in `openai` provider's WebSocket turns the handshake hook removes it from the handshake, but the mode is not applied to those turns. See [Per-model override](../README.md#per-model-override).
+A model variant can carry `x-cache-ttl` with a TTL mode. The plugin reads it, applies that mode to the request it is on, and removes it before the request leaves. On the built-in `openai` provider's WebSocket turns the handshake hook removes it from the handshake and the mode applies to the next frame of that session. See [Per-model override](../README.md#per-model-override).
 
 ### The `http.request` `response` field
 
@@ -117,12 +137,14 @@ The contract ID is `opencode-cache-manager`. Inputs and outputs are validated by
 | Method         | Input                  | Output                                                                             |
 | -------------- | ---------------------- | ---------------------------------------------------------------------------------- |
 | `getSettings`  | `{ sessionID? }`       | `{ global, session }`: the effective global settings and the session's overrides   |
-| `setGlobal`    | `{ patch }`            | `{}`                                                                               |
+| `setGlobal`    | `{ patch }`            | `{}`; a patch with `websocket` also reloads the providers                          |
 | `setSession`   | `{ sessionID, patch }` | `{}`                                                                               |
 | `resetSession` | `{ sessionID }`        | `{}`                                                                               |
 | `getKeepalive` | `{ sessionID }`        | A keepalive snapshot: TTL, expiry, next ping, pings used, last cache read, savings |
 
-A `patch` may hold `mode` (`5m`, `1h`, `hybrid`), `keepalive`, `maxPings` (0 to 100), `minContextTokens` and `savings`. A patch with any other field is rejected.
+A `patch` may hold `mode` (`5m`, `1h`, `hybrid`), `keepalive`, `maxPings` (0 to 100), `minContextTokens`, `savings` and, for `setGlobal` only, `websocket`. A patch with any other field is rejected, and so is a `setSession` patch with `websocket`. The `global` that `getSettings` returns always includes `websocket`.
+
+The exported `CacheTtlRpcClient.setGlobal` type takes an optional `sessionID`. It only picks the plugin instance to call and is not sent: the method's input schema allows `patch` alone.
 
 | Event               | Payload                                                     |
 | ------------------- | ----------------------------------------------------------- |
@@ -131,15 +153,19 @@ A `patch` may hold `mode` (`5m`, `1h`, `hybrid`), `keepalive`, `maxPings` (0 to 
 
 ### Requests to model providers
 
-OpenCode sends every provider request. The plugin changes a request before it leaves, and only for a model a profile manages: `cache_control` TTLs and breakpoints and the `anthropic-beta` header for Claude, `prompt_cache_breakpoint` and `prompt_cache_options` for GPT-5.6+. [SUPPORTED_PROVIDERS.md](SUPPORTED_PROVIDERS.md) lists what is sent on each endpoint. A keepalive ping is a request OpenCode builds from the session's context and the prompt `Do not perform any work and do not use tools. Reply with exactly: OK`.
+OpenCode sends every provider request. The plugin changes a request before it leaves, and only for a model a profile manages: `cache_control` TTLs and breakpoints and the `anthropic-beta` header for Claude, `prompt_cache_breakpoint` and `prompt_cache_options` for GPT-5.6+. A WebSocket `response.create` frame of a GPT-5.6+ turn can get `prompt_cache_breakpoint` and nothing else. [SUPPORTED_PROVIDERS.md](SUPPORTED_PROVIDERS.md) lists what is sent on each endpoint. A keepalive ping is a request OpenCode builds from the session's context and the prompt `Do not perform any work and do not use tools. Reply with exactly: OK`.
 
-From a response it reads the usage block, the stop or finish reason, and the model and provider names, and it leaves the response as it was.
+From a response or a socket event it reads the usage block, the stop or finish reason, and the model and provider names, and it leaves the response as it was.
+
+### Provider transport
+
+With `websocket` off, the plugin's `ctx.provider.transform` sets `settings.transport` to `"http"` on providers that use the WebSocket and have a GPT-5.6+ model it manages (see [Changing settings](#changing-settings)). It changes no other provider setting and never sets `"websocket"`.
 
 ### Plugin storage
 
 | Key                     | Value                                                                  |
 | ----------------------- | ---------------------------------------------------------------------- |
-| `global`                | The stored global settings                                             |
+| `global`                | The stored global settings, `websocket` included                       |
 | `session/<sessionID>`   | A session's setting overrides                                          |
 | `learned-models`        | A map from `<providerID>/<modelID>` to the profile a response revealed |
 | `keepalive/<sessionID>` | An armed session's schedule: TTL, last request time, pings used, owner |
@@ -158,4 +184,4 @@ With `debug` on, the plugin appends one JSON object per line to a local file cre
 
 ### Console
 
-The plugin writes one warning line, `[opencode-cache-manager] cache rewrite failed, request sent unchanged:`, when a rewrite throws.
+The plugin writes one warning line, `[opencode-cache-manager] cache rewrite failed, request sent unchanged:` (or `frame sent unchanged:` on a socket frame), when a rewrite throws, and `[opencode-cache-manager] OpenAI rejected the cache breakpoint on a WebSocket turn; …` when socket frames stop getting breakpoints.
