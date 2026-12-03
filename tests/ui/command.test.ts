@@ -146,6 +146,16 @@ describe('createCommandRunner', () => {
     expect(t.toasts.map((toast) => toast.message)).toEqual(['Session savings set to off.']);
   });
 
+  test('typed websocket off sets the global setting through the session', async () => {
+    const t = setup();
+
+    await t.run('websocket off');
+
+    expect(t.setGlobalCalls).toEqual([{ patch: { websocket: false }, sessionID: 'ses_1' }]);
+    expect(t.setSessionCalls).toHaveLength(0);
+    expect(t.toasts).toEqual([{ message: 'Global WebSocket set to off.', variant: 'success' }]);
+  });
+
   test('typed status shows the effective session values', async () => {
     const t = setup({ global: { mode: 'hybrid' }, session: { maxPings: 2, keepalive: false } });
 
@@ -155,7 +165,8 @@ describe('createCommandRunner', () => {
     expect(t.openPickerCalls()).toBe(0);
     expect(t.toasts).toEqual([
       {
-        message: 'Session cache: TTL hybrid, keepalive off, pings 2, min context 50k, savings on.',
+        message:
+          'Session cache: TTL hybrid, keepalive off, pings 2, min context 50k, savings on, WebSocket on.',
         variant: 'info',
       },
     ]);
@@ -190,7 +201,7 @@ describe('createCommandRunner', () => {
     expect(t.toasts).toEqual([
       {
         message:
-          'Usage: /cache-manager [5m | 1h | hybrid | keepalive on|off | pings <n> | min <n|nk> | savings on|off | reset | status]',
+          'Usage: /cache-manager [5m | 1h | hybrid | keepalive on|off | pings <n> | min <n|nk> | savings on|off | websocket on|off | reset | status]',
         variant: 'warning',
       },
     ]);

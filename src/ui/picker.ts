@@ -1,6 +1,11 @@
 import type { Plugin } from '@opencode/plugin/tui';
 
-import { mergeSettings, type Settings, type SettingsPatch } from '../config/settings.ts';
+import {
+  GLOBAL_ONLY_FIELDS,
+  mergeSettings,
+  type Settings,
+  type SettingsPatch,
+} from '../config/settings.ts';
 import { parseCommandArg } from '../controllers/command-args.ts';
 import type { CacheTtlMode } from '../models/cache.ts';
 import type { CacheTtlRpcClient } from '../rpc.ts';
@@ -39,7 +44,7 @@ const RESET_SESSION_OPTION = {
 
 const onOff = (value: boolean): string => (value ? 'on' : 'off');
 
-type Field = Exclude<keyof Settings, 'websocket'>;
+type Field = keyof Settings;
 type Scope = 'session' | 'global';
 interface Choice<Value> {
   title: string;
@@ -47,12 +52,23 @@ interface Choice<Value> {
   description?: string;
 }
 
-const FIELDS: Field[] = ['mode', 'keepalive', 'maxPings', 'minContextTokens', 'savings'];
+const FIELDS: Field[] = [
+  'mode',
+  'keepalive',
+  'maxPings',
+  'minContextTokens',
+  'savings',
+  'websocket',
+];
 
 const isScope = (value: string | undefined): value is Scope =>
   value === 'session' || value === 'global';
 const isField = (value: string | undefined): value is Field =>
   FIELDS.some((field) => field === value);
+const isGlobalOnly = (field: Field): boolean =>
+  GLOBAL_ONLY_FIELDS.some((globalOnly) => globalOnly === field);
+const isSwitch = (field: Field): field is 'keepalive' | 'savings' | 'websocket' =>
+  field === 'keepalive' || field === 'savings' || field === 'websocket';
 
 const FIELD_INFO: Record<Field, { row: string; label: string }> = {
   keepalive: { label: 'keepalive', row: 'Keepalive' },
@@ -60,6 +76,7 @@ const FIELD_INFO: Record<Field, { row: string; label: string }> = {
   minContextTokens: { label: 'min context', row: 'Min context' },
   mode: { label: 'cache TTL', row: 'TTL mode' },
   savings: { label: 'savings', row: 'Savings' },
+  websocket: { label: 'WebSocket', row: 'WebSocket' },
 };
 
 /* oxlint-disable eslint/no-magic-numbers -- the preset values offered in the picker are the data itself */
@@ -70,7 +87,7 @@ const MIN_CONTEXT_CHOICES = [0, 20_000, 50_000, 100_000];
 type Toast = (message: string, variant: 'success' | 'info' | 'warning' | 'error') => unknown;
 
 function formatValue(field: Field, value: Settings[Field]): string {
-  if (field === 'keepalive' || field === 'savings') return value === true ? 'on' : 'off';
+  if (isSwitch(field)) return value === true ? 'on' : 'off';
   if (field === 'minContextTokens' && typeof value === 'number') return formatTokens(value);
   return String(value);
 }
@@ -82,7 +99,8 @@ function settingsOptions(
   override: SettingsPatch | null
 ): { title: string; value: string; category: string }[] {
   const category = scope === 'session' ? 'Session' : 'Global';
-  return FIELDS.map((field) => {
+  const fields = scope === 'session' ? FIELDS.filter((field) => !isGlobalOnly(field)) : FIELDS;
+  return fields.map((field) => {
     const inherited = scope === 'session' && override?.[field] === undefined;
     return {
       category,
@@ -103,6 +121,20 @@ function fieldChoices(field: Field): Choice<string | number>[] {
       return [
         { title: 'on', value: 'on' },
         { title: 'off', value: 'off' },
+      ];
+    }
+    case 'websocket': {
+      return [
+        {
+          description: 'Native openai: keep the WebSocket, managed by the plugin.',
+          title: 'on',
+          value: 'on',
+        },
+        {
+          description: 'Native openai: force HTTP for managed GPT models.',
+          title: 'off',
+          value: 'off',
+        },
       ];
     }
     case 'maxPings': {
@@ -137,9 +169,12 @@ function createPicker({ dialog, rpc, toast, currentSessionID }: PickerDeps): () 
     sessionID: string | undefined,
     patch: SettingsPatch
   ): Promise<void> => {
-    await (scope === 'session' && sessionID !== undefined
-      ? rpc.setSession({ patch, sessionID })
-      : rpc.setGlobal({ patch }));
+    if (scope === 'session' && sessionID !== undefined) {
+      await rpc.setSession({ patch, sessionID });
+      return;
+    }
+    // The session ID routes the global write to the plugin instance serving the session.
+    await rpc.setGlobal(sessionID === undefined ? { patch } : { patch, sessionID });
   };
 
   /** Asks for a number via the prompt dialog; `undefined` on cancel or invalid input. */
@@ -182,7 +217,7 @@ function createPicker({ dialog, rpc, toast, currentSessionID }: PickerDeps): () 
       const value = await promptNumber(field);
       if (value === undefined) return;
       patch = { [field]: value };
-    } else if (field === 'keepalive' || field === 'savings') {
+    } else if (isSwitch(field)) {
       patch = { [field]: selected === 'on' };
     } else {
       patch = { [field]: selected };
@@ -223,6 +258,7 @@ function createPicker({ dialog, rpc, toast, currentSessionID }: PickerDeps): () 
     }
     const [scope, field] = choice.split(':');
     if (!isScope(scope) || !isField(field)) return;
+    if (scope === 'session' && isGlobalOnly(field)) return;
     await editField(scope, field, sessionID, scope === 'session' ? effective : global);
   };
 }

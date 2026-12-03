@@ -203,6 +203,7 @@ describe('renderScreen', () => {
       '    Pings per idle  5',
       '    Min context  50k',
       '    Savings  on',
+      '    WebSocket  on',
       '',
       '',
     ]);
