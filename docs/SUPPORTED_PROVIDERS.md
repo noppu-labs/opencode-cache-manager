@@ -51,7 +51,7 @@ On Chat Completions, Claude requests in `1h` and `hybrid` carry the same `anthro
 
 ### Native `openai` provider: use HTTP transport
 
-OpenCode's built-in `openai` provider sends your prompts over a WebSocket by default (`"transport": "websocket"`). The plugin's hooks only see HTTP requests, so on those turns it adds no 12h breakpoint, reads no usage and never keeps the session warm. The `x-cache-ttl` header of a `-1h` variant is removed from the WebSocket handshake, but its mode is not applied. Titles, compaction and keepalive pings go over HTTP either way.
+OpenCode's built-in `openai` provider sends your prompts over a WebSocket by default (`"transport": "websocket"`). The plugin's HTTP hooks only see HTTP requests, so on those turns it adds no 12h breakpoint, reads no usage and never keeps the session warm. The `x-cache-ttl` header of a `-1h` variant is removed from the WebSocket handshake, but its mode is not applied. Titles, compaction and keepalive pings go over HTTP either way.
 
 Set `"transport": "http"` in the provider's `settings` to fix all of this, as [the example](examples/opencode.openai.jsonc) does:
 

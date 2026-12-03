@@ -22,7 +22,7 @@ The file-by-file layout is in [CONTRIBUTING.md](CONTRIBUTING.md#layout).
 
 ### Rewriting a request
 
-OpenCode calls the `http.request` hook (`src/middleware/request.ts`) before it sends a model request over HTTP. Requests sent another way never reach the hooks: the built-in `openai` provider's primary turns go over a WebSocket unless its `settings` set `"transport": "http"` ([details](SUPPORTED_PROVIDERS.md#native-openai-provider-use-http-transport)). On those turns only the `experimental.ws.handshake` hook (`src/middleware/ws-handshake.ts`) runs: it removes `x-cache-ttl` from the handshake headers and changes nothing else. The `http.request` hook:
+OpenCode calls the `http.request` hook (`src/middleware/request.ts`) before it sends a model request over HTTP. Requests sent another way never reach the HTTP hooks: the built-in `openai` provider's primary turns go over a WebSocket unless its `settings` set `"transport": "http"` ([details](SUPPORTED_PROVIDERS.md#native-openai-provider-use-http-transport)). On those turns only the `experimental.ws.handshake` hook (`src/middleware/ws-handshake.ts`) runs: it removes `x-cache-ttl` from the handshake headers and changes nothing else. The `http.request` hook:
 
 1. Classifies the request. The wire comes from the URL path (`/messages`, `/chat/completions`, `/responses`). The cache profile (`anthropic`, `openai` or `implicit`) comes from the provider ID, the model name, the `cacheProfiles` option, or what an earlier response reported (`src/services/classify.ts`). A request no profile applies to is left untouched.
 2. Resolves the TTL mode: the session's setting, then the stored global one, then the plugin option, then the default. An `x-cache-ttl` header on the request wins over all of them.

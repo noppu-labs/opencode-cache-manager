@@ -97,14 +97,14 @@ Dependabot tracks updates: it opens weekly pull requests for npm packages and Gi
 
 ```
 src/
-├── server.ts      # server entry: wires the command, HTTP hooks and RPC handlers
+├── server.ts      # server entry: wires the command, HTTP and WebSocket handshake hooks and RPC handlers
 ├── tui.ts         # TUI entry: palette + slash command, sidebar
 ├── rpc.ts         # the RPC contract (settings, keepalive snapshot, events)
 ├── config/        # settings shape, defaults, option parsing, layer merging
 ├── constants/     # Anthropic and OpenAI wire values, keepalive timings
 ├── models/        # shared types (TTL modes, usage, keepalive snapshot)
 ├── controllers/   # /cache-manager command and RPC handlers
-├── middleware/    # http.request / http.response hooks
+├── middleware/    # http.request / http.response / experimental.ws.handshake hooks
 ├── services/      # TTL rewrite, request classification, keepalive engine, ping alignment, usage parsing, settings store
 ├── ui/            # picker, typed command, sidebar
 └── utils/         # small shared helpers
@@ -116,7 +116,7 @@ docs/              # this file, UPGRADE.md, examples/ (sample provider configs),
 Where things go:
 
 - Entry files (`src/server.ts`, `src/tui.ts`) only wire parts together. Logic belongs in `services/`, `controllers/` or `middleware/`.
-- `services/` holds the core logic and should stay testable without a host. `controllers/` handle user input (commands, RPC) and delegate to services. `middleware/` holds the HTTP hooks.
+- `services/` holds the core logic and should stay testable without a host. `controllers/` handle user input (commands, RPC) and delegate to services. `middleware/` holds the HTTP and WebSocket handshake hooks.
 - Types shared by more than one module go in `models/`; fixed values go in `constants/`.
 - Anything rendered in the TUI goes in `ui/`. Keep formatting pure (`sidebar-lines.ts`) and separate from the Solid component.
 - Each source file with logic gets a test file at the matching path under `tests/`. `tests/server.test.ts` and `tests/tui.test.ts` only cover what needs the plugin host.

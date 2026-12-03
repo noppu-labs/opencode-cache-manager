@@ -65,7 +65,8 @@ src/
 │   └── rpc-handlers.ts        # getSettings / setGlobal / setSession / resetSession / getKeepalive
 ├── middleware/
 │   ├── request.ts             # http.request hook: classification, ping alignment, TTL rewrite, breakpoint injection, request bookkeeping, local answers to skipped pings, requests other plugins answered left alone
-│   └── response.ts            # http.response hook: usage observation and profile learning; responses to requests other plugins answered are ignored
+│   ├── response.ts            # http.response hook: usage observation and profile learning; responses to requests other plugins answered are ignored
+│   └── ws-handshake.ts        # experimental.ws.handshake hook: strips x-cache-ttl from the WebSocket handshake
 ├── services/
 │   ├── keepalive-engine.ts    # scheduling engine
 │   ├── savings-math.ts        # pure savings maths: ping cost and avoided cost in input-token units and USD, totals -> readout
@@ -133,7 +134,7 @@ Other top-level files:
 Where new code goes:
 
 - Entry files (`src/server.ts`, `src/tui.ts`) only wire parts together. Logic belongs in `services/`, `controllers/` or `middleware/`.
-- `controllers/` handle user-facing input (commands, RPC calls) and delegate to services. `middleware/` holds the HTTP hooks. `services/` holds the core logic and should stay testable without a host.
+- `controllers/` handle user-facing input (commands, RPC calls) and delegate to services. `middleware/` holds the HTTP and WebSocket handshake hooks. `services/` holds the core logic and should stay testable without a host.
 - Types used by more than one module go in `models/`; a type used by one module stays next to it. Fixed values go in `constants/`, not inline.
 - Configuration (settings shape, defaults, option parsing) goes in `config/`.
 - `utils/` is for small pure helpers with no domain knowledge. Don't duplicate a helper; move it here.
