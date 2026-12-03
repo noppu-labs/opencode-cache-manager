@@ -69,7 +69,7 @@ function logUnhandled(
  */
 async function answerLocally(
   evt: HttpRequestEvent,
-  engine: KeepaliveEngine,
+  { engine, pings }: Pick<RequestHookDeps, 'engine' | 'pings'>,
   wire: Wire | undefined
 ): Promise<boolean> {
   if (wire === undefined || !('response' in evt)) return false;
@@ -79,6 +79,7 @@ async function answerLocally(
     const answer = await answerPing(evt.request, wire, reason, evt.model.id);
     if (answer === undefined) return false;
     evt.response = answer;
+    pings.answered(evt.sessionID, reason);
     dbg('request.pingAnswered', { reason, sessionID: evt.sessionID });
     return true;
   } catch {
@@ -89,11 +90,11 @@ async function answerLocally(
 /** The ping's request aligned with the last primary request, or null once it was answered locally. */
 async function preparePing(
   evt: HttpRequestEvent,
-  engine: KeepaliveEngine,
+  deps: Pick<RequestHookDeps, 'engine' | 'pings'>,
   wire: Wire | undefined,
   primary: unknown[] | undefined
 ): Promise<Request | null> {
-  if (await answerLocally(evt, engine, wire)) return null;
+  if (await answerLocally(evt, deps, wire)) return null;
   try {
     return await alignPingRequest(evt.request, primary);
   } catch {
@@ -158,7 +159,7 @@ function createRequestHook({
     if (isPing && keptWarm) {
       const prepared = await preparePing(
         evt,
-        engine,
+        { engine, pings },
         route.observedWire,
         primaryMessages.get(sessionID)
       );

@@ -1,3 +1,4 @@
+import type { PingSkip } from '../models/keepalive.ts';
 import { dbg, dbgError } from '../utils/debug-log.ts';
 
 /** Tracks keepalive pings in flight so the HTTP hooks can tell a ping from a real `generate` call. */
@@ -9,6 +10,8 @@ export class PingTracker {
    * engine counts a ping as failed if `send()` settles before that.
    */
   private readonly responses = new Map<string, Promise<void>>();
+  /** Pings the request hook answered locally, kept until the response hook reads them or the ping settles. */
+  private readonly skips = new Map<string, PingSkip>();
 
   public isPing(kind: string, sessionID: string): boolean {
     return kind === 'generate' && (this.inFlight.get(sessionID) ?? 0) > 0;
@@ -36,6 +39,7 @@ export class PingTracker {
       } else {
         this.inFlight.delete(sessionID);
         this.responses.delete(sessionID);
+        this.skips.delete(sessionID);
       }
     }
   }
@@ -44,5 +48,17 @@ export class PingTracker {
   public responded(sessionID: string, reported: Promise<void>): void {
     dbg('pingTracker.responded', { sessionID });
     this.responses.set(sessionID, reported);
+  }
+
+  /** Records a ping the request hook answered locally, so the response hook knows it even without the marker header. */
+  public answered(sessionID: string, reason: PingSkip): void {
+    if (this.inFlight.has(sessionID)) this.skips.set(sessionID, reason);
+  }
+
+  /** The skip recorded for the session's pending ping, removed as it is read. */
+  public takeAnswered(sessionID: string): PingSkip | undefined {
+    const reason = this.skips.get(sessionID);
+    this.skips.delete(sessionID);
+    return reason;
   }
 }

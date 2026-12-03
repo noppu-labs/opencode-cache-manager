@@ -51,7 +51,11 @@ function createResponseHook({ engine, pings, options, profiles }: ResponseHookDe
   return async (evt: HttpResponseEvent): Promise<void> => {
     try {
       // A ping the request hook answered never reached the provider: report the skip, read nothing, learn nothing.
-      const skipped = skippedPingReason(evt.response);
+      // The in-memory record still identifies it when another plugin rebuilt the response without the marker header.
+      const recorded = pings.isPing(evt.kind, evt.sessionID)
+        ? pings.takeAnswered(evt.sessionID)
+        : undefined;
+      const skipped = skippedPingReason(evt.response) ?? recorded;
       if (skipped) {
         dbg('response.pingSkipped', { reason: skipped, sessionID: evt.sessionID });
         engine.pingSkipped(evt.sessionID, skipped);

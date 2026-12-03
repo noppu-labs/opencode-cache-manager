@@ -1104,7 +1104,7 @@ describe('keepalive wiring', () => {
      * A generate stand-in for a host from 2.4.4 on: the HTTP request is built `delay` ms after the ping fired, and a
      * response a request hook set is passed to the response hook instead of a provider's.
      */
-    function answeringGenerate(host: MockCtx, delay: number) {
+    function answeringGenerate(host: MockCtx, delay: number, stripHeaders = false) {
       const answered: Response[] = [];
       host.generate.mockImplementation(async (input: any) => {
         jest.setSystemTime(Date.now() + delay);
@@ -1125,7 +1125,10 @@ describe('keepalive wiring', () => {
         const response =
           (requestEvt.response as Response | undefined) ?? Response.json({ usage: READ_HIT });
         if (requestEvt.response !== undefined) answered.push(response);
-        await host.responseHook()({ ...requestEvt, response });
+        const seen = stripHeaders
+          ? new Response(response.body, { status: response.status })
+          : response;
+        await host.responseHook()({ ...requestEvt, response: seen });
         return {};
       });
       return answered;
@@ -1151,6 +1154,24 @@ describe('keepalive wiring', () => {
       jest.advanceTimersByTime(TEN_HOURS);
       await flush();
       expect(host.generate).toHaveBeenCalledTimes(1);
+    });
+
+    test('a late ping whose answer another plugin rebuilt without headers still ends keepalive', async () => {
+      const host = await start();
+      await roundTrip(host);
+      await flush();
+      const answered = answeringGenerate(host, ONE_HOUR - FIFTY_MIN - 14_000, true);
+
+      jest.advanceTimersByTime(FIFTY_MIN);
+      await flush();
+
+      expect(answered).toHaveLength(1);
+      expect(lastSnapshot(host)).toMatchObject({
+        lastPing: null,
+        nextPingAt: null,
+        pingsUsed: 0,
+        skipReason: 'too-late',
+      });
     });
 
     test('a ping built on time is sent and hits', async () => {

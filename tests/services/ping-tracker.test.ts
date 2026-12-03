@@ -166,6 +166,40 @@ describe('PingTracker.send', () => {
   });
 });
 
+describe('PingTracker.answered', () => {
+  test('is read back once for the pending ping', async () => {
+    const pings = new PingTracker();
+    const g = gate();
+    const sending = pings.send('ses_a', () => g.promise);
+    pings.answered('ses_a', 'too-late');
+    expect(pings.takeAnswered('ses_b')).toBeUndefined();
+    expect(pings.takeAnswered('ses_a')).toBe('too-late');
+    expect(pings.takeAnswered('ses_a')).toBeUndefined();
+    g.open();
+    await sending;
+  });
+
+  test('is dropped once the ping settles unread', async () => {
+    const pings = new PingTracker();
+    const g = gate();
+    const sending = pings.send('ses_a', () => g.promise);
+    pings.answered('ses_a', 'overtaken');
+    g.open();
+    await sending;
+    const next = gate();
+    const again = pings.send('ses_a', () => next.promise);
+    expect(pings.takeAnswered('ses_a')).toBeUndefined();
+    next.open();
+    await again;
+  });
+
+  test('is ignored with no ping pending', () => {
+    const pings = new PingTracker();
+    pings.answered('ses_a', 'too-late');
+    expect(pings.takeAnswered('ses_a')).toBeUndefined();
+  });
+});
+
 describe('debug log', () => {
   const trace = useDebugTrace();
 

@@ -884,6 +884,56 @@ describe('createResponseHook on a ping answered locally', () => {
     expect(evt.response).toBe(response);
   });
 
+  /** Runs `run` while a ping is pending for ses_a, so the hook sees a ping. */
+  async function duringPing(h: ReturnType<typeof harness>, run: () => Promise<void>) {
+    let release!: () => void;
+    const sending = h.pings.send(
+      'ses_a',
+      async () => new Promise<void>((resolve) => (release = resolve))
+    );
+    await run();
+    release();
+    await sending;
+    await flush();
+  }
+
+  /** The body of a local answer, rebuilt without its headers the way another plugin's hook might. */
+  const stripped = (wire: 'anthropic-messages', reason: 'too-late') =>
+    new Response(skippedPingResponse(wire, reason, 'claude-sonnet-5-5').body, { status: 200 });
+
+  test('reports a skipped ping whose response lost the marker header', async () => {
+    const h = harness();
+    await duringPing(h, async () => {
+      h.pings.answered('ses_a', 'too-late');
+      await h.hook(skippedEvent(stripped('anthropic-messages', 'too-late')));
+    });
+    expect(h.skipped).toEqual([{ reason: 'too-late', sessionID: 'ses_a' }]);
+    expect(h.observed).toEqual([]);
+  });
+
+  test('a recorded skip is consumed once, so the next ping response is observed', async () => {
+    const h = harness();
+    await duringPing(h, async () => {
+      h.pings.answered('ses_a', 'too-late');
+      await h.hook(skippedEvent(skippedPingResponse('anthropic-messages', 'too-late', 'm')));
+      await h.hook(skippedEvent(jsonResponse()));
+    });
+    expect(h.skipped).toHaveLength(1);
+    expect(h.observed).toHaveLength(1);
+  });
+
+  test('a recorded skip never outlives its ping', async () => {
+    const h = harness();
+    await duringPing(h, async () => {
+      h.pings.answered('ses_a', 'too-late');
+    });
+    await duringPing(h, async () => {
+      await h.hook(skippedEvent(jsonResponse()));
+    });
+    expect(h.skipped).toEqual([]);
+    expect(h.observed).toHaveLength(1);
+  });
+
   test('a failing engine never fails the response', async () => {
     const h = harness();
     h.fake.fail = true;

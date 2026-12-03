@@ -55,6 +55,7 @@ function harness(
     verdict: null as PingSkip | null,
     failVerdict: false,
     verdictCalls: 0,
+    skippedCalls: 0,
   };
   const engine = {
     snapshot: () => {
@@ -65,6 +66,9 @@ function harness(
       fake.verdictCalls++;
       if (fake.failVerdict) throw new Error('verdict failed');
       return fake.verdict;
+    },
+    pingSkipped: () => {
+      fake.skippedCalls++;
     },
     requestSent: (sessionID: string, info: (typeof sent)[number]['info']) => {
       sent.push({ sessionID, info });
@@ -787,6 +791,30 @@ describe('createRequestHook pings answered locally', () => {
     expect(await evt.response?.text()).toContain('message_start');
     expect(evt.request).toBe(original);
     expect(h.sent).toEqual([]);
+  });
+
+  test('leaves a ping another plugin already answered untouched', async () => {
+    const h = harness();
+    h.fake.verdict = 'too-late';
+    const foreign = Response.json({ answered: 'elsewhere' });
+    const evt = await h.duringPing('ses_a', () =>
+      h.dispatch(body(pingBody()), { kind: 'generate', response: foreign })
+    );
+    expect(evt.response).toBe(foreign);
+    expect(h.fake.verdictCalls).toBe(0);
+    expect(h.fake.skippedCalls).toBe(0);
+    expect(h.sent).toEqual([]);
+  });
+
+  test('records the skip it answered for the response hook', async () => {
+    const h = harness();
+    h.fake.verdict = 'too-late';
+    let recorded: PingSkip | undefined;
+    await h.duringPing('ses_a', async () => {
+      await h.dispatch(body(pingBody()), { kind: 'generate', ...answers });
+      recorded = h.pings.takeAnswered('ses_a');
+    });
+    expect(recorded).toBe('too-late');
   });
 
   test('an overtaken ping on openai-chat gets a Chat Completions stream', async () => {
