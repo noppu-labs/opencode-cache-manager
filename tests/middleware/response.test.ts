@@ -4,6 +4,7 @@ import type { PluginOptions } from '../../src/config/settings.ts';
 import { createResponseHook, type HttpResponseEvent } from '../../src/middleware/response.ts';
 import type { ModelRef, ResponseIdentity } from '../../src/models/cache.ts';
 import type { KeepaliveEngine } from '../../src/services/keepalive-engine.ts';
+import { skippedPingResponse } from '../../src/services/ping-answer.ts';
 import { PingTracker } from '../../src/services/ping-tracker.ts';
 import { ProfileStore } from '../../src/services/profile-store.ts';
 import { useDebugTrace } from '../helpers/debug-log.ts';
@@ -64,11 +65,16 @@ function harness(config: { options?: Partial<PluginOptions> } = {}) {
     get: (ref: ModelRef) => store.get(ref),
   };
   const observed: { sessionID: string; info: Record<string, unknown> }[] = [];
+  const skipped: { sessionID: string; reason: string }[] = [];
   const fake = {
     pending: undefined as Promise<void> | undefined,
     fail: false,
   };
   const engine = {
+    pingSkipped: (sessionID: string, reason: string) => {
+      skipped.push({ sessionID, reason });
+      if (fake.fail) throw new Error('engine down');
+    },
     responseObserved: (sessionID: string, info: Record<string, unknown>) => {
       observed.push({ sessionID, info });
       if (fake.fail) throw new Error('engine down');
@@ -77,7 +83,7 @@ function harness(config: { options?: Partial<PluginOptions> } = {}) {
   } as unknown as KeepaliveEngine;
   const pings = new PingTracker();
   const hook = createResponseHook({ engine, pings, options, profiles });
-  return { hook, pings, observed, fake, learnCalls, forgetCalls, store };
+  return { hook, pings, observed, skipped, fake, learnCalls, forgetCalls, store };
 }
 
 const DEFAULT_BODY = { usage: WRITE_1H };
@@ -847,5 +853,44 @@ describe('debug log', () => {
 
     expect(eventsNamed('response.hook')[0]?.url).toBe('https://api.anthropic.com/v1/messages');
     expect(trace.text()).not.toContain('SECRET');
+  });
+});
+
+describe('createResponseHook on a ping answered locally', () => {
+  const skippedEvent = (response: Response): HttpResponseEvent => ({
+    kind: 'generate',
+    model: { id: 'claude-sonnet-5-5', providerID: 'anthropic' },
+    request: makeRequest('{}'),
+    response,
+    sessionID: 'ses_a',
+  });
+
+  test('reports the skip instead of observing usage and leaves the response alone', async () => {
+    const h = harness();
+    const response = skippedPingResponse('anthropic-messages', 'too-late', 'claude-sonnet-5-5');
+    const evt = skippedEvent(response);
+    let release!: () => void;
+    const sending = h.pings.send(
+      'ses_a',
+      async () => new Promise<void>((resolve) => (release = resolve))
+    );
+    await h.hook(evt);
+    release();
+    await sending;
+    await flush();
+    expect(h.skipped).toEqual([{ reason: 'too-late', sessionID: 'ses_a' }]);
+    expect(h.observed).toEqual([]);
+    expect(h.learnCalls).toEqual([]);
+    expect(evt.response).toBe(response);
+  });
+
+  test('a failing engine never fails the response', async () => {
+    const h = harness();
+    h.fake.fail = true;
+    const response = skippedPingResponse('openai-chat', 'overtaken', 'm');
+    const evt = skippedEvent(response);
+    await h.hook(evt);
+    expect(h.skipped).toHaveLength(1);
+    expect(evt.response).toBe(response);
   });
 });

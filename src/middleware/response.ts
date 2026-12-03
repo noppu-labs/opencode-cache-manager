@@ -9,6 +9,7 @@ import {
   requestWire,
 } from '../services/classify.ts';
 import type { KeepaliveEngine } from '../services/keepalive-engine.ts';
+import { skippedPingReason } from '../services/ping-answer.ts';
 import type { PingTracker } from '../services/ping-tracker.ts';
 import type { ProfileStore } from '../services/profile-store.ts';
 import { observeResponseUsage } from '../services/response-observer.ts';
@@ -49,6 +50,13 @@ function createResponseHook({ engine, pings, options, profiles }: ResponseHookDe
   // oxlint-disable-next-line typescript/require-await -- observation runs in the background; the host only needs a promise that never rejects
   return async (evt: HttpResponseEvent): Promise<void> => {
     try {
+      // A ping the request hook answered never reached the provider: report the skip, read nothing, learn nothing.
+      const skipped = skippedPingReason(evt.response);
+      if (skipped) {
+        dbg('response.pingSkipped', { reason: skipped, sessionID: evt.sessionID });
+        engine.pingSkipped(evt.sessionID, skipped);
+        return;
+      }
       const ref: ModelRef = { id: evt.model.id, providerID: evt.model.providerID };
       const sentWire = requestWire(evt.request);
       const wire = observedWireFor(

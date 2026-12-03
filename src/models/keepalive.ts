@@ -19,6 +19,12 @@ type SkipReason =
   /** No ping can reach the provider before the cache expires, so none is scheduled. */
   | 'too-late';
 
+/**
+ * Why a ping was answered locally instead of sent: a session turn went out after it was fired (`overtaken`), or it
+ * would reach the provider later than `expiresAt - EXPIRY_MARGIN_MS` (`too-late`).
+ */
+type PingSkip = 'overtaken' | 'too-late';
+
 /** OpenCode's request kind for a model call. */
 type RequestKind = 'primary' | 'compaction' | 'title' | 'generate';
 
@@ -62,4 +68,4 @@ interface KeepaliveRecord {
   ttlSource: 'detected' | 'requested' | null;
 }
 
-export type { CacheReadout, SkipReason, RequestKind, KeepaliveSnapshot, KeepaliveRecord };
+export type { CacheReadout, SkipReason, PingSkip, RequestKind, KeepaliveSnapshot, KeepaliveRecord };

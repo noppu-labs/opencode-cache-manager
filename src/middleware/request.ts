@@ -1,6 +1,6 @@
 import type { PluginOptions } from '../config/settings.ts';
 import { BETA_HEADER, SENTINEL_HEADER } from '../constants/anthropic.ts';
-import type { CacheTtlMode, ModelRef } from '../models/cache.ts';
+import type { CacheTtlMode, ModelRef, Wire } from '../models/cache.ts';
 import type { RequestKind } from '../models/keepalive.ts';
 import { resolveActiveMode, transformHttpRequest } from '../services/cache-ttl.ts';
 import {
@@ -13,6 +13,7 @@ import {
 } from '../services/classify.ts';
 import type { KeepaliveEngine } from '../services/keepalive-engine.ts';
 import { alignPingRequest, readMessages } from '../services/ping-alignment.ts';
+import { answerPing } from '../services/ping-answer.ts';
 import type { PingTracker } from '../services/ping-tracker.ts';
 import type { ProfileStore } from '../services/profile-store.ts';
 import { profileFor } from '../services/profiles/index.ts';
@@ -25,7 +26,11 @@ interface HttpRequestEvent {
   readonly model: ModelRef;
   readonly kind: RequestKind;
   request: Request;
-  /** A local answer (`@opencode/plugin` 2.4.4+): set by an earlier `http.request` hook, or by this plugin for a skipped ping; the host then sends nothing. */
+  /**
+   * A local answer (`@opencode/plugin` 2.4.4+): set by an earlier `http.request` hook, or by this plugin for a skipped
+   * ping; the host then sends nothing. Hosts from 2.4.4 on pass it as `undefined` and older hosts leave it out, so its
+   * presence is the feature test.
+   */
   response?: Response;
 }
 
@@ -55,6 +60,45 @@ function logUnhandled(
     url: dbgUrl(evt.request.url),
     wire: cls?.wire ?? null,
   });
+}
+
+/**
+ * Answers a ping overtaken by a session turn, or built too late to land before the expiry, instead of sending it: an
+ * overtaken one would pay for a read the turn already refreshed, a late one for a full write of a lapsed cache. Only on
+ * hosts that offer `response`; any failure sends the ping as usual. True when the ping was answered.
+ */
+async function answerLocally(
+  evt: HttpRequestEvent,
+  engine: KeepaliveEngine,
+  wire: Wire | undefined
+): Promise<boolean> {
+  if (wire === undefined || !('response' in evt)) return false;
+  try {
+    const reason = engine.pingVerdict(evt.sessionID);
+    if (reason === null) return false;
+    const answer = await answerPing(evt.request, wire, reason, evt.model.id);
+    if (answer === undefined) return false;
+    evt.response = answer;
+    dbg('request.pingAnswered', { reason, sessionID: evt.sessionID });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The ping's request aligned with the last primary request, or null once it was answered locally. */
+async function preparePing(
+  evt: HttpRequestEvent,
+  engine: KeepaliveEngine,
+  wire: Wire | undefined,
+  primary: unknown[] | undefined
+): Promise<Request | null> {
+  if (await answerLocally(evt, engine, wire)) return null;
+  try {
+    return await alignPingRequest(evt.request, primary);
+  } catch {
+    return evt.request;
+  }
 }
 
 /** `http.request`: aligns pings with the last primary request, rewrites cache TTLs, and records the request. */
@@ -106,16 +150,20 @@ function createRequestHook({
     const keptWarm = observed && profile.pings;
 
     /*
+     * A ping not worth sending is answered here and goes no further.
      * Alignment runs before the TTL rewrite so the copied primary messages
      * take the ping's own mode and beta header, keeping 1h ahead of 5m.
      */
     let request = original;
     if (isPing && keptWarm) {
-      try {
-        request = await alignPingRequest(original, primaryMessages.get(sessionID));
-      } catch {
-        request = original;
-      }
+      const prepared = await preparePing(
+        evt,
+        engine,
+        route.observedWire,
+        primaryMessages.get(sessionID)
+      );
+      if (prepared === null) return;
+      request = prepared;
     }
     if (rewrites) {
       try {

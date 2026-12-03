@@ -4,10 +4,10 @@ import { existsSync, rmSync } from 'node:fs';
 import { parseCacheProfiles } from '../../src/config/model-patterns.ts';
 import { BUILTIN_DEFAULTS, type PluginOptions } from '../../src/config/settings.ts';
 import { EXTENDED_CACHE_BETA, SENTINEL_HEADER } from '../../src/constants/anthropic.ts';
-import { PING_PROMPT } from '../../src/constants/keepalive.ts';
+import { PING_PROMPT, SKIPPED_PING_HEADER } from '../../src/constants/keepalive.ts';
 import { createRequestHook, type HttpRequestEvent } from '../../src/middleware/request.ts';
 import type { CacheProfileId, ModelRef, CacheUsage } from '../../src/models/cache.ts';
-import type { SkipReason } from '../../src/models/keepalive.ts';
+import type { PingSkip, SkipReason } from '../../src/models/keepalive.ts';
 import { KeepaliveEngine } from '../../src/services/keepalive-engine.ts';
 import { PingTracker } from '../../src/services/ping-tracker.ts';
 import { openaiProfile } from '../../src/services/profiles/openai.ts';
@@ -52,11 +52,19 @@ function harness(
     skipReason: null as SkipReason | null,
     failRequestSent: false,
     failSnapshot: false,
+    verdict: null as PingSkip | null,
+    failVerdict: false,
+    verdictCalls: 0,
   };
   const engine = {
     snapshot: () => {
       if (fake.failSnapshot) throw new Error('snapshot failed');
       return { skipReason: fake.skipReason };
+    },
+    pingVerdict: () => {
+      fake.verdictCalls++;
+      if (fake.failVerdict) throw new Error('verdict failed');
+      return fake.verdict;
     },
     requestSent: (sessionID: string, info: (typeof sent)[number]['info']) => {
       sent.push({ sessionID, info });
@@ -70,9 +78,16 @@ function harness(
     overrides: Partial<Pick<HttpRequestEvent, 'sessionID' | 'kind' | 'response'>> & {
       providerID?: string;
       modelID?: string;
+      /** A host before 2.4.4, whose event has no `response` key. */
+      legacyHost?: boolean;
     } = {}
   ) {
-    const { providerID = 'anthropic', modelID = 'claude-sonnet-5-5', ...rest } = overrides;
+    const {
+      providerID = 'anthropic',
+      modelID = 'claude-sonnet-5-5',
+      legacyHost = false,
+      ...rest
+    } = overrides;
     const evt: HttpRequestEvent = {
       sessionID: 'ses_a',
       kind: 'primary',
@@ -81,6 +96,7 @@ function harness(
       response: undefined,
       ...rest,
     };
+    if (legacyHost) delete evt.response;
     await hook(evt);
     return evt;
   }
@@ -747,6 +763,108 @@ describe('createRequestHook ping alignment', () => {
     await h.dispatch(makeRequest('not json'));
     expect(h.primaryMessages.has('ses_a')).toBe(false);
     expect(h.sent).toHaveLength(1);
+  });
+});
+
+describe('createRequestHook pings answered locally', () => {
+  /** A host from 2.4.4 on passes `response: undefined`, which is how the hook knows it may answer. */
+  const answers = { response: undefined };
+  const pingBody = () => {
+    const value = sampleBody();
+    value.messages = [userText('earlier'), userText(PING_PROMPT)];
+    return value;
+  };
+
+  test('a late ping is answered with a marked 200 stream and never sent or reported', async () => {
+    const h = harness();
+    h.fake.verdict = 'too-late';
+    const original = body(pingBody());
+    const evt = await h.duringPing('ses_a', () =>
+      h.dispatch(original, { kind: 'generate', ...answers })
+    );
+    expect(evt.response?.status).toBe(200);
+    expect(evt.response?.headers.get(SKIPPED_PING_HEADER)).toBe('too-late');
+    expect(await evt.response?.text()).toContain('message_start');
+    expect(evt.request).toBe(original);
+    expect(h.sent).toEqual([]);
+  });
+
+  test('an overtaken ping on openai-chat gets a Chat Completions stream', async () => {
+    const h = harness();
+    h.fake.verdict = 'overtaken';
+    const request = new Request('https://omni.example/v1/chat/completions', {
+      body: JSON.stringify({
+        messages: [
+          { role: 'user', content: 'hello' },
+          { role: 'user', content: PING_PROMPT },
+        ],
+        model: 'claude-opus-5-5',
+        stream: true,
+      }),
+      headers: { 'content-type': 'application/json' },
+      method: 'POST',
+    });
+    const evt = await h.duringPing('ses_a', () =>
+      h.dispatch(request, {
+        kind: 'generate',
+        modelID: 'auto/claude-opus-5-5',
+        providerID: 'omniroute',
+        ...answers,
+      })
+    );
+    expect(evt.response?.headers.get(SKIPPED_PING_HEADER)).toBe('overtaken');
+    expect(await evt.response?.text()).toContain('"object":"chat.completion.chunk"');
+  });
+
+  test('a host without the response field gets the ping sent as before', async () => {
+    const h = harness();
+    h.fake.verdict = 'too-late';
+    const evt = await h.duringPing('ses_a', () =>
+      h.dispatch(body(pingBody()), { kind: 'generate', legacyHost: true })
+    );
+    expect('response' in evt).toBe(false);
+    expect(h.fake.verdictCalls).toBe(0);
+    expect(h.sent.at(-1)?.info.isPing).toBe(true);
+  });
+
+  test('a ping the engine clears is sent', async () => {
+    const h = harness();
+    const evt = await h.duringPing('ses_a', () =>
+      h.dispatch(body(pingBody()), { kind: 'generate', ...answers })
+    );
+    expect(h.fake.verdictCalls).toBe(1);
+    expect(evt.response).toBeUndefined();
+    expect(h.sent.at(-1)?.info.isPing).toBe(true);
+  });
+
+  test("another caller's generate during a ping is never answered", async () => {
+    const h = harness();
+    h.fake.verdict = 'too-late';
+    const other = sampleBody();
+    other.messages = [userText('Summarize this session')];
+    const evt = await h.duringPing('ses_a', () =>
+      h.dispatch(body(other), { kind: 'generate', ...answers })
+    );
+    expect(evt.response).toBeUndefined();
+    expect(h.sent).toHaveLength(1);
+  });
+
+  test('a primary request never asks for a verdict', async () => {
+    const h = harness();
+    h.fake.verdict = 'too-late';
+    const evt = await h.dispatch(body(pingBody()), answers);
+    expect(h.fake.verdictCalls).toBe(0);
+    expect(evt.response).toBeUndefined();
+  });
+
+  test('a failing verdict sends the ping', async () => {
+    const h = harness();
+    h.fake.failVerdict = true;
+    const evt = await h.duringPing('ses_a', () =>
+      h.dispatch(body(pingBody()), { kind: 'generate', ...answers })
+    );
+    expect(evt.response).toBeUndefined();
+    expect(h.sent.at(-1)?.info.isPing).toBe(true);
   });
 });
 

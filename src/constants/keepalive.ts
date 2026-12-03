@@ -21,6 +21,8 @@ const EXPIRY_MARGIN_MS = 15_000;
 /** How often the sidebar refetches the shown session's snapshot. */
 const SIDEBAR_REFRESH_MS = 5000;
 const PING_PROMPT = 'Do not perform any work and do not use tools. Reply with exactly: OK';
+/** Marks a ping the request hook answered itself instead of sending; its value is the `PingSkip` reason. */
+const SKIPPED_PING_HEADER = 'x-cache-manager-skipped-ping';
 
 export {
   TTL_MS,
@@ -31,4 +33,5 @@ export {
   EXPIRY_MARGIN_MS,
   SIDEBAR_REFRESH_MS,
   PING_PROMPT,
+  SKIPPED_PING_HEADER,
 };

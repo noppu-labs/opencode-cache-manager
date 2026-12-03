@@ -14,6 +14,7 @@ import type {
   CacheReadout,
   KeepaliveRecord,
   KeepaliveSnapshot,
+  PingSkip,
   RequestKind,
   SkipReason,
 } from '../models/keepalive.ts';
@@ -255,6 +256,44 @@ class KeepaliveEngine {
       requestSentAt: record.lastRequestAt,
     });
     await this.schedule(sessionID);
+  }
+
+  /**
+   * Checked when a ping's HTTP request is built, which can be long after `fire()`: `overtaken` once a session turn has
+   * gone out since the ping fired, `too-late` past `expiresAt - EXPIRY_MARGIN_MS` (a host retry after a 429 or 529 can
+   * wait minutes). Null sends the ping, as does a session with no known expiry.
+   */
+  public pingVerdict(sessionID: string): PingSkip | null {
+    const state = this.sessions.get(sessionID);
+    if (this.disposed || !state) return null;
+    if (state.pingStretch !== state.stretch) return 'overtaken';
+    if (state.lastRequestAt === null || state.ttl === null) return null;
+    const expiresAt = state.lastRequestAt + TTL_MS[state.ttl];
+    return this.deps.now() > expiresAt - EXPIRY_MARGIN_MS ? 'too-late' : null;
+  }
+
+  /**
+   * A ping answered locally instead of sent. An overtaking turn has already reset the schedule. A late one ends it as
+   * `too-late`, without counting as failed or charged; the ping is refunded unless an earlier attempt was sent.
+   */
+  public pingSkipped(sessionID: string, reason: PingSkip): void {
+    const state = this.sessions.get(sessionID);
+    dbg('engine.pingSkipped', {
+      hasInflight: state?.inflight !== null && state?.inflight !== undefined,
+      reason,
+      sessionID,
+    });
+    if (this.disposed || !state || reason === 'overtaken') return;
+    if (state.inflight) {
+      state.inflight = null;
+      state.pingsUsed = Math.max(0, state.pingsUsed - 1);
+    }
+    this.cancelTimer(state);
+    state.generation++;
+    state.nextPingAt = null;
+    state.retryAt = null;
+    state.skipReason = 'too-late';
+    this.commit(sessionID, state);
   }
 
   public snapshot(sessionID: string): KeepaliveSnapshot {
