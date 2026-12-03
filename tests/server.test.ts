@@ -1626,7 +1626,14 @@ describe('cache-manager RPC', () => {
     await (plugin as any).setup(host.ctx);
     expect(host.rpc()).toBeDefined();
     expect(await host.rpc().getSettings({})).toEqual({
-      global: { mode: '5m', keepalive: true, maxPings: 5, minContextTokens: 50_000, savings: true },
+      global: {
+        mode: '5m',
+        keepalive: true,
+        maxPings: 5,
+        minContextTokens: 50_000,
+        savings: true,
+        websocket: true,
+      },
       session: null,
     });
   });
@@ -1666,6 +1673,43 @@ describe('cache-manager RPC', () => {
     expect(host.store.get('global')).toEqual({ mode: '1h', maxPings: 2 });
     expect(host.emits).toEqual([{ name: 'settings.updated', data: { sessionID: null } }]);
     expect((await host.rpc().getSettings({})).global.mode).toBe('1h');
+  });
+
+  describe('websocket', () => {
+    test('a change through RPC or the command reloads the providers after the write', async () => {
+      const host = createMockCtx();
+      const stored: unknown[] = [];
+      const reload = mock(async () => {
+        stored.push(host.store.get('global'));
+      });
+      host.ctx.provider = { reload, transform: async () => ({ dispose: async () => {} }) };
+      await (plugin as any).setup(host.ctx);
+
+      await host.rpc().setGlobal({ patch: { websocket: false } });
+      await host.command().execute({ ...invocation('websocket on'), sessionID: 'ses_a' });
+
+      expect(stored).toEqual([{ websocket: false }, { websocket: true }]);
+      expect(host.store.has('session/ses_a')).toBe(false);
+    });
+
+    test('other global changes leave the providers alone', async () => {
+      const host = createMockCtx();
+      const reload = mock(async () => {});
+      host.ctx.provider = { reload, transform: async () => ({ dispose: async () => {} }) };
+      await (plugin as any).setup(host.ctx);
+
+      await host.rpc().setGlobal({ patch: { mode: '1h' } });
+
+      expect(reload).not.toHaveBeenCalled();
+    });
+
+    test('a host without ctx.provider still stores the change', async () => {
+      const host = createMockCtx();
+      await (plugin as any).setup(host.ctx);
+
+      expect(await host.rpc().setGlobal({ patch: { websocket: false } })).toEqual({});
+      expect((await host.rpc().getSettings({})).global.websocket).toBe(false);
+    });
   });
 
   test('a global change applies to the http.request hook', async () => {

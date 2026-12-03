@@ -17,6 +17,8 @@ interface Settings {
   maxPings: number;
   minContextTokens: number;
   savings: boolean;
+  /** Global only: a session layer never carries it. */
+  websocket: boolean;
 }
 
 /** A layer that overrides some settings and leaves the rest to lower layers. */
@@ -28,7 +30,22 @@ const BUILTIN_DEFAULTS: Settings = {
   minContextTokens: 50_000,
   mode: '5m',
   savings: true,
+  websocket: true,
 };
+
+/** Fields only the global layers (options, stored global) may set. */
+const GLOBAL_ONLY_FIELDS = ['websocket'] as const;
+
+/** `patch` without the global-only fields: what a session layer may hold. */
+function withoutGlobalOnly(patch: SettingsPatch): SettingsPatch {
+  const { websocket: _websocket, ...rest } = patch;
+  return rest;
+}
+
+/** Only the global-only fields of `patch`. */
+function globalOnlyPart(patch: SettingsPatch): SettingsPatch {
+  return patch.websocket === undefined ? {} : { websocket: patch.websocket };
+}
 
 /** Keeps only the valid fields of `value`; anything else is dropped. */
 function sanitizePatch(value: unknown): SettingsPatch {
@@ -37,6 +54,7 @@ function sanitizePatch(value: unknown): SettingsPatch {
   if (isCacheTtlMode(value.mode)) patch.mode = value.mode;
   if (typeof value.keepalive === 'boolean') patch.keepalive = value.keepalive;
   if (typeof value.savings === 'boolean') patch.savings = value.savings;
+  if (typeof value.websocket === 'boolean') patch.websocket = value.websocket;
   if (isNonNegativeInteger(value.maxPings) && value.maxPings <= MAX_PINGS_LIMIT) {
     patch.maxPings = value.maxPings;
   }
@@ -50,7 +68,7 @@ function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
-/** Reads the plugin options (`defaultMode`, `keepalive.*`, `savings`) as a settings layer. */
+/** Reads the plugin options (`defaultMode`, `keepalive.*`, `savings`, `websocket`) as a settings layer. */
 function settingsFromOptions(options: unknown): SettingsPatch {
   if (!isRecord(options)) return {};
   const keepalive = isRecord(options.keepalive) ? options.keepalive : {};
@@ -60,6 +78,7 @@ function settingsFromOptions(options: unknown): SettingsPatch {
     minContextTokens: keepalive.minContextTokens,
     mode: options.defaultMode,
     savings: options.savings,
+    websocket: options.websocket,
   });
 }
 
@@ -129,6 +148,7 @@ function mergeSettings(...layers: SettingsPatch[]): Settings {
     if (layer.maxPings !== undefined) merged.maxPings = layer.maxPings;
     if (layer.minContextTokens !== undefined) merged.minContextTokens = layer.minContextTokens;
     if (layer.savings !== undefined) merged.savings = layer.savings;
+    if (layer.websocket !== undefined) merged.websocket = layer.websocket;
   }
   return merged;
 }
@@ -136,9 +156,12 @@ function mergeSettings(...layers: SettingsPatch[]): Settings {
 export type { DebugOptions, Settings, SettingsPatch, PluginOptions };
 export {
   BUILTIN_DEFAULTS,
+  GLOBAL_ONLY_FIELDS,
   MAX_PINGS_LIMIT,
+  globalOnlyPart,
   sanitizePatch,
   settingsFromOptions,
   pluginOptions,
   mergeSettings,
+  withoutGlobalOnly,
 };

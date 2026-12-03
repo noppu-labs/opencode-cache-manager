@@ -38,6 +38,13 @@ describe('parseCommandArg', () => {
     expect(parseCommandArg('savings maybe')).toEqual({ type: 'invalid' });
   });
 
+  test('parses websocket on and off', () => {
+    expect(parseCommandArg('websocket on')).toEqual({ type: 'set', patch: { websocket: true } });
+    expect(parseCommandArg('websocket off')).toEqual({ type: 'set', patch: { websocket: false } });
+    expect(parseCommandArg('WEBSOCKET OFF')).toEqual({ type: 'set', patch: { websocket: false } });
+    expect(parseCommandArg('websocket maybe')).toEqual({ type: 'invalid' });
+  });
+
   test('parses keepalive on and off', () => {
     expect(parseCommandArg('keepalive on')).toEqual({ type: 'set', patch: { keepalive: true } });
     expect(parseCommandArg('KEEPALIVE OFF')).toEqual({ type: 'set', patch: { keepalive: false } });

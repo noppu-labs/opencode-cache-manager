@@ -4,11 +4,14 @@ import { join } from 'node:path';
 
 import {
   BUILTIN_DEFAULTS,
+  GLOBAL_ONLY_FIELDS,
+  globalOnlyPart,
   mergeSettings,
   pluginOptions,
   sanitizePatch,
   settingsFromOptions,
   type SettingsPatch,
+  withoutGlobalOnly,
 } from '../../src/config/settings.ts';
 
 describe('mergeSettings', () => {
@@ -20,12 +23,19 @@ describe('mergeSettings', () => {
       maxPings: 5,
       minContextTokens: 50_000,
       savings: true,
+      websocket: true,
     });
   });
 
   test('savings defaults on and a layer can turn it off', () => {
     expect(mergeSettings().savings).toBe(true);
     expect(mergeSettings({ savings: false }).savings).toBe(false);
+  });
+
+  test('websocket defaults on and a later layer wins', () => {
+    expect(mergeSettings().websocket).toBe(true);
+    expect(mergeSettings({ websocket: false }).websocket).toBe(false);
+    expect(mergeSettings({ websocket: false }, { websocket: true }).websocket).toBe(true);
   });
 
   test('later layers win field by field', () => {
@@ -44,8 +54,14 @@ describe('sanitizePatch', () => {
       maxPings: 0,
       minContextTokens: 0,
       savings: false,
+      websocket: false,
     };
     expect(sanitizePatch(patch)).toEqual(patch);
+  });
+
+  test('drops a non-boolean websocket', () => {
+    expect(sanitizePatch({ websocket: 'off' })).toEqual({});
+    expect(sanitizePatch({ websocket: 0 })).toEqual({});
   });
 
   test('drops invalid fields and unknown keys', () => {
@@ -70,6 +86,22 @@ describe('sanitizePatch', () => {
     expect(sanitizePatch(null)).toEqual({});
     expect(sanitizePatch('1h')).toEqual({});
     expect(sanitizePatch([])).toEqual({});
+  });
+});
+
+describe('global-only fields', () => {
+  test('withoutGlobalOnly drops websocket and keeps the rest', () => {
+    expect(withoutGlobalOnly({ mode: '1h', websocket: false })).toEqual({ mode: '1h' });
+    expect(withoutGlobalOnly({ websocket: true })).toEqual({});
+  });
+
+  test('globalOnlyPart keeps only websocket', () => {
+    expect(globalOnlyPart({ mode: '1h', websocket: false })).toEqual({ websocket: false });
+    expect(globalOnlyPart({ mode: '1h' })).toEqual({});
+  });
+
+  test('GLOBAL_ONLY_FIELDS lists websocket', () => {
+    expect(GLOBAL_ONLY_FIELDS).toEqual(['websocket']);
   });
 });
 
@@ -144,6 +176,11 @@ describe('savings and modelsDevPrices options', () => {
   test('savings is a top-level option, not under keepalive', () => {
     expect(settingsFromOptions({ savings: false })).toEqual({ savings: false });
     expect(settingsFromOptions({ keepalive: { savings: false } })).toEqual({});
+  });
+
+  test('websocket is a top-level boolean option', () => {
+    expect(settingsFromOptions({ websocket: false })).toEqual({ websocket: false });
+    expect(settingsFromOptions({ websocket: 'no' })).toEqual({});
   });
 
   test('modelsDevPrices defaults to false and needs a boolean', () => {

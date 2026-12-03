@@ -17,8 +17,9 @@ async function setup(seed: Record<string, unknown> = {}) {
   const settingsChanged = mock(async (_sessionID: string | null): Promise<object> => ({}));
   const snapshot = mock((_sessionID: string) => SNAPSHOT);
   const engine = { snapshot } as unknown as KeepaliveEngine;
-  const handlers = createRpcHandlers({ store, engine, settingsChanged });
-  return { handlers, data, settingsChanged, snapshot };
+  const transportChanged = mock(async () => {});
+  const handlers = createRpcHandlers({ store, engine, settingsChanged, transportChanged });
+  return { handlers, data, settingsChanged, transportChanged, snapshot };
 }
 
 describe('createRpcHandlers', () => {
@@ -32,6 +33,7 @@ describe('createRpcHandlers', () => {
           maxPings: 5,
           minContextTokens: 50_000,
           savings: true,
+          websocket: true,
         },
         session: null,
       });
@@ -82,6 +84,16 @@ describe('createRpcHandlers', () => {
       await handlers.setSession({ sessionID: 'ses_x', patch: { keepalive: false } });
       expect(data.get('session/ses_x')).toEqual({ mode: '1h', keepalive: false });
     });
+
+    test('rejects websocket as global only, changing nothing', async () => {
+      const { handlers, data, settingsChanged, transportChanged } = await setup();
+      await expect(
+        handlers.setSession({ sessionID: 'ses_x', patch: { mode: '1h', websocket: false } })
+      ).rejects.toThrow('Invalid session patch fields (global only): websocket');
+      expect(data.size).toBe(0);
+      expect(settingsChanged).not.toHaveBeenCalled();
+      expect(transportChanged).not.toHaveBeenCalled();
+    });
   });
 
   describe('setGlobal', () => {
@@ -96,6 +108,24 @@ describe('createRpcHandlers', () => {
       expect(settingsChanged).toHaveBeenCalledTimes(1);
       expect(settingsChanged).toHaveBeenCalledWith(null);
       expect((await handlers.getSettings({})).global.mode).toBe('1h');
+    });
+
+    test('changes the transport after storing websocket', async () => {
+      const { handlers, data, transportChanged } = await setup();
+      let stored: unknown;
+      transportChanged.mockImplementationOnce(async () => {
+        stored = data.get('global');
+      });
+      await handlers.setGlobal({ patch: { websocket: false } });
+      expect(transportChanged).toHaveBeenCalledTimes(1);
+      expect(stored).toEqual({ websocket: false });
+      expect((await handlers.getSettings({})).global.websocket).toBe(false);
+    });
+
+    test('leaves the transport alone for other fields', async () => {
+      const { handlers, transportChanged } = await setup();
+      await handlers.setGlobal({ patch: { mode: '1h' } });
+      expect(transportChanged).not.toHaveBeenCalled();
     });
   });
 

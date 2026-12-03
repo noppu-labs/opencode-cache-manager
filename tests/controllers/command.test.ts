@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from 'bun:test';
+import { describe, expect, mock, spyOn, test } from 'bun:test';
 
 import { createCacheManagerCommand } from '../../src/controllers/command.ts';
 import { SettingsStore } from '../../src/services/settings-store.ts';
@@ -16,9 +16,10 @@ async function setup(options: Record<string, unknown> = {}, seed: Record<string,
   const say = mock(async (sessionID: string, text: string) => {
     said.push({ sessionID, text });
   });
-  const command = createCacheManagerCommand({ store, settingsChanged, say });
+  const transportChanged = mock(async () => {});
+  const command = createCacheManagerCommand({ store, settingsChanged, say, transportChanged });
   const run = (text: string) => command.execute({ sessionID: SESSION, prompt: { text } });
-  return { data, run, command, settingsChanged, said };
+  return { data, run, command, settingsChanged, transportChanged, said, store };
 }
 
 describe('createCacheManagerCommand', () => {
@@ -108,12 +109,54 @@ describe('createCacheManagerCommand', () => {
     expect(data.has('global')).toBe(false);
   });
 
-  test('status text ends with the savings setting', async () => {
+  test('status text ends with the savings and websocket settings', async () => {
     const { run, said } = await setup();
     await run('status');
-    expect(said[0].text).toContain('min context 50000 tokens, savings on.');
+    expect(said[0].text).toContain('min context 50000 tokens, savings on, websocket on.');
     await run('savings off');
-    expect(said[1].text).toContain('min context 50000 tokens, savings off.');
+    expect(said[1].text).toContain('min context 50000 tokens, savings off, websocket on.');
+  });
+
+  describe('websocket', () => {
+    test('off writes the global layer and changes the transport once', async () => {
+      const { run, data, said, store, transportChanged } = await setup();
+      const setGlobal = spyOn(store, 'setGlobal');
+      const setSession = spyOn(store, 'setSession');
+
+      await run('websocket off');
+
+      expect(setGlobal).toHaveBeenCalledTimes(1);
+      expect(setGlobal).toHaveBeenCalledWith({ websocket: false });
+      expect(setSession).not.toHaveBeenCalled();
+      expect(data.get('global')).toEqual({ websocket: false });
+      expect(data.has(`session/${SESSION}`)).toBe(false);
+      expect(transportChanged).toHaveBeenCalledTimes(1);
+      expect(said[0].text).toContain('websocket off');
+    });
+
+    test('changes the transport after the global write', async () => {
+      const { run, data, transportChanged } = await setup();
+      let stored: unknown;
+      transportChanged.mockImplementationOnce(async () => {
+        stored = data.get('global');
+      });
+      await run('websocket off');
+      expect(stored).toEqual({ websocket: false });
+    });
+
+    test('other settings do not change the transport', async () => {
+      const { run, transportChanged } = await setup();
+      await run('1h');
+      await run('keepalive off');
+      await run('reset');
+      expect(transportChanged).not.toHaveBeenCalled();
+    });
+
+    test('status reports it', async () => {
+      const { run, said } = await setup();
+      await run('status');
+      expect(said[0].text).toContain('websocket on');
+    });
   });
 
   test('reset removes the session patch', async () => {
@@ -164,7 +207,17 @@ describe('createCacheManagerCommand', () => {
     await run('not-a-mode');
     expect(data.size).toBe(0);
     expect(said).toHaveLength(1);
-    for (const word of ['5m', '1h', 'hybrid', 'status', 'reset', 'keepalive', 'pings', 'min']) {
+    for (const word of [
+      '5m',
+      '1h',
+      'hybrid',
+      'status',
+      'reset',
+      'keepalive',
+      'pings',
+      'min',
+      'websocket on|off',
+    ]) {
       expect(said[0].text).toContain(word);
     }
     expect(settingsChanged).not.toHaveBeenCalled();
@@ -193,7 +246,12 @@ describe('createCacheManagerCommand', () => {
       const say = mock(async () => {
         seen.push('said');
       });
-      const command = createCacheManagerCommand({ store, settingsChanged, say });
+      const command = createCacheManagerCommand({
+        store,
+        settingsChanged,
+        say,
+        transportChanged: async () => {},
+      });
       await command.execute({ sessionID: SESSION, prompt: { text: '1h' } });
       expect(seen).toEqual([{ mode: '1h' }, 'changed', 'said']);
     });

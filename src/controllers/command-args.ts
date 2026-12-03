@@ -47,6 +47,26 @@ function parseTokenCount(text: string | undefined): number | undefined {
   return Number.isSafeInteger(count) ? count : undefined;
 }
 
+/** `keepalive|savings|websocket on|off` as a patch; `undefined` for anything else. */
+function parseSwitch(command: string, value: string | undefined): SettingsPatch | undefined {
+  if (value !== 'on' && value !== 'off') return undefined;
+  const on = value === 'on';
+  switch (command) {
+    case 'keepalive': {
+      return { keepalive: on };
+    }
+    case 'savings': {
+      return { savings: on };
+    }
+    case 'websocket': {
+      return { websocket: on };
+    }
+    default: {
+      return undefined;
+    }
+  }
+}
+
 /**
  * Parses a slash-command argument into an action. Accepts a raw string, a
  * `PromptInput.Prompt`-shaped object, or an array of `{ text }` parts.
@@ -61,12 +81,8 @@ function parseCommandArg(raw: unknown): CommandAction {
   const [command, value, ...rest] = text.split(/\s+/u);
   if (rest.length > 0) return { type: 'invalid' };
 
-  if (command === 'keepalive' && (value === 'on' || value === 'off')) {
-    return { patch: { keepalive: value === 'on' }, type: 'set' };
-  }
-  if (command === 'savings' && (value === 'on' || value === 'off')) {
-    return { patch: { savings: value === 'on' }, type: 'set' };
-  }
+  const switched = parseSwitch(command, value);
+  if (switched !== undefined) return { patch: switched, type: 'set' };
   if (command === 'pings' && /^\d+$/u.test(value ?? '')) {
     const maxPings = Number(value);
     if (maxPings <= MAX_PINGS_LIMIT) return { patch: { maxPings }, type: 'set' };

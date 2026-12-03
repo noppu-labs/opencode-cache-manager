@@ -1,6 +1,7 @@
 import {
   mergeSettings,
   sanitizePatch,
+  withoutGlobalOnly,
   type Settings,
   type SettingsPatch,
 } from '../config/settings.ts';
@@ -13,7 +14,10 @@ const LEGACY_MODE_KEY = 'mode';
 const SESSION_KEY_PREFIX = 'session/';
 const sessionKey = (sessionID: string): string => `${SESSION_KEY_PREFIX}${sessionID}`;
 
-/** Layered settings: built-in defaults < plugin options < stored global < stored per-session. */
+/**
+ * Layered settings: built-in defaults < plugin options < stored global < stored per-session.
+ * The session layer never holds the global-only fields.
+ */
 class SettingsStore {
   private storedGlobal: SettingsPatch = {};
   private readonly sessions = new Map<string, SettingsPatch>();
@@ -38,7 +42,7 @@ class SettingsStore {
   public async sessionPatch(sessionID: string): Promise<SettingsPatch> {
     let patch = this.sessions.get(sessionID);
     if (patch === undefined) {
-      patch = sanitizePatch(await this.kv.get(sessionKey(sessionID)));
+      patch = withoutGlobalOnly(sanitizePatch(await this.kv.get(sessionKey(sessionID))));
       this.sessions.set(sessionID, patch);
     }
     return patch;
@@ -54,7 +58,7 @@ class SettingsStore {
   }
 
   public async setSession(sessionID: string, patch: SettingsPatch): Promise<void> {
-    const merged = { ...(await this.sessionPatch(sessionID)), ...patch };
+    const merged = { ...(await this.sessionPatch(sessionID)), ...withoutGlobalOnly(patch) };
     this.sessions.set(sessionID, merged);
     await this.kv.set(sessionKey(sessionID), merged);
   }

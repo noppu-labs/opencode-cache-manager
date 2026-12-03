@@ -1,4 +1,4 @@
-import { mergeSettings, type Settings, type SettingsPatch } from '../config/settings.ts';
+import { mergeSettings, type SettingsPatch } from '../config/settings.ts';
 import { parseCommandArg } from '../controllers/command-args.ts';
 import type { CacheTtlRpcClient } from '../rpc.ts';
 import { errorMessage, formatTokens } from '../utils/format.ts';
@@ -65,7 +65,7 @@ function createCommandRunner({ rpc, toast, currentSessionID, openPicker }: Comma
   };
 }
 
-function describeChange(field: keyof Settings, patch: SettingsPatch): string | undefined {
+function describeChange(field: (typeof FIELDS)[number], patch: SettingsPatch): string | undefined {
   const value = patch[field];
   if (value === undefined) return undefined;
   return `Session ${FIELD_INFO[field].label} set to ${formatValue(field, value)}.`;

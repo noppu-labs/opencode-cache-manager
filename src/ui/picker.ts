@@ -39,7 +39,7 @@ const RESET_SESSION_OPTION = {
 
 const onOff = (value: boolean): string => (value ? 'on' : 'off');
 
-type Field = keyof Settings;
+type Field = Exclude<keyof Settings, 'websocket'>;
 type Scope = 'session' | 'global';
 interface Choice<Value> {
   title: string;

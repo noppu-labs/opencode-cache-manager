@@ -35,6 +35,7 @@ function setup(options: Options = {}) {
     maxPings: 5,
     minContextTokens: 50_000,
     savings: true,
+    websocket: true,
     ...options.global,
   };
 

@@ -114,6 +114,35 @@ describe('SettingsStore', () => {
     expect(data.get('global')).toEqual({ mode: '1h', maxPings: 3 });
     expect(store.global()).toEqual({ ...BUILTIN_DEFAULTS, mode: '1h', maxPings: 3 });
   });
+
+  describe('websocket is global only', () => {
+    test('setSession drops it before storing', async () => {
+      const { kv, data } = memoryKv();
+      const store = new SettingsStore(kv, {});
+      await store.load();
+      await store.setSession('ses_a', { websocket: false, mode: '1h' });
+      expect(data.get('session/ses_a')).toEqual({ mode: '1h' });
+      expect(await store.sessionPatch('ses_a')).toEqual({ mode: '1h' });
+    });
+
+    test('a stored session record carrying it loads without it', async () => {
+      const { kv, data } = memoryKv();
+      data.set('session/ses_a', { websocket: false });
+      const store = new SettingsStore(kv, {});
+      await store.load();
+      expect(await store.sessionPatch('ses_a')).toEqual({});
+      expect((await store.effective('ses_a')).websocket).toBe(true);
+    });
+
+    test('effective follows the global layer', async () => {
+      const { kv } = memoryKv();
+      const store = new SettingsStore(kv, {});
+      await store.load();
+      await store.setGlobal({ websocket: false });
+      await store.setSession('ses_a', { websocket: true });
+      expect((await store.effective('ses_a')).websocket).toBe(false);
+    });
+  });
 });
 
 const notFound = (extra: Record<string, unknown> = {}) =>

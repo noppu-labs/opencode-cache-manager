@@ -138,11 +138,20 @@ export default Plugin.define({
       return {};
     };
 
+    /** Re-reads the stored global layer and reloads the providers; a host without `ctx.provider` only re-reads. */
+    const transportChanged = async (): Promise<void> => {
+      await store.load();
+      await ctx.provider?.reload();
+    };
+
     try {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the host types handler inputs as unknown, while the handlers take the shapes the method schemas validate
-      const handlers = createRpcHandlers({ engine, settingsChanged, store }) as RpcHandlers<
-        typeof CacheTtlRpc
-      >;
+      const handlers = createRpcHandlers({
+        engine,
+        settingsChanged,
+        store,
+        transportChanged,
+      }) as RpcHandlers<typeof CacheTtlRpc>;
       rpcRegistration = await ctx.rpc.register(CacheTtlRpc, handlers);
     } catch {
       // RPC is optional (older hosts / headless runs): keep command + hook.
@@ -154,6 +163,7 @@ export default Plugin.define({
           say: async (sessionID, text) => ctx.session.synthetic({ resume: false, sessionID, text }),
           settingsChanged,
           store,
+          transportChanged,
         })
       );
     });
