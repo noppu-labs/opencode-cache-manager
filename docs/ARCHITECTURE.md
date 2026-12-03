@@ -30,6 +30,8 @@ OpenCode calls the `http.request` hook (`src/middleware/request.ts`) before it s
 4. Lets the profile rewrite the JSON body for the mode: TTLs on `cache_control` blocks, breakpoints where the profile adds them, and the `anthropic-beta` header for 1h (`src/services/cache-ttl.ts`, `src/services/profiles/`). The `x-cache-ttl` header is removed.
 5. Tells the keepalive engine a request went out.
 
+When another plugin has already answered the request itself, the event carries a `response` (`@opencode/plugin` 2.4.4+) and the host sends nothing. The hook then does none of the above: there is no request to rewrite and the provider's cache was not refreshed, so the engine is not told of it. That only covers a plugin registered before this one. A later plugin's answer reaches the `http.response` hook like any other response: an error counts as a failed request, and a 2xx without usage is treated as a successful turn, the same as a real stream cancelled before its usage block.
+
 The request keeps its URL and method. The only header changes are the merged `anthropic-beta` value, the removed `x-cache-ttl`, and `content-length`, which is dropped when a ping's body is replaced so that it is recomputed. If the rewrite throws, the request goes out as OpenCode built it and a warning is written to the console.
 
 ### Reading a response

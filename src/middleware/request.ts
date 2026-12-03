@@ -25,6 +25,8 @@ interface HttpRequestEvent {
   readonly model: ModelRef;
   readonly kind: RequestKind;
   request: Request;
+  /** A local answer (`@opencode/plugin` 2.4.4+): set by an earlier `http.request` hook, or by this plugin for a skipped ping; the host then sends nothing. */
+  response?: Response;
 }
 
 interface RequestHookDeps {
@@ -65,6 +67,8 @@ function createRequestHook({
   primaryMessages,
 }: RequestHookDeps) {
   return async (evt: HttpRequestEvent): Promise<void> => {
+    // Answered by another plugin, so nothing reaches the provider: no cache to rewrite or to treat as refreshed.
+    if (evt.response !== undefined) return;
     const ref: ModelRef = { id: evt.model.id, providerID: evt.model.providerID };
     const anthropicProvider = isAnthropicProvider(ref.providerID);
     const deps = {

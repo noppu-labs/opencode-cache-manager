@@ -67,7 +67,7 @@ function harness(
 
   async function dispatch(
     request: Request,
-    overrides: Partial<Pick<HttpRequestEvent, 'sessionID' | 'kind'>> & {
+    overrides: Partial<Pick<HttpRequestEvent, 'sessionID' | 'kind' | 'response'>> & {
       providerID?: string;
       modelID?: string;
     } = {}
@@ -78,6 +78,7 @@ function harness(
       kind: 'primary',
       model: { providerID, id: modelID },
       request,
+      response: undefined,
       ...rest,
     };
     await hook(evt);
@@ -438,6 +439,41 @@ describe('createRequestHook engine reporting', () => {
     await h.store.setSession('ses_a', { mode: '1h' });
     const evt = await h.dispatch(body());
     expect(evt.request.headers.get('anthropic-beta')).toBe(EXTENDED_CACHE_BETA);
+  });
+});
+
+describe('createRequestHook with a request another plugin answered', () => {
+  /** A plugin registered earlier answered the request itself; the host sends nothing. */
+  const answered = () =>
+    Response.json({ error: { message: 'answered by plugin' } }, { status: 403 });
+  test('the request is neither rewritten nor reported', async () => {
+    const h = harness();
+    await h.store.setSession('ses_a', { mode: '1h' });
+    const request = body();
+    const out = await h.dispatch(request, { response: answered() });
+
+    expect(out.request).toBe(request);
+    expect(out.request.headers.get('anthropic-beta')).toBeNull();
+    expect(h.sent).toHaveLength(0);
+    expect(h.primaryMessages.size).toBe(0);
+  });
+
+  test('a stored primary is kept, so a later ping can still align with it', async () => {
+    const h = harness();
+    await h.dispatch(body());
+    expect(h.primaryMessages.has('ses_a')).toBe(true);
+
+    await h.dispatch(body(), { kind: 'compaction', response: answered() });
+    expect(h.primaryMessages.has('ses_a')).toBe(true);
+    expect(h.sent).toHaveLength(1);
+  });
+
+  test('the request is still rewritten and reported when no response is set', async () => {
+    const h = harness();
+    await h.store.setSession('ses_a', { mode: '1h' });
+    const evt = await h.dispatch(body());
+    expect(evt.request.headers.get('anthropic-beta')).toBe(EXTENDED_CACHE_BETA);
+    expect(h.sent).toHaveLength(1);
   });
 });
 

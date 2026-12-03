@@ -972,6 +972,34 @@ describe('keepalive engine: review fixes', () => {
     });
   });
 
+  test('an ok response without usage on a primary turn confirms the send time', async () => {
+    /*
+     * A real stream cancelled before its usage block arrives this way (response-observer.ts keeps reading a
+     * cancelled stream for the same reason), and the request did reach the provider. A response another
+     * plugin answered locally arrives the same way and cannot be told apart here.
+     */
+    const h = harness({ settings: { maxPings: 1 } });
+    await h.request('s1', write5m, '5m');
+    expect(h.engine.snapshot('s1')).toMatchObject({ lastRequestAt: 0, expiresAt: 5 * MIN });
+
+    await h.advance(3 * MIN);
+    h.engine.requestSent('s1', { requestedTtl: '5m', isPing: false });
+    await h.flush();
+    await h.engine.responseObserved('s1', {
+      usage: undefined,
+      ok: true,
+      isPing: false,
+      kind: 'primary',
+    });
+    await h.flush();
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      contextTokens: 80_100,
+      lastRequestAt: 3 * MIN,
+      expiresAt: 8 * MIN,
+      nextPingAt: 7 * MIN,
+    });
+  });
+
   test('a rejected settings lookup never leaves a stale nextPingAt advertised', async () => {
     const h = harness();
     await h.request('s1', write1h);
