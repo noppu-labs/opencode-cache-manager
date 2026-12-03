@@ -17,11 +17,8 @@
 // them in the cacheProfiles plugin option ("openai" manages a model, "implicit"
 // leaves it alone).
 //
-// "transport": "http" is required. By default the built-in "openai" provider
-// sends your prompts over a WebSocket, which the plugin can't see: it adds no
-// 12h breakpoint, reads no usage and sends no keepalive pings, and the
-// x-cache-ttl header reaches OpenAI. Titles, compaction and pings use HTTP
-// either way. HTTP gives up the socket's lower latency.
+// "transport": "http" is required: by default the built-in "openai" provider uses a WebSocket the plugin can't see.
+// See docs/SUPPORTED_PROVIDERS.md, "Native openai provider: use HTTP transport".
 //
 // Plugin options go in the plugin entry of your own opencode.jsonc, not in this
 // file (see the README):
