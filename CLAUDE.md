@@ -95,7 +95,7 @@ src/
 │   ├── response-report.ts     # reportResponse: traces a parsed response and tells the engine, shared by HTTP and socket
 │   ├── socket-frame.ts        # rewriteSocketFrame (breakpoints on a response.create frame; none on hybrid continuations) and isBreakpointRejection
 │   ├── socket-turns.ts        # SocketTurns: per-session socket state (handshake mode, turn in flight, alignment record) and the back-off flag
-│   ├── transport.ts           # providersToForceHttp: WebSocket providers with a managed GPT-5.6+ model, for the websocket-off transform
+│   ├── transport.ts           # providersToForceHttp: WebSocket providers with a model the openai profile manages, for the websocket-off transform
 │   ├── response-observer.ts   # observeResponseUsage: response tee that feeds a ResponseParsers set
 │   ├── usage.ts               # Anthropic usage/SSE parsing and response model identity (ANTHROPIC_PARSERS), shared helpers: contextTokens, hasCacheActivity, grantedTtl
 │   ├── usage-openai.ts        # openai-chat usage, finish reason and model identity parsing (OPENAI_PARSERS)

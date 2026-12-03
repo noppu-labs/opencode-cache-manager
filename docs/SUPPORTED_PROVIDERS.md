@@ -63,13 +63,14 @@ Checked against OpenAI on OpenCode 2.4.4 with `gpt-5.6-luna` (December 2026):
 
 `gpt-6-luna` behaved the same way.
 
-The WebSocket setting is the way back to HTTP if socket support misbehaves. Turn it off in the picker's Global section, with `/cache-manager websocket off`, or with `"websocket": false` in the plugin options. The plugin then sets `"transport": "http"` on every provider that uses the WebSocket and has a model the `openai` profile manages (a GPT-5.6+ name or an `"openai"` entry in `cacheProfiles`), from the next turn and without a restart. With `openaiCompatible` off the setting has no effect. Other providers, such as xAI's, keep their socket. Turning it back on returns those providers to the socket.
+The WebSocket setting is the way back to HTTP if socket support misbehaves. Turn it off in the picker's Global section, with `/cache-manager websocket off`, or with `"websocket": false` in the plugin options. The plugin then sets `"transport": "http"` on every provider that uses the WebSocket and has a model the `openai` profile manages (a GPT-5.6+ name, unless a `cacheProfiles` entry maps it elsewhere, or an `"openai"` entry in `cacheProfiles`), from the next turn and without a restart. With `openaiCompatible` off the setting has no effect. Other providers, such as xAI's, keep their socket. Turning it back on returns those providers to the socket.
 
 Known limitations:
 
 - The setting is global. A change from the TUI goes to the plugin instance of the current session's directory. OpenCode instances in other directories pick it up on their next reload or restart. This holds for every global setting changed from the TUI.
 - An agent whose own `request.settings` set `"transport": "websocket"` keeps the socket when the setting is off.
-- If OpenAI rejects a socket frame over the cache breakpoint, that one turn fails. The plugin then stops adding breakpoints to socket frames until OpenCode restarts or reloads the plugin; usage, the sidebar and keepalive keep working.
+- If OpenAI rejects a socket frame over the cache breakpoint, that one turn fails. The plugin then stops adding breakpoints to socket frames until OpenCode restarts, even if the plugin reloads; usage, the sidebar and keepalive keep working.
+- The setting matches a provider's models by their key in the provider's model list, not by the upstream model ID. An alias key such as `fast` mapped to `gpt-5.6` doesn't switch its provider to HTTP unless a `cacheProfiles` entry maps the alias to `"openai"`.
 - A mode change in the middle of a chain applies from the next frame and doesn't open a new socket, so that frame is still a continuation. Switching to `hybrid` adds no prefix breakpoint until the next full frame, which comes with the next socket (at the latest after OpenAI's 60-minute connection limit). Switching to `5m` leaves the earlier 12h breakpoints in the chain, which costs nothing more.
 - Once a session's cache has expired or keepalive is turned off, later continuation turns on the same socket are no longer tracked for pings, so pings go out without the copied breakpoint until the next full frame. As the probe above shows, such pings still read the cache.
 
