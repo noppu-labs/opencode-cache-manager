@@ -96,7 +96,7 @@ With OpenCode's built-in `openai` provider, set `"transport": "http"` in its `se
 
 ## Install
 
-Requires OpenCode V2 2.0.22 or later. Tested with OpenCode 2.4.2.
+Requires OpenCode V2 2.0.22 or later. Tested with OpenCode 2.4.4.
 
 ### Via CLI
 
