@@ -75,7 +75,8 @@ src/
 │   ├── ledger-store.ts        # storage-backed per-session ledger totals
 │   ├── keepalive-store.ts     # storage-backed records of armed sessions, so a schedule outlives a plugin reload; each owned by the process and directory that wrote it
 │   ├── savings-ledger.ts      # SavingsLedger: records ping costs and rescued stretches per session
-│   ├── ping-tracker.ts        # which generate calls are pings, and their response promises
+│   ├── ping-tracker.ts        # which generate calls are pings, their response promises, and the record of pings answered locally
+│   ├── ping-answer.ts         # local answer to a skipped ping: per-wire SSE stream, marker header, ping-prompt check
 │   ├── settings-store.ts      # storage-backed SettingsStore and the deleted-session sweep (settings, ledger and keepalive keys, one lookup per session)
 │   ├── cache-ttl.ts           # TTL rewrite of the request body and beta header merge (both wires)
 │   ├── cache-control.ts       # cache_control block helpers shared by both wires
