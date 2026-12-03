@@ -13,10 +13,11 @@ import { skippedPingReason } from '../services/ping-answer.ts';
 import type { PingTracker } from '../services/ping-tracker.ts';
 import type { ProfileStore } from '../services/profile-store.ts';
 import { observeResponseUsage } from '../services/response-observer.ts';
+import { reportResponse } from '../services/response-report.ts';
 import { OPENAI_PARSERS } from '../services/usage-openai.ts';
 import { RESPONSES_PARSERS } from '../services/usage-responses.ts';
 import { ANTHROPIC_PARSERS } from '../services/usage.ts';
-import { dbg, dbgLabel, dbgUrl } from '../utils/debug-log.ts';
+import { dbg, dbgUrl } from '../utils/debug-log.ts';
 import { isNonEmptyString } from '../utils/is-non-empty-string.ts';
 
 /** The fields of OpenCode's `http.response` hook event this plugin reads or writes. */
@@ -145,31 +146,14 @@ function createResponseHook({
         unmanagedCheck,
         observed.identity,
       ])
-        .then(async ([usage, stopReason, unmanaged, identity]) => {
-          dbg('response.parsed', {
-            cacheRead: usage?.cacheReadTokens ?? null,
-            cacheWrite: usage?.cacheWriteTokens ?? null,
-            hasUsage: usage !== undefined,
-            inputTokens: usage?.inputTokens ?? null,
-            isPing,
-            kind,
-            ok,
-            reportedModel: identity?.model === undefined ? null : dbgLabel(identity.model),
+        .then(async ([usage, stopReason, unmanaged, identity]) =>
+          reportResponse(
+            engine,
             sessionID,
-            stopReason: stopReason === undefined ? null : dbgLabel(stopReason),
-            unmanaged,
-          });
-          return engine.responseObserved(sessionID, {
-            isPing,
-            kind,
-            model: ref,
-            ok,
-            reportedModel: isNonEmptyString(identity?.model) ? identity.model : undefined,
-            stopReason,
-            unmanaged,
-            usage,
-          });
-        })
+            { isPing, kind, model: ref, ok, stopReason, unmanaged, usage },
+            identity
+          )
+        )
         .catch(() => {});
       if (isPing) pings.responded(sessionID, reported);
     } catch {

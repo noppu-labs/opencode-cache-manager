@@ -12,6 +12,8 @@ import { createRpcHandlers } from './controllers/rpc-handlers.ts';
 import { createRequestHook } from './middleware/request.ts';
 import { createResponseHook } from './middleware/response.ts';
 import { createWsHandshakeHook } from './middleware/ws-handshake.ts';
+import { createWsReceiveHook } from './middleware/ws-receive.ts';
+import { createWsSendHook } from './middleware/ws-send.ts';
 import type { KeepaliveSnapshot } from './models/keepalive.ts';
 import { CacheTtlRpc } from './rpc.ts';
 import { fetchJson } from './services/fetch-json.ts';
@@ -29,9 +31,19 @@ import {
   SettingsStore,
   sweepDeletedSessions,
 } from './services/settings-store.ts';
+import { SocketTurns } from './services/socket-turns.ts';
 import { providersToForceHttp, toTransportProviders } from './services/transport.ts';
 import { configureDebugLog, dbg } from './utils/debug-log.ts';
 import { isProcessAlive } from './utils/is-process-alive.ts';
+
+/** Registers a hook a host may not have: the socket hooks are experimental, and a host without them may reject the name. */
+async function optionalHook(register: () => Promise<unknown>): Promise<void> {
+  try {
+    await register();
+  } catch {
+    // Socket turns then go out as the host builds them; HTTP turns are unaffected.
+  }
+}
 
 /**
  * Server entrypoint for the prompt-cache plugin.
@@ -40,8 +52,9 @@ import { isProcessAlive } from './utils/is-process-alive.ts';
  * `cache_control.ttl` using layered settings (built-in defaults, plugin options,
  * global, per-session). An RPC surface (`getSettings` / `setGlobal` /
  * `setSession` / `resetSession`) with a `settings.updated` event lets the TUI
- * drive the same settings through an interactive modal. A WebSocket handshake
- * hook removes the `x-cache-ttl` header from socket turns, which skip the HTTP hooks.
+ * drive the same settings through an interactive modal. The WebSocket hooks
+ * rewrite and observe the native `openai` provider's socket turns, which skip the
+ * HTTP hooks; keepalive pings stay on HTTP.
  *
  * It also observes Anthropic responses and keeps each session's prompt cache
  * warm with transient pings (see `services/keepalive-engine.ts`), publishing
@@ -67,6 +80,7 @@ export default Plugin.define({
     let rpcRegistration: RpcRegistration<typeof CacheTtlRpc> | undefined;
     const pings = new PingTracker();
     const primaryMessages = new Map<string, unknown[]>();
+    const turns = new SocketTurns();
     const answeredElsewhere = new WeakSet<Request>();
 
     const modelsDev = options.modelsDevPrices
@@ -112,7 +126,10 @@ export default Plugin.define({
       },
       now: () => Date.now(),
       onChange: (snapshot: KeepaliveSnapshot) => {
-        if (releasesMessages(snapshot, Date.now())) primaryMessages.delete(snapshot.sessionID);
+        if (releasesMessages(snapshot, Date.now())) {
+          primaryMessages.delete(snapshot.sessionID);
+          turns.drop(snapshot.sessionID);
+        }
         void Promise.resolve(rpcRegistration?.events.emit('keepalive.updated', snapshot)).catch(
           () => {}
         );
@@ -199,7 +216,21 @@ export default Plugin.define({
       'http.response',
       createResponseHook({ answeredElsewhere, engine, options, pings, profiles })
     );
-    await ctx.session.hook('experimental.ws.handshake', createWsHandshakeHook());
+    await optionalHook(async () =>
+      ctx.session.hook('experimental.ws.handshake', createWsHandshakeHook({ turns }))
+    );
+    await optionalHook(async () =>
+      ctx.session.hook(
+        'experimental.ws.send',
+        createWsSendHook({ engine, options, primaryMessages, profiles, store, turns })
+      )
+    );
+    await optionalHook(async () =>
+      ctx.session.hook(
+        'experimental.ws.receive',
+        createWsReceiveHook({ engine, options, profiles, turns })
+      )
+    );
 
     const getSession = async (sessionID: string): Promise<unknown> =>
       ctx.session.get({ sessionID });
@@ -231,6 +262,7 @@ export default Plugin.define({
       dbg('plugin.dispose', { instance });
       engine.dispose();
       primaryMessages.clear();
+      turns.clear();
     };
   },
 });

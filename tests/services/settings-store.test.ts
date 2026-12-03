@@ -11,6 +11,28 @@ import {
 import { memoryKv } from '../helpers/memory-kv.ts';
 
 describe('SettingsStore', () => {
+  test("modeFor() is the session's effective mode", async () => {
+    const { kv } = memoryKv();
+    const store = new SettingsStore(kv, { mode: '1h' });
+    await store.setSession('ses_a', { mode: 'hybrid' });
+    expect(await store.modeFor('ses_a')).toBe('hybrid');
+    expect(await store.modeFor('ses_b')).toBe('1h');
+  });
+
+  test("modeFor() falls back to the global mode when the session's record cannot be read", async () => {
+    const { kv } = memoryKv();
+    const store = new SettingsStore(
+      {
+        ...kv,
+        get: async () => {
+          throw new Error('storage down');
+        },
+      },
+      { mode: '1h' }
+    );
+    expect(await store.modeFor('ses_a')).toBe('1h');
+  });
+
   test('global() layers options over built-in defaults', async () => {
     const { kv } = memoryKv();
     const store = new SettingsStore(kv, { mode: '1h', maxPings: 2 });

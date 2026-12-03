@@ -13,7 +13,7 @@ import {
   shouldInject,
 } from '../services/classify.ts';
 import type { KeepaliveEngine, RequestInfo } from '../services/keepalive-engine.ts';
-import { alignPingRequest, readMessages } from '../services/ping-alignment.ts';
+import { alignPingRequest, keepsMessages, readMessages } from '../services/ping-alignment.ts';
 import { answerPing, carriesPingPrompt } from '../services/ping-answer.ts';
 import type { PingTracker } from '../services/ping-tracker.ts';
 import type { ProfileStore } from '../services/profile-store.ts';
@@ -160,12 +160,7 @@ function createRequestHook({
     const observed = route.observedWire !== undefined;
 
     const { sessionID } = evt;
-    let mode: CacheTtlMode;
-    try {
-      ({ mode } = await store.effective(sessionID));
-    } catch {
-      ({ mode } = store.global());
-    }
+    const mode = await store.modeFor(sessionID);
     const original = evt.request;
     const isPing = observed && pings.isPing(evt.kind, sessionID);
     const keptWarm = observed && profile.pings;
@@ -223,7 +218,7 @@ function createRequestHook({
 
     try {
       if (evt.kind === 'compaction') primaryMessages.delete(sessionID);
-      if (keptWarm && evt.kind === 'primary' && engine.snapshot(sessionID).skipReason !== 'child') {
+      if (keptWarm && keepsMessages(evt.kind, engine.snapshot(sessionID))) {
         const parsed = await readMessages(request);
         if (parsed) primaryMessages.set(sessionID, parsed.messages);
       }

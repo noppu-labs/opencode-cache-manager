@@ -28,6 +28,12 @@ const ANTHROPIC_UPSTREAM = /anthropic|claude/iu;
 /** An error message naming a cache field this plugin sends; OpenAI's error frames leave `code` and `param` null, so only the message says which field failed. */
 const CACHE_FIELD_REJECTION = /prompt_cache_(?:breakpoint|options)/u;
 
+/** The client frame that starts a WebSocket turn. */
+const SOCKET_CREATE_EVENT = 'response.create';
+
+/** The WebSocket event that closes one of a response's output items. */
+const SOCKET_ITEM_DONE_EVENT = 'response.output_item.done';
+
 /** WebSocket events that carry a request error: a bare `error` frame, or a `response.failed` with `response.error`. */
 const SOCKET_ERROR_EVENT = 'error';
 const SOCKET_FAILED_EVENT = 'response.failed';
@@ -45,6 +51,8 @@ export {
   ANTHROPIC_UPSTREAM,
   FINISH_REASON_MAP,
   CACHE_FIELD_REJECTION,
+  SOCKET_CREATE_EVENT,
+  SOCKET_ITEM_DONE_EVENT,
   SOCKET_ERROR_EVENT,
   SOCKET_FAILED_EVENT,
 };

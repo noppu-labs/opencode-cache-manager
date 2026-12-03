@@ -5,6 +5,7 @@ import {
   alignPingMessages,
   alignPingRequest,
   keepLatestBreakpoint,
+  keepsMessages,
   readMessages,
   releasesMessages,
 } from '../../src/services/ping-alignment.ts';
@@ -391,5 +392,22 @@ describe('keepLatestBreakpoint', () => {
     const out = keepLatestBreakpoint(items);
     expect(out).toEqual(items);
     expect(out).not.toBe(items);
+  });
+});
+
+describe('keepsMessages', () => {
+  test('is true for a primary turn of a top-level session', () => {
+    expect(keepsMessages('primary', snapshot())).toBe(true);
+    expect(keepsMessages('primary', snapshot({ skipReason: 'busy' }))).toBe(true);
+  });
+
+  test('is false for a child session', () => {
+    expect(keepsMessages('primary', snapshot({ skipReason: 'child' }))).toBe(false);
+  });
+
+  test('is false for any other kind', () => {
+    for (const kind of ['compaction', 'title', 'generate'] as const) {
+      expect(keepsMessages(kind, snapshot())).toBe(false);
+    }
   });
 });

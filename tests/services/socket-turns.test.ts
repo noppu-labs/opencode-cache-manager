@@ -114,11 +114,21 @@ describe('SocketTurns.failed', () => {
     const turns = completedTurn();
     turns.sent('ses_a', continuation('resp_1', [user('e')]), true);
     turns.itemDone('ses_a');
-    turns.failed('ses_a');
+    expect(turns.failed('ses_a')).toBe(true);
     expect(turns.rewrote('ses_a')).toBe(false);
     turns.completed('ses_a', 'resp_2');
     expect(turns.sent('ses_a', continuation('resp_2', [user('f')]), true)).toBeUndefined();
     expect(turns.sent('ses_a', continuation('resp_1', [user('f')]), true)).toHaveLength(7);
+  });
+
+  test('returns whether the cleared turn was rewritten', () => {
+    const turns = new SocketTurns();
+    expect(turns.failed('ses_a')).toBe(false);
+    turns.sent('ses_a', full([user('a')]), false);
+    expect(turns.failed('ses_a')).toBe(false);
+    turns.sent('ses_a', full([user('a')]), true);
+    expect(turns.failed('ses_a')).toBe(true);
+    expect(turns.failed('ses_a')).toBe(false);
   });
 });
 
@@ -169,14 +179,23 @@ describe('SocketTurns back-off', () => {
 });
 
 describe('SocketTurns.drop and clear', () => {
-  test('drop forgets one session', () => {
+  test("drop forgets one session's record", () => {
     const turns = completedTurn();
     turns.sent('ses_b', full([user('a')]), true);
-    turns.handshake('ses_a', '1h');
     turns.drop('ses_a');
-    expect(turns.takeHandshakeMode('ses_a')).toBeUndefined();
     expect(turns.sent('ses_a', continuation('resp_1', [user('e')]), true)).toBeUndefined();
     expect(turns.rewrote('ses_b')).toBe(true);
+  });
+
+  test('drop keeps the turn in flight and the pending handshake mode', () => {
+    const turns = new SocketTurns();
+    turns.handshake('ses_a', '1h');
+    turns.sent('ses_a', full([user('a')]), true);
+    turns.drop('ses_a');
+    expect(turns.rewrote('ses_a')).toBe(true);
+    expect(turns.takeHandshakeMode('ses_a')).toBe('1h');
+    turns.completed('ses_a', 'resp_1');
+    expect(turns.sent('ses_a', continuation('resp_1', [user('b')]), true)).toHaveLength(2);
   });
 
   test('clear forgets every session', () => {

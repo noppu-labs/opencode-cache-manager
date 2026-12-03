@@ -5,7 +5,7 @@ import {
   type Settings,
   type SettingsPatch,
 } from '../config/settings.ts';
-import { isCacheTtlMode } from '../models/cache.ts';
+import { type CacheTtlMode, isCacheTtlMode } from '../models/cache.ts';
 import type { KV, ScannableKV } from '../models/storage.ts';
 import { isNonEmptyString } from '../utils/is-non-empty-string.ts';
 
@@ -50,6 +50,16 @@ class SettingsStore {
 
   public async effective(sessionID: string): Promise<Settings> {
     return mergeSettings(this.optionsPatch, this.storedGlobal, await this.sessionPatch(sessionID));
+  }
+
+  /** The session's effective mode, or the global one when its stored record cannot be read. */
+  public async modeFor(sessionID: string): Promise<CacheTtlMode> {
+    try {
+      const { mode } = await this.effective(sessionID);
+      return mode;
+    } catch {
+      return this.global().mode;
+    }
   }
 
   public async setGlobal(patch: SettingsPatch): Promise<void> {

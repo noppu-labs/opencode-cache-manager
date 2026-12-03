@@ -70,9 +70,11 @@ export class SocketTurns {
     this.records.set(sessionID, { items: [...turn.items, ...holes], responseID });
   }
 
-  /** Ends the turn in flight without extending the record. */
-  public failed(sessionID: string): void {
+  /** Ends the turn in flight without extending the record; returns whether that turn carried a plugin rewrite. */
+  public failed(sessionID: string): boolean {
+    const rewrote = this.rewrote(sessionID);
     this.inFlight.delete(sessionID);
+    return rewrote;
   }
 
   /** Whether the in-flight turn of the session carried a plugin rewrite. */
@@ -85,10 +87,12 @@ export class SocketTurns {
     this.backedOffState = true;
   }
 
+  /**
+   * Forgets the session's alignment record, as `primaryMessages` is released. The turn in flight and a pending
+   * handshake mode stay: a release can come from the snapshot of the very turn being sent.
+   */
   public drop(sessionID: string): void {
-    this.modes.delete(sessionID);
     this.records.delete(sessionID);
-    this.inFlight.delete(sessionID);
   }
 
   /** Forgets every session; the back-off stays. */

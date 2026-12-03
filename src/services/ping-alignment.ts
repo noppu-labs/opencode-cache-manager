@@ -1,4 +1,4 @@
-import type { KeepaliveSnapshot, SkipReason } from '../models/keepalive.ts';
+import type { KeepaliveSnapshot, RequestKind, SkipReason } from '../models/keepalive.ts';
 import { isRecord } from '../utils/is-record.ts';
 import { latestBreakpoint, stripBreakpoints } from './openai-breakpoints.ts';
 
@@ -94,10 +94,19 @@ function releasesMessages(snapshot: KeepaliveSnapshot, now: number): boolean {
   return expired || (snapshot.skipReason !== null && DROPS_MESSAGES.has(snapshot.skipReason));
 }
 
+/** Whether a turn's messages are kept for the session's pings: primary turns of sessions that are not children. */
+function keepsMessages(
+  kind: RequestKind,
+  snapshot: Pick<KeepaliveSnapshot, 'skipReason'>
+): boolean {
+  return kind === 'primary' && snapshot.skipReason !== 'child';
+}
+
 export type { MessagesKey };
 export {
   alignPingMessages,
   keepLatestBreakpoint,
+  keepsMessages,
   readMessages,
   alignPingRequest,
   releasesMessages,
