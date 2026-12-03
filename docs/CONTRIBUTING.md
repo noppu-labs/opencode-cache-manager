@@ -89,7 +89,7 @@ A dependency is added or changed only in a pull request, where it is reviewed li
 
 Dependencies come from the npm registry through `bun install`. `package.json` declares them and `bun.lock` pins the exact versions and integrity hashes of the whole tree; both are committed. CI installs with `--frozen-lockfile --ignore-scripts`, so it uses exactly the locked versions and runs no package's install script. GitHub Actions are pinned to a commit SHA.
 
-Dependabot tracks updates: it opens weekly pull requests for npm packages and GitHub Actions (`.github/dependabot.yml`) and raises security updates as advisories appear. `overrides` in `package.json` holds a transitive dependency at a patched version when its parent hasn't moved yet.
+Dependabot tracks updates: it opens weekly pull requests for npm packages and GitHub Actions (`.github/dependabot.yml`) and raises security updates as advisories appear. `overrides` in `package.json` holds a transitive dependency at a patched version when its parent hasn't moved yet. When the only fix is a major version its parents can't use, `osv-scanner.toml` ignores the advisory with a reason and an `effectiveUntil` date, so OpenSSF Scorecard and `osv-scanner` stop reporting it until that date. Remove the entry once the fix can be overridden.
 
 `@opencode/theme` pins `@opentui/core` to an exact version, so `@opencode/*` and `@opentui/*` are bumped together, to the `@opentui/*` version that `@opencode/theme` names. Bumping one without the other installs two copies of `@opentui/core` and `bun run lint` fails on `src/ui/sidebar.tsx`. Dependabot skips `solid-js` major updates until `@opentui/solid` supports Solid 2 ([#60](https://github.com/noppu-labs/opencode-cache-manager/issues/60)).
 
