@@ -34,6 +34,7 @@ import {
 import { SocketTurns } from './services/socket-turns.ts';
 import { providersToForceHttp, toTransportProviders } from './services/transport.ts';
 import { configureDebugLog, dbg } from './utils/debug-log.ts';
+import { errorMessage } from './utils/format.ts';
 import { isProcessAlive } from './utils/is-process-alive.ts';
 
 /** Registers a hook a host may not have: the socket hooks are experimental, and a host without them may reject the name. */
@@ -159,7 +160,13 @@ export default Plugin.define({
     /** Re-reads the stored global layer and reloads the providers; a host without `ctx.provider` only re-reads. */
     const transportChanged = async (): Promise<void> => {
       await store.load();
-      await ctx.provider?.reload();
+      try {
+        await ctx.provider?.reload();
+      } catch (error) {
+        // The setting is stored; it applies when the providers are next built.
+        // oxlint-disable-next-line no-console -- server plugins have no log API; the host's docs use console, which lands in its log
+        console.warn('[opencode-cache-manager] provider reload failed:', error);
+      }
     };
 
     try {
@@ -188,16 +195,21 @@ export default Plugin.define({
 
     await ctx.provider?.transform((editor) => {
       if (store.global().websocket || !options.openaiCompatible) return;
-      const forced = providersToForceHttp(
-        toTransportProviders(editor.list()),
-        options.cacheProfiles
-      );
-      for (const providerID of forced) {
-        editor.update(providerID, (provider) => {
-          provider.settings = { ...provider.settings, transport: 'http' };
-        });
+      try {
+        const forced = providersToForceHttp(
+          toTransportProviders(editor.list()),
+          options.cacheProfiles
+        );
+        for (const providerID of forced) {
+          editor.update(providerID, (provider) => {
+            provider.settings = { ...provider.settings, transport: 'http' };
+          });
+        }
+        if (forced.length > 0) dbg('transport.forced', { instance, providers: forced });
+      } catch (error) {
+        // The providers stay as built: a throw here would break the host's provider build.
+        dbg('transport.failed', { error: errorMessage(error), instance });
       }
-      if (forced.length > 0) dbg('transport.forced', { instance, providers: forced });
     });
 
     await ctx.session.hook(

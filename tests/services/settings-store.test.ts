@@ -137,6 +137,27 @@ describe('SettingsStore', () => {
     expect(store.global()).toEqual({ ...BUILTIN_DEFAULTS, mode: '1h', maxPings: 3 });
   });
 
+  test('setGlobal merges into the stored record another instance wrote', async () => {
+    const { kv, data } = memoryKv();
+    const stale = new SettingsStore(kv, {});
+    await stale.load();
+    const other = new SettingsStore(kv, {});
+    await other.load();
+    await other.setGlobal({ websocket: false });
+    await stale.setGlobal({ mode: '1h' });
+    expect(data.get('global')).toEqual({ websocket: false, mode: '1h' });
+    expect(stale.global()).toEqual({ ...BUILTIN_DEFAULTS, mode: '1h', websocket: false });
+  });
+
+  test('setGlobal keeps a legacy stored mode another instance wrote', async () => {
+    const { kv, data } = memoryKv();
+    const store = new SettingsStore(kv, {});
+    await store.load();
+    data.set('mode', 'hybrid');
+    await store.setGlobal({ maxPings: 2 });
+    expect(data.get('global')).toEqual({ mode: 'hybrid', maxPings: 2 });
+  });
+
   describe('websocket is global only', () => {
     test('setSession drops it before storing', async () => {
       const { kv, data } = memoryKv();

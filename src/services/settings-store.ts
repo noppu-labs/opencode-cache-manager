@@ -62,7 +62,9 @@ class SettingsStore {
     }
   }
 
+  /** Merges into the stored record, re-read first: another plugin instance may have written it. */
   public async setGlobal(patch: SettingsPatch): Promise<void> {
+    await this.load();
     this.storedGlobal = { ...this.storedGlobal, ...patch };
     await this.kv.set(GLOBAL_KEY, this.storedGlobal);
   }

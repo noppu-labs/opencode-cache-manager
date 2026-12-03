@@ -1918,6 +1918,44 @@ describe('cache-manager RPC', () => {
       expect(openai.settings.transport).toBe('http');
     });
 
+    test('a provider transform that throws leaves the providers as built', async () => {
+      const { openai, transforms } = await withProviderTransform({}, { websocket: false });
+      const editor = {
+        list: () => {
+          throw new Error('list failed');
+        },
+        update: mock(() => {}),
+      };
+
+      expect(() => {
+        transforms[0](editor);
+      }).not.toThrow();
+      expect(editor.update).not.toHaveBeenCalled();
+      expect(openai.settings.transport).toBe('websocket');
+    });
+
+    test('a provider reload that throws still completes the change', async () => {
+      const { host, reload } = await withProviderTransform();
+      reload.mockImplementation(async () => {
+        throw new Error('reload failed');
+      });
+      const warn = spyOn(console, 'warn').mockImplementation(() => {});
+      let warnings = 0;
+      try {
+        expect(await host.rpc().setGlobal({ patch: { websocket: false } })).toEqual({});
+        await host.command().execute({ ...invocation('websocket on'), sessionID: 'ses_a' });
+        warnings = warn.mock.calls.length;
+      } finally {
+        warn.mockRestore();
+      }
+
+      expect(reload).toHaveBeenCalledTimes(2);
+      expect(warnings).toBe(2);
+      expect(host.store.get('global')).toEqual({ websocket: true });
+      expect(host.emits.filter(({ name }) => name === 'settings.updated')).toHaveLength(2);
+      expect(host.synthetic).toHaveLength(1);
+    });
+
     test('a host without ctx.provider still stores the change', async () => {
       const host = createMockCtx();
       await (plugin as any).setup(host.ctx);
