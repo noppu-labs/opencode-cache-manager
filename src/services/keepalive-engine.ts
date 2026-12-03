@@ -48,6 +48,8 @@ interface EngineDeps {
 interface RequestInfo {
   requestedTtl: Ttl | null;
   isPing: boolean;
+  /** The request's last message is exactly the ping prompt; only such a request can be the host's retry of a ping. */
+  pingPrompt?: boolean;
   kind?: RequestKind;
   split?: boolean;
   model?: ModelRef;
@@ -154,7 +156,11 @@ class KeepaliveEngine {
 
     if (info.isPing) {
       if (state.inflight) state.inflight.sentAt = this.deps.now();
-      else if (state.lastPing === 'failed' && state.pingStretch === state.stretch) {
+      else if (
+        info.pingPrompt === true &&
+        state.lastPing === 'failed' &&
+        state.pingStretch === state.stretch
+      ) {
         state.hostRetrySentAt = this.deps.now();
       }
       return;
@@ -279,8 +285,9 @@ class KeepaliveEngine {
   }
 
   /**
-   * A ping answered locally instead of sent. An overtaking turn has already reset the schedule. A late one ends it as
-   * `too-late`, without counting as failed or charged; the ping is refunded unless an earlier attempt was sent.
+   * A ping answered locally instead of sent. An overtaking turn has already reset the schedule, as has any session turn
+   * since the ping fired. A late one ends it as `too-late`, without counting as failed or charged; the ping is refunded
+   * unless an earlier attempt was sent.
    */
   public pingSkipped(sessionID: string, reason: PingSkip): void {
     const state = this.sessions.get(sessionID);
@@ -289,12 +296,12 @@ class KeepaliveEngine {
       reason,
       sessionID,
     });
-    if (this.disposed || !state) return;
+    if (this.disposed || !state || state.pingStretch !== state.stretch) return;
     state.hostRetrySentAt = null;
     if (reason === 'overtaken') return;
     if (state.inflight) {
+      if (state.inflight.sentAt === null) state.pingsUsed = Math.max(0, state.pingsUsed - 1);
       state.inflight = null;
-      state.pingsUsed = Math.max(0, state.pingsUsed - 1);
     }
     this.cancelTimer(state);
     state.generation++;
