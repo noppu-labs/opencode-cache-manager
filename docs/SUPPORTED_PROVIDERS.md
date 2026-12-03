@@ -49,6 +49,23 @@ Anything else is treated as implicit. A `-1h` variant on an implicit model has i
 
 On Chat Completions, Claude requests in `1h` and `hybrid` carry the same `anthropic-beta: extended-cache-ttl-2025-04-11` header as on the Anthropic wire. OpenRouter adds it itself, but some proxies need it before they honour the 1h TTL. GPT requests never get that header. The OpenAI usage format doesn't say which TTL the provider granted, so the sidebar shows `ttl 1h (requested)` for Claude there, and `30m` or `12h` for GPT.
 
+### Native `openai` provider: use HTTP transport
+
+OpenCode's built-in `openai` provider sends your prompts over a WebSocket by default (`"transport": "websocket"`). The plugin's hooks only see HTTP requests, so on those turns it adds no 12h breakpoint, reads no usage and never keeps the session warm. The `x-cache-ttl` header of a `-1h` variant is not stripped either: it reaches OpenAI in the WebSocket handshake. Titles, compaction and keepalive pings go over HTTP either way.
+
+Set `"transport": "http"` in the provider's `settings` to fix all of this, as [the example](examples/opencode.openai.jsonc) does:
+
+```jsonc
+"openai": {
+  "settings": {
+    "apiKey": "{env:OPENAI_API_KEY}",
+    "transport": "http",
+  },
+},
+```
+
+This was checked on OpenCode 2.4.4. The cost is the lower latency the WebSocket gives.
+
 ### OmniRoute and other proxies
 
 OmniRoute forwards `prompt_cache_options` but currently drops `prompt_cache_breakpoint`. Through it, caching turned off on one-off calls works, while the 12h lifetime (`1h` and `hybrid` modes) does not reach OpenAI yet: the request is expected to be billed as the automatic 30m cache (observed in the probe, not measured for every route). This is fixed upstream in OmniRoute PR #18255 (issue #18254, merged 2026-10-27) but not yet in a release (the latest is v3.8.52); until a release includes it, reach GPT-5.6+ through OpenRouter or OpenAI directly if you want 12h. In `1h` keepalive still pings on the 12h schedule, so on OmniRoute those pings are expected to arrive after the 30m cache is gone and miss (expected, not measured). Use `5m` for GPT sessions on such a proxy until a release includes the fix.

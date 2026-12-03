@@ -90,6 +90,8 @@ One-off requests (titles and other one-off generate calls) also stop paying for 
 
 The plugin handles the Anthropic Messages API (`POST …/messages`), OpenAI Chat Completions (`POST …/chat/completions`) and the OpenAI Responses API (`POST …/responses`). Claude models get the full treatment on the first two (on `/responses` they are only observed), and GPT-5.6+ on the last two. Other models (older GPT, DeepSeek, Gemini, …) manage their own cache, so the plugin only shows how much of each prompt was cached.
 
+With OpenCode's built-in `openai` provider, set `"transport": "http"` in its `settings`: by default it sends your prompts over a WebSocket, which the plugin can't see ([details](docs/SUPPORTED_PROVIDERS.md#native-openai-provider-use-http-transport)).
+
 [docs/SUPPORTED_PROVIDERS.md](docs/SUPPORTED_PROVIDERS.md) covers what the plugin does on each wire, how it decides a model is Claude, the example provider configs, and how each provider caches, with links to their docs.
 
 ## Install

@@ -22,7 +22,7 @@ The file-by-file layout is in [CONTRIBUTING.md](CONTRIBUTING.md#layout).
 
 ### Rewriting a request
 
-OpenCode calls the `http.request` hook (`src/middleware/request.ts`) before it sends a model request. The hook:
+OpenCode calls the `http.request` hook (`src/middleware/request.ts`) before it sends a model request over HTTP. Requests sent another way never reach the hooks: the built-in `openai` provider's primary turns go over a WebSocket unless its `settings` set `"transport": "http"` ([details](SUPPORTED_PROVIDERS.md#native-openai-provider-use-http-transport)). The hook:
 
 1. Classifies the request. The wire comes from the URL path (`/messages`, `/chat/completions`, `/responses`). The cache profile (`anthropic`, `openai` or `implicit`) comes from the provider ID, the model name, the `cacheProfiles` option, or what an earlier response reported (`src/services/classify.ts`). A request no profile applies to is left untouched.
 2. Resolves the TTL mode: the session's setting, then the stored global one, then the plugin option, then the default. An `x-cache-ttl` header on the request wins over all of them.
@@ -98,7 +98,7 @@ Input is the argument text: nothing, `5m`, `1h`, `hybrid`, `keepalive on|off`, `
 
 ### The `x-cache-ttl` request header
 
-A model variant can carry `x-cache-ttl` with a TTL mode. The plugin reads it, applies that mode to the request it is on, and removes it before the request leaves. See [Per-model override](../README.md#per-model-override).
+A model variant can carry `x-cache-ttl` with a TTL mode. The plugin reads it, applies that mode to the request it is on, and removes it before the request leaves. A request that never reaches the hooks keeps it: the built-in `openai` provider's WebSocket turns send it to OpenAI in the handshake. See [Per-model override](../README.md#per-model-override).
 
 ### The `http.request` `response` field
 
