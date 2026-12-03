@@ -21,6 +21,8 @@ const sessionKey = (sessionID: string): string => `${SESSION_KEY_PREFIX}${sessio
 class SettingsStore {
   private storedGlobal: SettingsPatch = {};
   private readonly sessions = new Map<string, SettingsPatch>();
+  /** The last `setGlobal`, settled; the next one waits for it, so overlapping calls cannot lose a field. */
+  private globalWrite: Promise<unknown> = Promise.resolve();
 
   public constructor(
     private readonly kv: KV,
@@ -62,11 +64,20 @@ class SettingsStore {
     }
   }
 
-  /** Merges into the stored record, re-read first: another plugin instance may have written it. */
-  public async setGlobal(patch: SettingsPatch): Promise<void> {
-    await this.load();
-    this.storedGlobal = { ...this.storedGlobal, ...patch };
-    await this.kv.set(GLOBAL_KEY, this.storedGlobal);
+  /**
+   * Merges into the stored record, re-read first: another plugin instance may have written it. Resolves to
+   * the global settings the write replaced.
+   */
+  public async setGlobal(patch: SettingsPatch): Promise<Settings> {
+    const write = this.globalWrite.then(async () => {
+      await this.load();
+      const previous = this.global();
+      this.storedGlobal = { ...this.storedGlobal, ...patch };
+      await this.kv.set(GLOBAL_KEY, this.storedGlobal);
+      return previous;
+    });
+    this.globalWrite = write.catch(() => {});
+    return write;
   }
 
   public async setSession(sessionID: string, patch: SettingsPatch): Promise<void> {

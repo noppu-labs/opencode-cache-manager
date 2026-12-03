@@ -149,6 +149,56 @@ describe('SettingsStore', () => {
     expect(stale.global()).toEqual({ ...BUILTIN_DEFAULTS, mode: '1h', websocket: false });
   });
 
+  test('overlapping setGlobal calls on one store keep every field', async () => {
+    const { kv, data } = memoryKv();
+    const slow: KV = {
+      ...kv,
+      get: async (key) => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return kv.get(key);
+      },
+      set: async (key, value) => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        await kv.set(key, value);
+      },
+    };
+    data.set('global', { mode: '5m' });
+    const store = new SettingsStore(slow, {});
+    await store.load();
+    await Promise.all([store.setGlobal({ mode: '1h' }), store.setGlobal({ websocket: false })]);
+    expect(data.get('global')).toEqual({ mode: '1h', websocket: false });
+    expect(store.global()).toEqual({ ...BUILTIN_DEFAULTS, mode: '1h', websocket: false });
+  });
+
+  test('a failed setGlobal does not block the next one', async () => {
+    const { kv, data } = memoryKv();
+    let fail = true;
+    const flaky: KV = {
+      ...kv,
+      set: async (key, value) => {
+        if (fail) throw new Error('storage down');
+        await kv.set(key, value);
+      },
+    };
+    const store = new SettingsStore(flaky, {});
+    await store.load();
+    await expect(store.setGlobal({ mode: '1h' })).rejects.toThrow('storage down');
+    fail = false;
+    await store.setGlobal({ maxPings: 2 });
+    expect(data.get('global')).toEqual({ maxPings: 2 });
+  });
+
+  test('setGlobal resolves to the global settings it replaced, as stored', async () => {
+    const { kv, data } = memoryKv();
+    const store = new SettingsStore(kv, {});
+    await store.load();
+    data.set('global', { websocket: false });
+    expect(await store.setGlobal({ websocket: true })).toEqual({
+      ...BUILTIN_DEFAULTS,
+      websocket: false,
+    });
+  });
+
   test('setGlobal keeps a legacy stored mode another instance wrote', async () => {
     const { kv, data } = memoryKv();
     const store = new SettingsStore(kv, {});

@@ -1956,6 +1956,48 @@ describe('cache-manager RPC', () => {
       expect(host.synthetic).toHaveLength(1);
     });
 
+    test('a host that rejects the provider transform still sets up every other part', async () => {
+      const host = createMockCtx();
+      host.ctx.provider = {
+        reload: async () => {},
+        transform: async () => {
+          throw new Error('unknown transform');
+        },
+      };
+      await (plugin as any).setup(host.ctx);
+
+      expect(host.hook()).toBeFunction();
+      expect(host.wsSendHook()).toBeFunction();
+      expect(host.command()).toBeDefined();
+    });
+
+    test('a storage read that fails after the write still completes the change', async () => {
+      const { host, reload } = await withProviderTransform();
+      const { get } = host.ctx.storage;
+      host.ctx.storage.set = async (key: string, value: unknown) => {
+        host.store.set(key, value);
+        host.ctx.storage.get = async () => {
+          throw new Error('storage down');
+        };
+      };
+      const warn = spyOn(console, 'warn').mockImplementation(() => {});
+      let result: unknown;
+      let warnings = 0;
+      try {
+        result = await host.rpc().setGlobal({ patch: { websocket: false } });
+        warnings = warn.mock.calls.length;
+      } finally {
+        warn.mockRestore();
+        host.ctx.storage.get = get;
+      }
+
+      expect(result).toEqual({});
+      expect(warnings).toBe(1);
+      expect(reload).not.toHaveBeenCalled();
+      expect(host.store.get('global')).toEqual({ websocket: false });
+      expect(host.emits.filter(({ name }) => name === 'settings.updated')).toHaveLength(1);
+    });
+
     test('a host without ctx.provider still stores the change', async () => {
       const host = createMockCtx();
       await (plugin as any).setup(host.ctx);

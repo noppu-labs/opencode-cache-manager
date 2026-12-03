@@ -37,12 +37,15 @@ import { configureDebugLog, dbg } from './utils/debug-log.ts';
 import { errorMessage } from './utils/format.ts';
 import { isProcessAlive } from './utils/is-process-alive.ts';
 
-/** Registers a hook a host may not have: the socket hooks are experimental, and a host without them may reject the name. */
+/**
+ * Registers a hook a host may not have: the socket hooks are experimental, and a host without them, or
+ * without the provider transform, may reject the registration.
+ */
 async function optionalHook(register: () => Promise<unknown>): Promise<void> {
   try {
     await register();
   } catch {
-    // Socket turns then go out as the host builds them; HTTP turns are unaffected.
+    // That part then does nothing (socket turns go out as the host builds them); the rest is unaffected.
   }
 }
 
@@ -159,8 +162,8 @@ export default Plugin.define({
 
     /** Re-reads the stored global layer and reloads the providers; a host without `ctx.provider` only re-reads. */
     const transportChanged = async (): Promise<void> => {
-      await store.load();
       try {
+        await store.load();
         await ctx.provider?.reload();
       } catch (error) {
         // The setting is stored; it applies when the providers are next built.
@@ -193,24 +196,26 @@ export default Plugin.define({
       );
     });
 
-    await ctx.provider?.transform((editor) => {
-      if (store.global().websocket || !options.openaiCompatible) return;
-      try {
-        const forced = providersToForceHttp(
-          toTransportProviders(editor.list()),
-          options.cacheProfiles
-        );
-        for (const providerID of forced) {
-          editor.update(providerID, (provider) => {
-            provider.settings = { ...provider.settings, transport: 'http' };
-          });
+    await optionalHook(async () =>
+      ctx.provider?.transform((editor) => {
+        if (store.global().websocket || !options.openaiCompatible) return;
+        try {
+          const forced = providersToForceHttp(
+            toTransportProviders(editor.list()),
+            options.cacheProfiles
+          );
+          for (const providerID of forced) {
+            editor.update(providerID, (provider) => {
+              provider.settings = { ...provider.settings, transport: 'http' };
+            });
+          }
+          if (forced.length > 0) dbg('transport.forced', { instance, providers: forced });
+        } catch (error) {
+          // The providers stay as built: a throw here would break the host's provider build.
+          dbg('transport.failed', { error: errorMessage(error), instance });
         }
-        if (forced.length > 0) dbg('transport.forced', { instance, providers: forced });
-      } catch (error) {
-        // The providers stay as built: a throw here would break the host's provider build.
-        dbg('transport.failed', { error: errorMessage(error), instance });
-      }
-    });
+      })
+    );
 
     await ctx.session.hook(
       'http.request',

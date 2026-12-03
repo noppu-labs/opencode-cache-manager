@@ -1,4 +1,9 @@
-import { globalOnlyPart, withoutGlobalOnly, type Settings } from '../config/settings.ts';
+import {
+  globalOnlyChanged,
+  globalOnlyPart,
+  withoutGlobalOnly,
+  type Settings,
+} from '../config/settings.ts';
 import type { SettingsStore } from '../services/settings-store.ts';
 import { parseCommandArg } from './command-args.ts';
 
@@ -84,8 +89,8 @@ function createCacheManagerCommand({
           const globalPart = globalOnlyPart(action.patch);
           if (Object.keys(sessionPart).length > 0) await store.setSession(sessionID, sessionPart);
           if (Object.keys(globalPart).length > 0) {
-            await store.setGlobal(globalPart);
-            await transportChanged();
+            const previous = await store.setGlobal(globalPart);
+            if (globalOnlyChanged(previous, store.global())) await transportChanged();
           }
           if (Object.keys(sessionPart).length === 0) {
             await settingsChanged(sessionID);

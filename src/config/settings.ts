@@ -38,13 +38,23 @@ const GLOBAL_ONLY_FIELDS = ['websocket'] as const;
 
 /** `patch` without the global-only fields: what a session layer may hold. */
 function withoutGlobalOnly(patch: SettingsPatch): SettingsPatch {
-  const { websocket: _websocket, ...rest } = patch;
-  return rest;
+  const globalOnly: ReadonlySet<string> = new Set(GLOBAL_ONLY_FIELDS);
+  return sanitizePatch(
+    Object.fromEntries(Object.entries(patch).filter(([key]) => !globalOnly.has(key)))
+  );
 }
 
-/** Only the global-only fields of `patch`. */
 function globalOnlyPart(patch: SettingsPatch): SettingsPatch {
-  return patch.websocket === undefined ? {} : { websocket: patch.websocket };
+  const part: SettingsPatch = {};
+  for (const key of GLOBAL_ONLY_FIELDS) {
+    if (patch[key] !== undefined) part[key] = patch[key];
+  }
+  return part;
+}
+
+/** Whether any global-only field differs between two effective settings. */
+function globalOnlyChanged(before: Settings, after: Settings): boolean {
+  return GLOBAL_ONLY_FIELDS.some((key) => before[key] !== after[key]);
 }
 
 /** Keeps only the valid fields of `value`; anything else is dropped. */
@@ -158,6 +168,7 @@ export {
   BUILTIN_DEFAULTS,
   GLOBAL_ONLY_FIELDS,
   MAX_PINGS_LIMIT,
+  globalOnlyChanged,
   globalOnlyPart,
   sanitizePatch,
   settingsFromOptions,

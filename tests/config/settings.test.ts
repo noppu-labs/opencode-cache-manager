@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   BUILTIN_DEFAULTS,
   GLOBAL_ONLY_FIELDS,
+  globalOnlyChanged,
   globalOnlyPart,
   mergeSettings,
   pluginOptions,
@@ -98,6 +99,12 @@ describe('global-only fields', () => {
   test('globalOnlyPart keeps only websocket', () => {
     expect(globalOnlyPart({ mode: '1h', websocket: false })).toEqual({ websocket: false });
     expect(globalOnlyPart({ mode: '1h' })).toEqual({});
+  });
+
+  test('globalOnlyChanged compares only the global-only fields', () => {
+    const off = { ...BUILTIN_DEFAULTS, websocket: false };
+    expect(globalOnlyChanged(BUILTIN_DEFAULTS, off)).toBe(true);
+    expect(globalOnlyChanged(off, { ...off, mode: '1h' })).toBe(false);
   });
 
   test('GLOBAL_ONLY_FIELDS lists websocket', () => {
