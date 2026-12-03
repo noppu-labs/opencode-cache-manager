@@ -1,10 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 
 import type { PluginOptions } from '../../src/config/settings.ts';
-import { createWsSendHook, type WsSendEvent } from '../../src/middleware/ws-send.ts';
+import { createWsSendHook } from '../../src/middleware/ws-send.ts';
 import type { CacheProfileId, CacheTtlMode, ModelRef } from '../../src/models/cache.ts';
 import type { SkipReason } from '../../src/models/keepalive.ts';
+import type { WsSendEvent } from '../../src/models/socket.ts';
 import type { KeepaliveEngine, RequestInfo } from '../../src/services/keepalive-engine.ts';
+import { openaiProfile } from '../../src/services/profiles/openai.ts';
 import { SettingsStore } from '../../src/services/settings-store.ts';
 import { SocketTurns } from '../../src/services/socket-turns.ts';
 import { useDebugTrace } from '../helpers/debug-log.ts';
@@ -27,6 +29,12 @@ const user = (text: string): Rec => ({
 const fullFrame = (model = 'gpt-5.6'): Rec => ({
   input: [developer(), user('Hello there')],
   model,
+  type: 'response.create',
+});
+const continuation = (previous: string): Rec => ({
+  input: [user('And then?')],
+  model: 'gpt-5.6',
+  previous_response_id: previous,
   type: 'response.create',
 });
 
@@ -183,14 +191,87 @@ describe('createWsSendHook on a managed GPT-5.6 turn', () => {
     expect(parts(stored[3])[0].prompt_cache_breakpoint).toEqual(BREAKPOINT);
   });
 
-  test('a child session is recorded but its messages are not stored', async () => {
+  test('a child session is reported but leaves no messages and no record', async () => {
+    const h = harness();
+    h.fake.skipReason = 'child';
+
+    await h.hook(event(fullFrame()));
+    h.turns.completed('ses_a', 'resp_1');
+
+    expect(h.primaryMessages.has('ses_a')).toBe(false);
+    expect(h.sent).toHaveLength(1);
+    expect(h.turns.rewrote('ses_a')).toBe(false);
+    expect(h.turns.sent('ses_a', continuation('resp_1'), true)).toBeUndefined();
+  });
+
+  test('a child session keeps the flag a back-off needs', async () => {
     const h = harness();
     h.fake.skipReason = 'child';
 
     await h.hook(event(fullFrame()));
 
+    expect(h.turns.rewrote('ses_a')).toBe(true);
+  });
+
+  test('a turn that cannot extend the record drops the stored messages', async () => {
+    const h = harness();
+    h.primaryMessages.set('ses_a', [user('old')]);
+
+    await h.hook(event(continuation('resp_unknown')));
+
     expect(h.primaryMessages.has('ses_a')).toBe(false);
-    expect(h.sent).toHaveLength(1);
+  });
+
+  test('a hybrid continuation is reported as hybrid', async () => {
+    const h = harness();
+    await h.hook(event(fullFrame()));
+    h.turns.completed('ses_a', 'resp_1');
+    const { evt, writes } = watched(continuation('resp_1'));
+
+    await h.hook(evt);
+
+    expect(writes).toEqual([]);
+    expect(h.sent[1].info).toMatchObject({ requestedTtl: '30m', split: true });
+  });
+
+  test('a backed-off hybrid continuation is reported as 5m', async () => {
+    const h = harness();
+    await h.hook(event(fullFrame()));
+    h.turns.completed('ses_a', 'resp_1');
+    h.turns.backOff();
+
+    await h.hook(event(continuation('resp_1')));
+
+    expect(h.sent[1].info).toMatchObject({ requestedTtl: '30m', split: false });
+  });
+
+  test('a 1h frame the rewrite throws on is reported as 5m', async () => {
+    const h = harness({ mode: '1h' });
+    const rewrite = spyOn(openaiProfile, 'rewrite').mockImplementation(() => {
+      throw new Error('boom');
+    });
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await h.hook(event(fullFrame()));
+    } finally {
+      rewrite.mockRestore();
+      warn.mockRestore();
+    }
+
+    expect(h.sent[0].info).toMatchObject({ requestedTtl: '30m', split: false });
+    expect(h.turns.rewrote('ses_a')).toBe(false);
+  });
+
+  test('a 1h frame the rewrite leaves unchanged is reported as 5m', async () => {
+    const h = harness({ mode: '1h' });
+    const rewrite = spyOn(openaiProfile, 'rewrite').mockImplementation(() => false);
+    try {
+      await h.hook(event(fullFrame()));
+    } finally {
+      rewrite.mockRestore();
+    }
+
+    expect(h.sent[0].info).toMatchObject({ requestedTtl: '30m', split: false });
   });
 
   test('a compaction turn drops the stored messages', async () => {
@@ -211,7 +292,7 @@ describe('createWsSendHook on a managed GPT-5.6 turn', () => {
     await h.hook(evt);
 
     expect(writes).toEqual([]);
-    expect(h.sent[0].info).toMatchObject({ requestedTtl: '30m', split: true });
+    expect(h.sent[0].info).toMatchObject({ requestedTtl: '30m', split: false });
     expect(h.primaryMessages.get('ses_a')).toEqual(fullFrame().input as unknown[]);
     expect(h.turns.rewrote('ses_a')).toBe(false);
   });

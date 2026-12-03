@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 
 import type { PluginOptions } from '../../src/config/settings.ts';
-import { createWsReceiveHook, type WsReceiveEvent } from '../../src/middleware/ws-receive.ts';
+import { createWsReceiveHook } from '../../src/middleware/ws-receive.ts';
 import type { ModelRef, ResponseIdentity } from '../../src/models/cache.ts';
+import type { WsReceiveEvent } from '../../src/models/socket.ts';
 import type { KeepaliveEngine, ResponseInfo } from '../../src/services/keepalive-engine.ts';
 import { SocketTurns } from '../../src/services/socket-turns.ts';
 import { useDebugTrace } from '../helpers/debug-log.ts';
@@ -39,18 +40,23 @@ function harness(options: Partial<PluginOptions> = {}) {
   return { hook, learned, observed, turns };
 }
 
-function event(frame: unknown): WsReceiveEvent {
+function event(frame: unknown, overrides: Partial<WsReceiveEvent> = {}): WsReceiveEvent {
   return {
     frame: typeof frame === 'string' ? frame : JSON.stringify(frame),
     kind: 'primary',
     model: { id: 'gpt-5.6', providerID: 'openai' },
     sessionID: 'ses_a',
+    ...overrides,
   };
 }
 
 /** Runs the hook on a frame and checks the frame was never written. */
-async function receive(hook: (evt: WsReceiveEvent) => Promise<void>, frame: unknown) {
-  const evt = event(frame);
+async function receive(
+  hook: (evt: WsReceiveEvent) => Promise<void>,
+  frame: unknown,
+  overrides: Partial<WsReceiveEvent> = {}
+) {
+  const evt = event(frame, overrides);
   const original = evt.frame;
   let writes = 0;
   const watched = {
@@ -72,11 +78,16 @@ const fullFrame = () => ({
   type: 'response.create',
 });
 const itemDone = { item: { type: 'message' }, type: 'response.output_item.done' };
-const completed = (model = 'gpt-5.6-2026-11-01') => ({
+const outputItem = { content: [], role: 'assistant', type: 'message' };
+const completed = (
+  model = 'gpt-5.6-2026-11-01',
+  output: unknown[] = [outputItem],
+  id = 'resp_1'
+) => ({
   response: {
-    id: 'resp_1',
+    id,
     model,
-    output: [{ content: [], role: 'assistant', type: 'message' }],
+    output,
     status: 'completed',
     usage: responsesUsage.write,
   },
@@ -94,7 +105,7 @@ describe('createWsReceiveHook on a completed turn', () => {
     h.turns.sent('ses_a', fullFrame(), true);
     await receive(h.hook, itemDone);
     await receive(h.hook, itemDone);
-    await receive(h.hook, completed());
+    await receive(h.hook, completed(undefined, [outputItem, outputItem]));
     await flush();
 
     expect(h.observed).toHaveLength(1);
@@ -129,6 +140,44 @@ describe('createWsReceiveHook on a completed turn', () => {
     );
     expect(next).toHaveLength(3);
     expect(next?.slice(1)).toEqual([undefined, undefined]);
+  });
+
+  test("the record's holes follow response.output, else the counted output items", async () => {
+    const h = harness();
+    const next = () =>
+      h.turns.sent('ses_a', { ...fullFrame(), input: [], previous_response_id: 'resp_1' }, true);
+    h.turns.sent('ses_a', fullFrame(), true);
+    await receive(h.hook, itemDone);
+    await receive(h.hook, completed(undefined, [outputItem, outputItem, outputItem]));
+    expect(next()).toHaveLength(4);
+
+    h.turns.sent('ses_a', fullFrame(), true);
+    await receive(h.hook, itemDone);
+    await receive(h.hook, itemDone);
+    await receive(h.hook, completed(undefined, []));
+    expect(next()).toHaveLength(3);
+  });
+
+  test('a title or generate call on the session leaves the turn in flight alone', async () => {
+    const h = harness();
+    h.turns.sent('ses_a', fullFrame(), true);
+    for (const kind of ['title', 'generate'] as const) {
+      await receive(h.hook, itemDone, { kind });
+      await receive(h.hook, completed(undefined, [outputItem], `resp_${kind}`), { kind });
+      await receive(h.hook, errorFrame(), { kind });
+    }
+    await flush();
+
+    expect(h.turns.rewrote('ses_a')).toBe(true);
+    expect(h.turns.backedOff).toBe(false);
+    expect(h.observed).toHaveLength(4);
+    await receive(h.hook, completed());
+    const next = h.turns.sent(
+      'ses_a',
+      { ...fullFrame(), input: [], previous_response_id: 'resp_1' },
+      true
+    );
+    expect(next).toHaveLength(2);
   });
 
   test('an incomplete response is reported too', async () => {

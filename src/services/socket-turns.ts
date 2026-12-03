@@ -1,5 +1,8 @@
-import { TTL_MS } from '../constants/keepalive.ts';
+import { STALE_TURN_MS } from '../constants/keepalive.ts';
+import { COMPACTION_TRIGGER_ITEM } from '../constants/openai.ts';
 import type { CacheTtlMode } from '../models/cache.ts';
+import type { RequestKind } from '../models/keepalive.ts';
+import { isRecord } from '../utils/is-record.ts';
 import { keepLatestBreakpoint } from './ping-alignment.ts';
 
 /**
@@ -11,7 +14,6 @@ interface ChainRecord {
   responseID: string | undefined;
 }
 
-/** A sent turn awaiting its response. */
 interface InFlightTurn {
   /** The chain's full input with this turn's items appended; undefined when the turn does not extend the record. */
   items: unknown[] | undefined;
@@ -19,9 +21,6 @@ interface InFlightTurn {
   rewrote: boolean;
   sentAt: number;
 }
-
-/** A turn with no terminal event (aborted, socket dropped) is forgotten once in flight this long. */
-const STALE_TURN_MS = TTL_MS['1h'];
 
 /** Whether breakpoint injection on socket frames is off. Once set it stays set. */
 interface BackOff {
@@ -32,6 +31,13 @@ const createBackOff = (): BackOff => ({ active: false });
 
 /** The process's flag: every plugin instance shares it, and a plugin reload keeps it. */
 const PROCESS_BACK_OFF = createBackOff();
+
+/** Whether a socket turn of `kind` is tracked: the session's own turns, not title or generate calls. */
+const tracksTurn = (kind: RequestKind): boolean => kind === 'primary' || kind === 'compaction';
+
+/** A turn that asks for a compaction: the host keeps no continuation point after it. */
+const triggersCompaction = (input: readonly unknown[]): boolean =>
+  input.some((item) => isRecord(item) && item.type === COMPACTION_TRIGGER_ITEM);
 
 interface SocketTurnsDeps {
   /** Defaults to a flag of this instance's own. */
@@ -55,7 +61,6 @@ class SocketTurns {
     this.now = now;
   }
 
-  /** Whether breakpoint injection on socket frames is off. */
   public get backedOff(): boolean {
     return this.backOffFlag.active;
   }
@@ -71,29 +76,37 @@ class SocketTurns {
     return mode;
   }
 
-  /** Records a sent frame; returns the full input for `primaryMessages` (latest breakpoint only), or undefined when not extended. */
+  /**
+   * Records a sent frame; returns the full input for `primaryMessages` (latest breakpoint only), or undefined
+   * when not extended. With `keep` off the session holds no record, only the turn's in-flight flags.
+   */
   public sent(
     sessionID: string,
     body: Record<string, unknown>,
-    rewrote: boolean
+    rewrote: boolean,
+    keep = true
   ): unknown[] | undefined {
-    const items = this.chainInput(sessionID, body);
+    this.sweepStale();
+    if (!keep) this.records.delete(sessionID);
+    const items = keep ? this.chainInput(sessionID, body) : undefined;
     this.inFlight.set(sessionID, { items, outputs: 0, rewrote, sentAt: this.now() });
     return items && keepLatestBreakpoint(items);
   }
 
-  /** Counts one of the server's output items of the turn in flight. */
   public itemDone(sessionID: string): void {
     const turn = this.inFlight.get(sessionID);
     if (turn) turn.outputs += 1;
   }
 
-  /** Ends the turn in flight; a turn that extends the record appends a hole per output item. */
-  public completed(sessionID: string, responseID: string | undefined): void {
+  /**
+   * Ends the turn in flight; a turn that extends the record appends a hole per output item: `outputCount`
+   * when the response lists its output, else the items counted as they were done.
+   */
+  public completed(sessionID: string, responseID: string | undefined, outputCount?: number): void {
     const turn = this.inFlight.get(sessionID);
     this.inFlight.delete(sessionID);
     if (turn?.items === undefined) return;
-    const holes = Array.from({ length: turn.outputs }, (): unknown => undefined);
+    const holes = Array.from({ length: outputCount ?? turn.outputs }, (): unknown => undefined);
     this.records.set(sessionID, { items: [...turn.items, ...holes], responseID });
   }
 
@@ -104,7 +117,6 @@ class SocketTurns {
     return rewrote;
   }
 
-  /** Whether the in-flight turn of the session carried a plugin rewrite. */
   public rewrote(sessionID: string): boolean {
     return this.inFlight.get(sessionID)?.rewrote ?? false;
   }
@@ -116,15 +128,11 @@ class SocketTurns {
 
   /**
    * Forgets the session's alignment record, as `primaryMessages` is released. The turn in flight and a pending
-   * handshake mode stay: a release can come from the snapshot of the very turn being sent. Turns in flight for
-   * longer than `STALE_TURN_MS`, in any session, are forgotten.
+   * handshake mode stay: a release can come from the snapshot of the very turn being sent.
    */
   public drop(sessionID: string): void {
     this.records.delete(sessionID);
-    const now = this.now();
-    for (const [id, turn] of this.inFlight) {
-      if (now - turn.sentAt > STALE_TURN_MS) this.inFlight.delete(id);
-    }
+    this.sweepStale();
   }
 
   /** Forgets every session; the back-off stays. */
@@ -136,18 +144,27 @@ class SocketTurns {
 
   /**
    * A copy of the chain's full input once this frame is sent: a full frame's own input, or a continuation
-   * of the recorded response appended to the record. Undefined for a continuation of any other response.
+   * of the recorded response appended to the record. Undefined for a continuation of any other response,
+   * and for a turn that asks for a compaction.
    */
   private chainInput(sessionID: string, body: Record<string, unknown>): unknown[] | undefined {
     const { input, previous_response_id: previous } = body;
-    if (!Array.isArray(input)) return undefined;
+    if (!Array.isArray(input) || triggersCompaction(input)) return undefined;
     const delta: unknown[] = structuredClone(input);
     if (typeof previous !== 'string') return delta;
     const record = this.records.get(sessionID);
     if (record?.responseID !== previous) return undefined;
     return [...record.items, ...delta];
   }
+
+  /** Forgets turns in flight, in any session, for longer than `STALE_TURN_MS`. */
+  private sweepStale(): void {
+    const now = this.now();
+    for (const [id, turn] of this.inFlight) {
+      if (now - turn.sentAt > STALE_TURN_MS) this.inFlight.delete(id);
+    }
+  }
 }
 
 export type { BackOff, SocketTurnsDeps };
-export { createBackOff, PROCESS_BACK_OFF, SocketTurns };
+export { createBackOff, PROCESS_BACK_OFF, SocketTurns, tracksTurn };

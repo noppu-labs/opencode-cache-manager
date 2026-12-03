@@ -42,6 +42,9 @@ const RESPONSE_INCOMPLETE_EVENT = 'response.incomplete';
 const SOCKET_ERROR_EVENT = 'error';
 const SOCKET_FAILED_EVENT = 'response.failed';
 
+/** The input item that asks for a compaction; the host starts the next socket turn with a full frame. */
+const COMPACTION_TRIGGER_ITEM = 'compaction_trigger';
+
 /** Chat Completions `finish_reason` values renamed to their Messages `stop_reason` equivalent. */
 const FINISH_REASON_MAP: Readonly<Record<string, string>> = { tool_calls: 'tool_use' };
 
@@ -61,4 +64,5 @@ export {
   RESPONSE_INCOMPLETE_EVENT,
   SOCKET_ERROR_EVENT,
   SOCKET_FAILED_EVENT,
+  COMPACTION_TRIGGER_ITEM,
 };

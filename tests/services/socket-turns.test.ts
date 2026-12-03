@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { TTL_MS } from '../../src/constants/keepalive.ts';
+import { STALE_TURN_MS } from '../../src/constants/keepalive.ts';
 import { createBackOff, SocketTurns } from '../../src/services/socket-turns.ts';
 
 type Rec = Record<string, unknown>;
@@ -108,6 +108,57 @@ describe('SocketTurns.sent', () => {
     const turns = completedTurn();
     expect(turns.sent('ses_b', continuation('resp_1', [user('e')]), true)).toBeUndefined();
   });
+
+  test('a turn not kept leaves no record, only its in-flight flags', () => {
+    const turns = new SocketTurns();
+    expect(turns.sent('ses_a', full([user('a')]), true, false)).toBeUndefined();
+    expect(turns.rewrote('ses_a')).toBe(true);
+    turns.itemDone('ses_a');
+    turns.completed('ses_a', 'resp_1');
+    expect(turns.sent('ses_a', continuation('resp_1', [user('b')]), true, false)).toBeUndefined();
+    turns.completed('ses_a', 'resp_2');
+    expect(turns.sent('ses_a', continuation('resp_2', [user('c')]), true)).toBeUndefined();
+  });
+
+  test('a turn not kept forgets the record it would have extended', () => {
+    const turns = completedTurn();
+    turns.sent('ses_a', continuation('resp_1', [user('e')]), true, false);
+    expect(turns.sent('ses_a', continuation('resp_1', [user('e')]), true)).toBeUndefined();
+  });
+
+  test('a compaction trigger turn does not extend the record', () => {
+    const turns = completedTurn();
+    const trigger = { type: 'compaction_trigger' };
+    expect(turns.sent('ses_a', continuation('resp_1', [user('e'), trigger]), true)).toBe(undefined);
+    turns.itemDone('ses_a');
+    turns.completed('ses_a', 'resp_2');
+    expect(turns.sent('ses_a', continuation('resp_2', [user('f')]), true)).toBeUndefined();
+  });
+
+  test('sweeps turns in flight for longer than an hour in any session', () => {
+    let now = 0;
+    const turns = new SocketTurns({ now: () => now });
+    turns.sent('ses_a', full([user('a')]), true);
+    now = STALE_TURN_MS;
+    turns.sent('ses_b', full([user('b')]), true);
+    expect(turns.rewrote('ses_a')).toBe(true);
+
+    now += 1;
+    turns.sent('ses_c', full([user('c')]), true);
+    expect(turns.rewrote('ses_a')).toBe(false);
+    expect(turns.rewrote('ses_b')).toBe(true);
+  });
+});
+
+describe('SocketTurns.completed', () => {
+  test("holes follow the response's output count when given", () => {
+    const turns = new SocketTurns();
+    turns.sent('ses_a', full([user('a')]), true);
+    turns.itemDone('ses_a');
+    turns.completed('ses_a', 'resp_1', 3);
+    const items = turns.sent('ses_a', continuation('resp_1', [user('b')]), true);
+    expect(items).toEqual([user('a'), undefined, undefined, undefined, user('b')]);
+  });
 });
 
 describe('SocketTurns.failed', () => {
@@ -212,7 +263,7 @@ describe('SocketTurns.drop and clear', () => {
     let now = 0;
     const turns = new SocketTurns({ now: () => now });
     turns.sent('ses_a', full([user('a')]), true);
-    now = TTL_MS['1h'];
+    now = STALE_TURN_MS;
     turns.sent('ses_b', full([user('b')]), true);
     turns.drop('ses_c');
     expect(turns.rewrote('ses_a')).toBe(true);

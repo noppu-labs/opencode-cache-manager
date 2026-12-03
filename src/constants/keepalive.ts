@@ -15,6 +15,8 @@ const PING_OFFSET_MS: Record<Ttl, number> = {
 /** TTLs a response's usage can report (Anthropic write breakdown); the others are only ever requested. */
 const DETECTABLE_TTLS: ReadonlySet<Ttl> = new Set(['5m', '1h']);
 const HIT_RATIO = 0.9;
+/** A socket turn with no terminal event (aborted, socket dropped) is swept once in flight this long. */
+const STALE_TURN_MS = TTL_MS['1h'];
 const RETRY_DELAY_MS = 30_000;
 /** A ping is never sent later than `expiresAt - EXPIRY_MARGIN_MS`. */
 const EXPIRY_MARGIN_MS = 15_000;
@@ -33,6 +35,7 @@ export {
   PING_OFFSET_MS,
   DETECTABLE_TTLS,
   HIT_RATIO,
+  STALE_TURN_MS,
   RETRY_DELAY_MS,
   EXPIRY_MARGIN_MS,
   SIDEBAR_REFRESH_MS,

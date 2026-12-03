@@ -1,19 +1,10 @@
 import type { PluginOptions } from '../config/settings.ts';
 import { SENTINEL_HEADER } from '../constants/anthropic.ts';
-import type { CacheTtlMode, ModelRef } from '../models/cache.ts';
-import type { RequestKind } from '../models/keepalive.ts';
+import type { CacheTtlMode } from '../models/cache.ts';
+import type { WsHandshakeEvent } from '../models/socket.ts';
 import { sentinelMode } from '../services/cache-ttl.ts';
 import type { SocketTurns } from '../services/socket-turns.ts';
 import { dbg } from '../utils/debug-log.ts';
-
-/** The fields of OpenCode's `experimental.ws.handshake` hook event this plugin reads or writes. */
-interface WsHandshakeEvent {
-  readonly sessionID: string;
-  readonly model: ModelRef;
-  readonly kind: RequestKind;
-  url: string;
-  headers: Record<string, string>;
-}
 
 /**
  * `experimental.ws.handshake`: removes the `x-cache-ttl` sentinel before the socket opens and keeps the mode it names
@@ -32,7 +23,7 @@ function createWsHandshakeHook({ options, turns }: { options: PluginOptions; tur
         delete evt.headers[key];
         stripped = true;
       }
-      // The send hook ignores every frame then, so nothing would take the mode.
+      // With `openaiCompatible` off the send hook ignores every frame, so nothing would take the mode.
       if (options.openaiCompatible) turns.handshake(evt.sessionID, mode);
       dbg('ws.handshake', {
         kind: evt.kind,
@@ -48,5 +39,4 @@ function createWsHandshakeHook({ options, turns }: { options: PluginOptions; tur
   };
 }
 
-export type { WsHandshakeEvent };
 export { createWsHandshakeHook };

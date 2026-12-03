@@ -1,7 +1,7 @@
 import type { PluginOptions } from '../config/settings.ts';
 import { SOCKET_CREATE_EVENT } from '../constants/openai.ts';
 import type { CacheTtlMode, ModelRef } from '../models/cache.ts';
-import type { RequestKind } from '../models/keepalive.ts';
+import type { WsSendEvent } from '../models/socket.ts';
 import { classifySocketTurn } from '../services/classify.ts';
 import type { KeepaliveEngine } from '../services/keepalive-engine.ts';
 import { keepsMessages } from '../services/ping-alignment.ts';
@@ -10,17 +10,9 @@ import { profileFor } from '../services/profiles/index.ts';
 import { buildRequestInfo } from '../services/request-info.ts';
 import type { SettingsStore } from '../services/settings-store.ts';
 import { rewriteSocketFrame } from '../services/socket-frame.ts';
-import type { SocketTurns } from '../services/socket-turns.ts';
+import { type SocketTurns, tracksTurn } from '../services/socket-turns.ts';
 import { dbg } from '../utils/debug-log.ts';
 import { isRecord } from '../utils/is-record.ts';
-
-/** The fields of OpenCode's `experimental.ws.send` hook event this plugin reads or writes. */
-interface WsSendEvent {
-  readonly sessionID: string;
-  readonly model: ModelRef;
-  readonly kind: RequestKind;
-  frame: string;
-}
 
 interface WsSendHookDeps {
   store: SettingsStore;
@@ -60,10 +52,24 @@ function rewriteFrame(
 }
 
 /**
+ * The mode a session turn went out at. An unchanged frame gets OpenAI's automatic cache (`5m`), except a
+ * `hybrid` continuation, whose chain still carries the breakpoint of its full frame.
+ */
+function appliedMode(
+  mode: CacheTtlMode,
+  body: Record<string, unknown>,
+  { backedOff, rewritten }: { backedOff: boolean; rewritten: boolean }
+): CacheTtlMode {
+  if (rewritten) return mode;
+  const hybridContinuation = mode === 'hybrid' && typeof body.previous_response_id === 'string';
+  return hybridContinuation && !backedOff ? mode : '5m';
+}
+
+/**
  * `experimental.ws.send`: the socket counterpart of `http.request` for the native `openai` provider. A
  * `response.create` frame of a GPT-5.6+ session turn gets the breakpoints of its mode (the handshake's
  * `x-cache-ttl`, else the session setting) unless socket rewrites backed off; every turn is reported to the
- * engine, and a primary turn's full input, as sent, is kept for its pings.
+ * engine at the mode it went out at, and a primary turn's full input, as sent, is kept for its pings.
  */
 function createWsSendHook({
   store,
@@ -87,10 +93,11 @@ function createWsSendHook({
         typeof body.model === 'string' ? body.model : undefined
       );
       const managed = profileId === 'openai';
-      const sessionTurn = managed && (kind === 'primary' || kind === 'compaction');
-      const rewritten = sessionTurn && !turns.backedOff && rewriteFrame(evt, body, mode);
+      const sessionTurn = managed && tracksTurn(kind);
+      const { backedOff } = turns;
+      const rewritten = sessionTurn && !backedOff && rewriteFrame(evt, body, mode);
       dbg('ws.send', {
-        backedOff: turns.backedOff,
+        backedOff,
         continuation: typeof body.previous_response_id === 'string',
         kind,
         mode,
@@ -102,13 +109,17 @@ function createWsSendHook({
       });
 
       if (kind === 'compaction') primaryMessages.delete(sessionID);
-      const items = sessionTurn ? turns.sent(sessionID, body, rewritten) : undefined;
-      if (items && keepsMessages(kind, engine.snapshot(sessionID))) {
-        primaryMessages.set(sessionID, items);
+      if (sessionTurn) {
+        const keep = keepsMessages(kind, engine.snapshot(sessionID));
+        const items = turns.sent(sessionID, body, rewritten, keep);
+        // A turn that cannot extend the chain leaves pings no current prefix to align with.
+        if (items) primaryMessages.set(sessionID, items);
+        else primaryMessages.delete(sessionID);
       }
+      const reported = sessionTurn ? appliedMode(mode, body, { backedOff, rewritten }) : mode;
       engine.requestSent(
         sessionID,
-        buildRequestInfo(mode, profileFor(managed ? 'openai' : 'implicit'), {
+        buildRequestInfo(reported, profileFor(managed ? 'openai' : 'implicit'), {
           isPing: false,
           kind,
           ref,
@@ -120,5 +131,5 @@ function createWsSendHook({
   };
 }
 
-export type { WsSendEvent, WsSendHookDeps };
+export type { WsSendHookDeps };
 export { createWsSendHook };

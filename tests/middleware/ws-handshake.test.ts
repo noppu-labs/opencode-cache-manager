@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { PluginOptions } from '../../src/config/settings.ts';
-import { createWsHandshakeHook, type WsHandshakeEvent } from '../../src/middleware/ws-handshake.ts';
+import { createWsHandshakeHook } from '../../src/middleware/ws-handshake.ts';
+import type { WsHandshakeEvent } from '../../src/models/socket.ts';
 import { SocketTurns } from '../../src/services/socket-turns.ts';
 import { useDebugTrace } from '../helpers/debug-log.ts';
 
