@@ -51,7 +51,7 @@ On Chat Completions, Claude requests in `1h` and `hybrid` carry the same `anthro
 
 ### Native `openai` provider and the WebSocket
 
-OpenCode's built-in `openai` provider sends your prompts over a WebSocket by default (`"transport": "websocket"`). The plugin works on that default transport: each socket turn gets the session's mode and the same 12h breakpoints as on HTTP, its usage shows in the sidebar, and the session is kept warm. A `-1h` variant's `x-cache-ttl` header is removed from the handshake and its mode applied. Titles, compaction and keepalive pings go over HTTP either way, and pings are aligned with the socket turns. Nothing needs to change in the provider config.
+OpenCode's built-in `openai` provider sends your prompts and compaction over a WebSocket by default (`"transport": "websocket"`). The plugin works on that default transport: each socket turn gets the session's mode and the same 12h breakpoints as on HTTP, its usage shows in the sidebar, and the session is kept warm. A `-1h` variant's `x-cache-ttl` header is removed from the handshake and its mode applied. Titles and keepalive pings go over HTTP either way, and pings are aligned with the socket turns. Nothing needs to change in the provider config.
 
 A socket turn after the first one usually continues the previous response (`previous_response_id`) and sends only the new items. In `hybrid` such a frame gets no breakpoint, since the 12h prefix breakpoint is already in the chain from the first frame. In `1h` its last input text gets the 12h breakpoint.
 
@@ -72,7 +72,7 @@ Known limitations:
 - If OpenAI rejects a socket frame over the cache breakpoint, that one turn fails. The plugin then stops adding breakpoints to socket frames until OpenCode restarts, even if the plugin reloads; usage, the sidebar and keepalive keep working.
 - The setting matches a provider's models by their key in the provider's model list, not by the upstream model ID. An alias key such as `fast` mapped to `gpt-5.6` doesn't switch its provider to HTTP unless a `cacheProfiles` entry maps the alias to `"openai"`.
 - A mode change in the middle of a chain applies from the next frame and doesn't open a new socket, so that frame is still a continuation. Switching to `hybrid` adds no prefix breakpoint until the next full frame, which comes with the next socket (at the latest after OpenAI's 60-minute connection limit). Switching to `5m` leaves the earlier 12h breakpoints in the chain, which costs nothing more.
-- Once a session's cache has expired or keepalive is turned off, later continuation turns on the same socket are no longer tracked for pings, so pings go out without the copied breakpoint until the next full frame. As the probe above shows, such pings still read the cache.
+- Once a session's cache has expired, keepalive is turned off, a ping misses, the pings run out, or the session turns out to be a subagent's, later continuation turns on the same socket are no longer tracked for pings, so pings go out without the copied breakpoint until the next full frame. As the probe above shows, such pings still read the cache.
 
 ### OmniRoute and other proxies
 

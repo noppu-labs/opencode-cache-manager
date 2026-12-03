@@ -50,7 +50,7 @@ src/
 │   ├── debug.ts               # debug option: default filename, ~/ prefix, excerpt and field caps, file mode, instance ID length
 │   ├── keepalive.ts           # TTL_MS, PING_OFFSET_MS, HIT_RATIO, PING_PROMPT, ...
 │   ├── savings.ts             # savings ledger: price multipliers per token kind and TTL, models.dev and catalog timeouts
-│   ├── openai.ts              # /chat/completions and /responses suffixes, Claude-model and GPT-5.6+ regexes, OpenAI TTL per mode, finish-reason map, WebSocket event names, cache-field rejection pattern
+│   ├── openai.ts              # /chat/completions and /responses suffixes, Claude-model and GPT-5.6+ regexes, OpenAI TTL per mode, finish-reason map, WebSocket event names, compaction trigger item, cache-field rejection pattern
 │   ├── sse.ts                 # SSE_DATA_PREFIX
 │   └── units.ts               # time units, THOUSAND, MILLION, PERCENT
 ├── models/
@@ -58,6 +58,7 @@ src/
 │   ├── profile.ts             # CacheProfile interface and RewriteContext
 │   ├── savings.ts             # ModelPrice, LedgerTotals, SavingsReadout
 │   ├── keepalive.ts           # KeepaliveSnapshot, KeepaliveRecord, CacheReadout, SkipReason, PingSkip, RequestKind
+│   ├── socket.ts              # WsHandshakeEvent, WsSendEvent, WsReceiveEvent: the socket hook events' fields the plugin uses
 │   └── storage.ts             # KV and ScannableKV plugin storage interfaces
 ├── controllers/
 │   ├── command.ts             # server /cache-manager handler
@@ -146,7 +147,7 @@ Where new code goes:
 - Configuration (settings shape, defaults, option parsing) goes in `config/`.
 - `utils/` is for small pure helpers with no domain knowledge. Don't duplicate a helper; move it here.
 - Anything rendered in the TUI goes in `ui/`. Keep formatting pure (`sidebar-lines.ts`) and separate from Solid components.
-- Each source file with logic gets a unit test file at the matching path under `tests/`; files that only declare types, constants or schemas (`models/keepalive.ts`, `models/storage.ts`, `constants/`, `rpc.ts`) need none, and `ui/sidebar.tsx` can only run inside the TUI host, so its logic lives in `sidebar-lines.ts`. Split test files by area rather than growing one large file.
+- Each source file with logic gets a unit test file at the matching path under `tests/`; files that only declare types, constants or schemas (`models/keepalive.ts`, `models/socket.ts`, `models/storage.ts`, `constants/`, `rpc.ts`) need none, and `ui/sidebar.tsx` can only run inside the TUI host, so its logic lives in `sidebar-lines.ts`. Split test files by area rather than growing one large file.
 - A rewrite, parser or input check with a rule that holds for every input gets a property in `tests/<path>/<module>.property.test.ts`; reuse the generators in `tests/helpers/arbitraries.ts`.
 - Test behaviour in the unit test of the module that owns it. `tests/server.test.ts` and `tests/tui.test.ts` only check what needs the plugin host: registration, setup-time option and storage reads, events emitted, keepalive round trips through both hooks and the engine, and cleanup.
 - A local checkout is loaded by symlinking `src/` (not the repo root) into `~/.config/opencode/plugins/`: OpenCode resolves a plugin directory by file path, not through `package.json` `exports`.
