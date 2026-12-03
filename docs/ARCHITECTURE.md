@@ -38,7 +38,7 @@ The request keeps its URL and method. The only header changes are the merged `an
 
 ### Reading a response
 
-OpenCode calls the `http.response` hook (`src/middleware/response.ts`) with the response. A ping the request hook answered is recognised by its `x-cache-manager-skipped-ping` header, or by the in-memory record when another plugin rebuilt the response without its headers; the hook reports the skip to the keepalive engine and reads, learns and charges nothing. The record is read once and dropped when the ping settles, so it never applies to a later ping. For any other response the hook tees the body (`src/services/response-observer.ts`): OpenCode receives the response unchanged, and the plugin reads its own copy in the background. From that copy it parses token usage, the stop reason and the model the response names, with one parser set per wire (`src/services/usage*.ts`). It then:
+OpenCode calls the `http.response` hook (`src/middleware/response.ts`) with the response. A ping the request hook answered is recognised by its `x-cache-manager-skipped-ping` header, read only on a ping's response, or by the in-memory record when another plugin rebuilt the response without its headers; the hook reports the skip to the keepalive engine and reads, learns and charges nothing. The record is read once and dropped when the ping settles, so it never applies to a later ping. For any other response the hook tees the body (`src/services/response-observer.ts`): OpenCode receives the response unchanged, and the plugin reads its own copy in the background. From that copy it parses token usage, the stop reason and the model the response names, with one parser set per wire (`src/services/usage*.ts`). It then:
 
 - records which profile the named model belongs to, so the next request to that model is classified by it (`src/services/profile-store.ts`);
 - drops a learned profile when a non-Anthropic provider answers a Messages request with 400 or 422;
@@ -106,7 +106,7 @@ From `@opencode/plugin` 2.4.4 the `http.request` event carries a `response` fiel
 
 ### The `x-cache-manager-skipped-ping` response header
 
-Set by the plugin on the local answer to a skipped ping, with the value `overtaken` or `too-late`, and read by its own `http.response` hook. It never reaches a provider, because the request it answers is never sent.
+Set by the plugin on the local answer to a skipped ping, with the value `overtaken` or `too-late`, and read by its own `http.response` hook, only on the response to a ping. It never reaches a provider, because the request it answers is never sent.
 
 ### RPC
 

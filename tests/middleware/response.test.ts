@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { PluginOptions } from '../../src/config/settings.ts';
+import { SKIPPED_PING_HEADER } from '../../src/constants/keepalive.ts';
 import { createResponseHook, type HttpResponseEvent } from '../../src/middleware/response.ts';
 import type { ModelRef, ResponseIdentity } from '../../src/models/cache.ts';
 import type { KeepaliveEngine } from '../../src/services/keepalive-engine.ts';
@@ -939,8 +940,21 @@ describe('createResponseHook on a ping answered locally', () => {
     h.fake.fail = true;
     const response = skippedPingResponse('openai-chat', 'overtaken', 'm');
     const evt = skippedEvent(response);
-    await h.hook(evt);
+    await duringPing(h, async () => {
+      await h.hook(evt);
+    });
     expect(h.skipped).toHaveLength(1);
     expect(evt.response).toBe(response);
+  });
+
+  test('ignores the marker header on a response that is not a ping', async () => {
+    const h = harness();
+    const response = jsonResponse();
+    response.headers.set(SKIPPED_PING_HEADER, 'too-late');
+    await h.hook(event({ response }));
+    await flush();
+    expect(h.skipped).toEqual([]);
+    expect(h.observed).toHaveLength(1);
+    expect(h.observed[0]?.info.usage).toEqual(WRITE_1H_PARSED);
   });
 });
