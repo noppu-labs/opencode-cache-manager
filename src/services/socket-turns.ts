@@ -1,0 +1,114 @@
+import type { CacheTtlMode } from '../models/cache.ts';
+import { keepLatestBreakpoint } from './ping-alignment.ts';
+
+/**
+ * The full input of a socket chain as the plugin sent it, with a hole (`undefined`) for each of the
+ * server's output items, and the response that ends it.
+ */
+interface ChainRecord {
+  items: unknown[];
+  responseID: string | undefined;
+}
+
+/** A sent turn awaiting its response. */
+interface InFlightTurn {
+  /** The chain's full input with this turn's items appended; undefined when the turn does not extend the record. */
+  items: unknown[] | undefined;
+  outputs: number;
+  rewrote: boolean;
+}
+
+/**
+ * Per-session, in-memory state of `openai` WebSocket turns: the handshake's mode for the next frame,
+ * the turn in flight, and the alignment record that keeps `primaryMessages` current for HTTP pings.
+ */
+export class SocketTurns {
+  private readonly modes = new Map<string, CacheTtlMode | undefined>();
+  private readonly records = new Map<string, ChainRecord>();
+  private readonly inFlight = new Map<string, InFlightTurn>();
+  private backedOffState = false;
+
+  /** Whether breakpoint injection on socket frames is off for the rest of the process. */
+  public get backedOff(): boolean {
+    return this.backedOffState;
+  }
+
+  public handshake(sessionID: string, mode: CacheTtlMode | undefined): void {
+    this.modes.set(sessionID, mode);
+  }
+
+  /** The mode of the session's last handshake, cleared as it is read. */
+  public takeHandshakeMode(sessionID: string): CacheTtlMode | undefined {
+    const mode = this.modes.get(sessionID);
+    this.modes.delete(sessionID);
+    return mode;
+  }
+
+  /** Records a sent frame; returns the full input for `primaryMessages` (latest breakpoint only), or undefined when not extended. */
+  public sent(
+    sessionID: string,
+    body: Record<string, unknown>,
+    rewrote: boolean
+  ): unknown[] | undefined {
+    const items = this.chainInput(sessionID, body);
+    this.inFlight.set(sessionID, { items, outputs: 0, rewrote });
+    return items && keepLatestBreakpoint(items);
+  }
+
+  /** Counts one of the server's output items of the turn in flight. */
+  public itemDone(sessionID: string): void {
+    const turn = this.inFlight.get(sessionID);
+    if (turn) turn.outputs += 1;
+  }
+
+  /** Ends the turn in flight; a turn that extends the record appends a hole per output item. */
+  public completed(sessionID: string, responseID: string | undefined): void {
+    const turn = this.inFlight.get(sessionID);
+    this.inFlight.delete(sessionID);
+    if (turn?.items === undefined) return;
+    const holes = Array.from({ length: turn.outputs }, (): unknown => undefined);
+    this.records.set(sessionID, { items: [...turn.items, ...holes], responseID });
+  }
+
+  /** Ends the turn in flight without extending the record. */
+  public failed(sessionID: string): void {
+    this.inFlight.delete(sessionID);
+  }
+
+  /** Whether the in-flight turn of the session carried a plugin rewrite. */
+  public rewrote(sessionID: string): boolean {
+    return this.inFlight.get(sessionID)?.rewrote ?? false;
+  }
+
+  /** Turns breakpoint injection on socket frames off for the rest of the process. */
+  public backOff(): void {
+    this.backedOffState = true;
+  }
+
+  public drop(sessionID: string): void {
+    this.modes.delete(sessionID);
+    this.records.delete(sessionID);
+    this.inFlight.delete(sessionID);
+  }
+
+  /** Forgets every session; the back-off stays. */
+  public clear(): void {
+    this.modes.clear();
+    this.records.clear();
+    this.inFlight.clear();
+  }
+
+  /**
+   * A copy of the chain's full input once this frame is sent: a full frame's own input, or a continuation
+   * of the recorded response appended to the record. Undefined for a continuation of any other response.
+   */
+  private chainInput(sessionID: string, body: Record<string, unknown>): unknown[] | undefined {
+    const { input, previous_response_id: previous } = body;
+    if (!Array.isArray(input)) return undefined;
+    const delta: unknown[] = structuredClone(input);
+    if (typeof previous !== 'string') return delta;
+    const record = this.records.get(sessionID);
+    if (record?.responseID !== previous) return undefined;
+    return [...record.items, ...delta];
+  }
+}

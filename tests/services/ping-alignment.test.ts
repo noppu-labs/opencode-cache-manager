@@ -4,6 +4,7 @@ import type { KeepaliveSnapshot } from '../../src/models/keepalive.ts';
 import {
   alignPingMessages,
   alignPingRequest,
+  keepLatestBreakpoint,
   readMessages,
   releasesMessages,
 } from '../../src/services/ping-alignment.ts';
@@ -269,6 +270,24 @@ describe('alignPingMessages', () => {
     ]);
   });
 
+  test('a hole in the primary keeps the ping item at that position', () => {
+    const ping = [
+      { id: 'p0' },
+      { id: 'p1' },
+      { id: 'p2', cache_control: { type: 'ephemeral' } },
+      { id: 'p3' },
+      { id: 'ping' },
+    ];
+    const primary = [{ id: 'a0' }, undefined, undefined, { id: 'a3' }];
+    expect(alignPingMessages(ping, primary)).toEqual([
+      { id: 'a0' },
+      { id: 'p1' },
+      { id: 'p2' },
+      { id: 'a3' },
+      { id: 'ping' },
+    ]);
+  });
+
   test('an empty primary returns the ping unchanged', () => {
     const ping = [{ id: 'p0' }, { id: 'ping' }];
     expect(alignPingMessages(ping, [])).toEqual(ping);
@@ -336,5 +355,41 @@ describe('alignPingMessages', () => {
 
   test('an empty ping stays empty', () => {
     expect(alignPingMessages([], [{ id: 'a0' }])).toEqual([]);
+  });
+});
+
+describe('keepLatestBreakpoint', () => {
+  const BP = { mode: 'explicit', ttl: '12h' };
+  const part = (text: string): Record<string, unknown> => ({
+    prompt_cache_breakpoint: BP,
+    text,
+    type: 'input_text',
+  });
+
+  test('keeps only the last breakpoint and does not mutate its input', () => {
+    const items = [
+      { content: [part('a')], role: 'developer', type: 'message' },
+      { prompt_cache_breakpoint: BP, role: 'user', type: 'message', content: 'b' },
+      { call_id: 'c', output: [part('c')], type: 'function_call_output' },
+    ];
+    const before = structuredClone(items);
+    expect(keepLatestBreakpoint(items)).toEqual([
+      { content: [{ text: 'a', type: 'input_text' }], role: 'developer', type: 'message' },
+      { role: 'user', type: 'message', content: 'b' },
+      { call_id: 'c', output: [part('c')], type: 'function_call_output' },
+    ]);
+    expect(items).toEqual(before);
+  });
+
+  test('a part breakpoint after its item breakpoint is the latest', () => {
+    const items = [{ prompt_cache_breakpoint: BP, content: [part('a')], role: 'user' }];
+    expect(keepLatestBreakpoint(items)).toEqual([{ content: [part('a')], role: 'user' }]);
+  });
+
+  test('keeps holes and items without breakpoints', () => {
+    const items = [undefined, { role: 'user', content: 'a' }, undefined];
+    const out = keepLatestBreakpoint(items);
+    expect(out).toEqual(items);
+    expect(out).not.toBe(items);
   });
 });
