@@ -26,7 +26,7 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
 Impact: high. Likelihood: low.
 
-The rewrite builds each new request from the original's URL, method and headers; it never changes the destination and adds no header beyond `anthropic-beta`. A keepalive ping reuses the messages of the same session's last request, looked up by session ID and held in memory only, and OpenCode sends it to that session's model. The plugin makes one network request of its own, an opt-in `GET` to models.dev that carries no user data.
+The rewrite builds each new request from the original's URL, method and headers; it never changes the destination and adds no header beyond `anthropic-beta`. On a WebSocket turn the plugin only deletes `x-cache-ttl` from the handshake headers, so the mode string a model variant set doesn't reach the provider; the URL and every other header stay as the host built them. A keepalive ping reuses the messages of the same session's last request, looked up by session ID and held in memory only, and OpenCode sends it to that session's model. The plugin makes one network request of its own, an opt-in `GET` to models.dev that carries no user data.
 
 ### 2. Keepalive spends more than the user expects
 
