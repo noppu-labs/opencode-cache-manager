@@ -32,11 +32,21 @@ The rewrite builds each new request from the original's URL, method and headers;
 
 Impact: medium (money). Likelihood: medium, because it depends on how the user works.
 
-Pings are bounded by `maxPings` per idle stretch (5 by default, 100 at most; a larger stored or typed value is not accepted). A ping that doesn't read the cache stops keepalive for the session, so a provider that ignores the cache can't become a stream of paid requests. A ping is never sent after the cache would already have expired. Child sessions, small contexts and sessions waiting on a tool are skipped. Each stored schedule has one owning process, so two OpenCode processes don't ping the same session.
+Pings are bounded by `maxPings` per idle stretch (5 by default, 100 at most; a larger stored or typed value is not accepted). A ping that doesn't read the cache stops keepalive for the session, so a provider that ignores the cache can't become a stream of paid requests. A ping is never sent after the cache would already have expired. On hosts from 2.4.4 this is checked again when the ping's HTTP request is built, so a ping the host retries past the margin after a 429 or 529 is answered locally instead of paying a full write of a lapsed cache. Child sessions, small contexts and sessions waiting on a tool are skipped. Each stored schedule has one owning process, so two OpenCode processes don't ping the same session.
 
 What remains: pings for a session the user never returns to are pure cost, and running this plugin together with OpenCode's own `warming` option pays for both. The README states both.
 
-### 3. A rewrite makes the provider reject the user's request
+### 3. A local answer reaches the wrong caller, or is misread
+
+Impact: low to medium (a wrong reply to a `generate` call, or keepalive stopping early). Likelihood: low.
+
+On hosts from 2.4.4 the request hook answers an overtaken or late keepalive ping itself (see [ARCHITECTURE.md](ARCHITECTURE.md#rewriting-a-request)). The ping tracker counts every `generate` call of a session as a ping while one is pending, so the hook answers only a request whose last message is exactly the ping prompt; another caller's `generate` on the same session is sent as usual. Any failure while building the answer sends the ping. A request another plugin has already answered is left alone.
+
+The response hook trusts the `x-cache-manager-skipped-ping` header on any response, without checking that the request was a ping. A provider cannot set it, because the request it marks never reached one, but another plugin's `http.response` hook could, and a forged `too-late` ends keepalive for the session until its next request. If another plugin rebuilds the answer without its headers, the in-memory record the request hook keeps still identifies it, so the zero-usage reply is not read as a miss. That record is read once, only for a ping response, and dropped when the ping settles, so it cannot mark a later ping of the session as skipped.
+
+What remains: another caller's `generate` response on the same session that reaches the response hook in the moment between the local answer and that answer's own response hook would be taken for the skipped ping, and its usage would not be read.
+
+### 4. A rewrite makes the provider reject the user's request
 
 Impact: medium (a failed turn). Likelihood: medium on proxies and router aliases.
 
@@ -44,7 +54,7 @@ Impact: medium (a failed turn). Likelihood: medium on proxies and router aliases
 
 What remains: a router alias that switches models runs one turn behind, so the first request after a switch can carry the previous model's fields.
 
-### 4. A malformed or hostile response breaks the plugin or the host
+### 5. A malformed or hostile response breaks the plugin or the host
 
 Impact: medium. Likelihood: medium, since proxies vary.
 
@@ -52,7 +62,7 @@ The response OpenCode receives is a pass-through of the original body; the plugi
 
 What remains: the background copy is read into memory in full, as the host's own copy is.
 
-### 5. Tampered storage changes behaviour
+### 6. Tampered storage changes behaviour
 
 Impact: low to medium. Likelihood: low; it needs code already running as the user.
 
@@ -60,7 +70,7 @@ Stored settings pass the same validation as typed ones. A keepalive record is ch
 
 What remains: a writer can change the TTL mode, switch keepalive on or off and set its limits within the allowed ranges; forge a keepalive record so a session's pings resume on a schedule of the writer's choosing; mark a model on a non-Anthropic provider as Claude, so its next request carries Claude's cache fields; and change the savings figures the sidebar shows.
 
-### 6. The debug log exposes something sensitive
+### 7. The debug log exposes something sensitive
 
 Impact: medium. Likelihood: low; the log is off unless the user turns it on.
 
@@ -68,13 +78,13 @@ Request bodies are never written, apart from `role` and `cache_control` values o
 
 What remains: a proxy that puts a key in the URL path will have it in the log, and `bodies` output can contain reply text. [CONTRIBUTING.md](CONTRIBUTING.md#debug-log) warns about both.
 
-### 7. A wrong price from models.dev
+### 8. A wrong price from models.dev
 
 Impact: low. Likelihood: low.
 
 A price is used only for the dollar figures in the sidebar and has no effect on any request. A price must be a finite number with a positive input cost, and a model whose listings disagree is not priced.
 
-### 8. The release is tampered with
+### 9. The release is tampered with
 
 Impact: high. Likelihood: low.
 

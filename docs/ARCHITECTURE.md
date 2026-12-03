@@ -15,7 +15,7 @@ The file-by-file layout is in [CONTRIBUTING.md](CONTRIBUTING.md#layout).
 | Model provider or proxy | Anthropic, OpenAI, OpenRouter, or a proxy such as OmniRoute                                                                                       | Receives the requests the host sends; its responses are input to the plugin's parsers                                                                                  |
 | Plugin storage          | The key-value store OpenCode gives the plugin, shared by every OpenCode process on the machine                                                    | Holds settings, learned model profiles, keepalive records, ledger totals and the cached price list                                                                     |
 | models.dev              | A public price list, used only when `modelsDevPrices` is on                                                                                       | Supplies model prices for the sidebar's dollar figures                                                                                                                 |
-| Other plugins           | Anything else hooked into the same requests                                                                                                       | Can rewrite the same request before or after this plugin does                                                                                                          |
+| Other plugins           | Anything else hooked into the same requests                                                                                                       | Can rewrite the same request before or after this plugin does, answer it locally instead of the provider, or replace its response                                      |
 | Debug log file          | A local JSONL file, written only when `debug` is on                                                                                               | Receives a trace of what the plugin did                                                                                                                                |
 
 ## Actions
@@ -26,17 +26,19 @@ OpenCode calls the `http.request` hook (`src/middleware/request.ts`) before it s
 
 1. Classifies the request. The wire comes from the URL path (`/messages`, `/chat/completions`, `/responses`). The cache profile (`anthropic`, `openai` or `implicit`) comes from the provider ID, the model name, the `cacheProfiles` option, or what an earlier response reported (`src/services/classify.ts`). A request no profile applies to is left untouched.
 2. Resolves the TTL mode: the session's setting, then the stored global one, then the plugin option, then the default. An `x-cache-ttl` header on the request wins over all of them.
-3. For a keepalive ping, replaces the ping's messages with those of the session's last real request, so the ping reads the same cached prefix (`src/services/ping-alignment.ts`). Those messages are held in memory only.
+3. For a keepalive ping, first asks the engine whether it is still worth sending. On a host that offers `response` (2.4.4+), a ping overtaken by a session turn since it fired, or built after `expiresAt - EXPIRY_MARGIN_MS` (a host retry after a 429 or 529 can wait minutes), is answered here with a local 200 event stream and is not sent; the hook stops at this step (`src/services/ping-answer.ts`). Otherwise it replaces the ping's messages with those of the session's last real request, so the ping reads the same cached prefix (`src/services/ping-alignment.ts`). Those messages are held in memory only.
 4. Lets the profile rewrite the JSON body for the mode: TTLs on `cache_control` blocks, breakpoints where the profile adds them, and the `anthropic-beta` header for 1h (`src/services/cache-ttl.ts`, `src/services/profiles/`). The `x-cache-ttl` header is removed.
 5. Tells the keepalive engine a request went out.
 
-When another plugin has already answered the request itself, the event carries a `response` (`@opencode/plugin` 2.4.4+) and the host sends nothing. The hook then does none of the above: there is no request to rewrite and nothing reached the provider, so it neither stores the messages nor tells the engine a request went out. A plugin registered after this one answers after the hook has run, so that request was rewritten and counted as sent. Either way the host passes the local answer to the `http.response` hook, which treats it like any other response: an error counts as a failed request (and a 400 or 422 on a non-Anthropic Messages request drops a learned profile), and a 2xx without usage is treated as a successful turn, the same as a real stream cancelled before its usage block, which confirms the last recorded send time.
+When another plugin has already answered the request itself, the event carries a `response` (`@opencode/plugin` 2.4.4+) and the host sends nothing. The hook then does none of the above: there is no request to rewrite and nothing reached the provider, so it neither stores the messages nor tells the engine a request went out. A plugin registered after this one answers after the hook has run, so that request was rewritten and counted as sent. Either way the host passes the local answer to the `http.response` hook, which treats it like any other response unless it is one of this plugin's own skipped pings (below): an error counts as a failed request (and a 400 or 422 on a non-Anthropic Messages request drops a learned profile), and a 2xx without usage is treated as a successful turn, the same as a real stream cancelled before its usage block, which confirms the last recorded send time.
+
+This plugin answers a request itself only for a keepalive ping, and only when the ping's last message is the ping prompt, so another caller's `generate` on the same session is never answered. The answer is the wire's stream of a finished `OK` reply with zero usage, so the host's `generate` resolves as for a real ping, and it carries the `x-cache-manager-skipped-ping` header. The request hook also records the skip in memory on the ping tracker until the ping settles.
 
 The request keeps its URL and method. The only header changes are the merged `anthropic-beta` value, the removed `x-cache-ttl`, and `content-length`, which is dropped when a ping's body is replaced so that it is recomputed. If the rewrite throws, the request goes out as OpenCode built it and a warning is written to the console.
 
 ### Reading a response
 
-OpenCode calls the `http.response` hook (`src/middleware/response.ts`) with the response. The hook tees the body (`src/services/response-observer.ts`): OpenCode receives the response unchanged, and the plugin reads its own copy in the background. From that copy it parses token usage, the stop reason and the model the response names, with one parser set per wire (`src/services/usage*.ts`). It then:
+OpenCode calls the `http.response` hook (`src/middleware/response.ts`) with the response. A ping the request hook answered is recognised by its `x-cache-manager-skipped-ping` header, or by the in-memory record when another plugin rebuilt the response without its headers; the hook reports the skip to the keepalive engine and reads, learns and charges nothing. The record is read once and dropped when the ping settles, so it never applies to a later ping. For any other response the hook tees the body (`src/services/response-observer.ts`): OpenCode receives the response unchanged, and the plugin reads its own copy in the background. From that copy it parses token usage, the stop reason and the model the response names, with one parser set per wire (`src/services/usage*.ts`). It then:
 
 - records which profile the named model belongs to, so the next request to that model is classified by it (`src/services/profile-store.ts`);
 - drops a learned profile when a non-Anthropic provider answers a Messages request with 400 or 422;
@@ -47,6 +49,8 @@ A failure anywhere in this path is swallowed.
 ### Keeping a cache warm
 
 The keepalive engine (`src/services/keepalive-engine.ts`) keeps one schedule per session. After a request whose response showed cache activity, it sets a timer for shortly before the cache expires. When the timer fires, it asks the host for a transient generation on that session with a fixed prompt (`ctx.session.generate`); the host builds and sends that request, so it passes through both hooks like any other. A ping that reads at least 90% of the context from cache is a hit and the next ping is scheduled; anything less stops keepalive for the session until its next real request.
+
+A ping is never sent later than `expiresAt - EXPIRY_MARGIN_MS`. The engine checks that when its timer fires and, on hosts from 2.4.4, again when the ping's HTTP request is built, since the host can retry a ping long after it fired. A ping found too late at that point is answered locally and ends the stretch as `too-late`: it counts neither as failed nor as a charged ping, and it is refunded from `pingsUsed` unless an earlier attempt of it was sent. A ping overtaken by a session turn is answered locally too and changes nothing, since the turn already reset the schedule. Older hosts send both kinds as before.
 
 The engine never pings a child session, a session below `minContextTokens`, a session waiting on a tool call, or a session that has used `maxPings` pings since its last real request. [The README](../README.md#keepalive) has the full rules.
 
@@ -95,6 +99,14 @@ Input is the argument text: nothing, `5m`, `1h`, `hybrid`, `keepalive on|off`, `
 ### The `x-cache-ttl` request header
 
 A model variant can carry `x-cache-ttl` with a TTL mode. The plugin reads it, applies that mode to the request it is on, and removes it before the request leaves. See [Per-model override](../README.md#per-model-override).
+
+### The `http.request` `response` field
+
+From `@opencode/plugin` 2.4.4 the `http.request` event carries a `response` field, `undefined` until a hook sets it; the host then returns that response instead of sending the request. The plugin reads it to leave alone a request another plugin answered, and sets it for a skipped keepalive ping. A host before 2.4.4 has no such field, so nothing is answered locally and every ping is sent.
+
+### The `x-cache-manager-skipped-ping` response header
+
+Set by the plugin on the local answer to a skipped ping, with the value `overtaken` or `too-late`, and read by its own `http.response` hook. It never reaches a provider, because the request it answers is never sent.
 
 ### RPC
 
