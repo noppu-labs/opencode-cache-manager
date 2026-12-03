@@ -131,7 +131,9 @@ describe('createCacheManagerCommand', () => {
       expect(data.get('global')).toEqual({ websocket: false });
       expect(data.has(`session/${SESSION}`)).toBe(false);
       expect(transportChanged).toHaveBeenCalledTimes(1);
-      expect(said[0].text).toContain('websocket off');
+      expect(said.map(({ text }) => text)).toEqual([
+        'Global cache settings updated: websocket off (all sessions).',
+      ]);
     });
 
     test('changes the transport after the global write', async () => {

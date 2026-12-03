@@ -8,11 +8,15 @@ const INVALID_ARGUMENT_TEXT =
   '`status`, or `reset`, ' +
   'or run `/cache-manager` with no argument to toggle this session between 5m and 1h.';
 
+function describeGlobalOnly(settings: Settings): string {
+  return `websocket ${settings.websocket ? 'on' : 'off'}`;
+}
+
 function describeSettings(settings: Settings): string {
   return (
     `mode ${settings.mode}, keepalive ${settings.keepalive ? 'on' : 'off'}, ` +
     `max pings ${settings.maxPings}, min context ${settings.minContextTokens} tokens, ` +
-    `savings ${settings.savings ? 'on' : 'off'}, websocket ${settings.websocket ? 'on' : 'off'}`
+    `savings ${settings.savings ? 'on' : 'off'}, ${describeGlobalOnly(settings)}`
   );
 }
 
@@ -82,6 +86,14 @@ function createCacheManagerCommand({
           if (Object.keys(globalPart).length > 0) {
             await store.setGlobal(globalPart);
             await transportChanged();
+          }
+          if (Object.keys(sessionPart).length === 0) {
+            await settingsChanged(sessionID);
+            await say(
+              sessionID,
+              `Global cache settings updated: ${describeGlobalOnly(store.global())} (all sessions).`
+            );
+            return;
           }
           break;
         }

@@ -156,6 +156,16 @@ describe('createCommandRunner', () => {
     expect(t.toasts).toEqual([{ message: 'Global WebSocket set to off.', variant: 'success' }]);
   });
 
+  test('typed websocket off without a session sets the global setting on the default instance', async () => {
+    const t = setup({ sessionID: undefined });
+
+    await t.run('websocket off');
+
+    expect(t.setGlobalCalls).toEqual([{ patch: { websocket: false } }]);
+    expect(t.setSessionCalls).toHaveLength(0);
+    expect(t.toasts).toEqual([{ message: 'Global WebSocket set to off.', variant: 'success' }]);
+  });
+
   test('typed status shows the effective session values', async () => {
     const t = setup({ global: { mode: 'hybrid' }, session: { maxPings: 2, keepalive: false } });
 
