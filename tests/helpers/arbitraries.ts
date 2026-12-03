@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 
-import { EXTENDED_CACHE_BETA } from '../../src/constants/anthropic.ts';
+import { EXTENDED_CACHE_BETA, SENTINEL_HEADER } from '../../src/constants/anthropic.ts';
 import type { CacheTtlMode, CacheUsage, Ttl, Wire } from '../../src/models/cache.ts';
 import type { RequestKind } from '../../src/models/keepalive.ts';
 import type { LedgerTotals, ModelPrice } from '../../src/models/savings.ts';
@@ -158,6 +158,16 @@ const sentinel = fc.option(fc.constantFrom('5m', '1h', 'hybrid', ' 1H ', 'HYBRID
   nil: undefined,
 });
 
+/** WebSocket handshake headers: any names, lookalikes, and the sentinel in any letter case, possibly several times. */
+const handshakeHeaders: fc.Arbitrary<Record<string, string>> = fc.dictionary(
+  fc.oneof(
+    fc.string({ maxLength: 12 }),
+    fc.constantFrom('authorization', 'x-cache', `${SENTINEL_HEADER}-extra`),
+    fc.mixedCase(fc.constant(SENTINEL_HEADER))
+  ),
+  fc.string({ maxLength: 8 })
+);
+
 const POSITIVE_INFINITY_MARKER = '"@+infinity@"';
 const NEGATIVE_INFINITY_MARKER = '"@-infinity@"';
 
@@ -244,6 +254,7 @@ const ledgerTotals: fc.Arbitrary<LedgerTotals> = fc.record({
 export {
   anyBody,
   cacheUsage,
+  handshakeHeaders,
   ledgerTotals,
   modelPrice,
   ttl,

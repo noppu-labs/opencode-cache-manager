@@ -29,6 +29,7 @@ interface MockCtx {
   command: () => any;
   hook: () => any;
   responseHook: () => any;
+  wsHandshakeHook: () => any;
   rpc: () => any;
   emits: { name: string; data: unknown }[];
   generate: ReturnType<typeof mock>;
@@ -52,6 +53,7 @@ function createMockCtx(options: Record<string, unknown> = {}, seed: HostSeed = {
   let commandDef: any;
   let httpHook: any;
   let httpResponseHook: any;
+  let wsHandshakeHook: any;
   let rpcHandlers: any;
   const emits: MockCtx['emits'] = [];
   const generate = mock(async (_input: unknown) => ({}));
@@ -85,6 +87,7 @@ function createMockCtx(options: Record<string, unknown> = {}, seed: HostSeed = {
       hook: async (name: string, cb: any) => {
         if (name === 'http.request') httpHook = cb;
         if (name === 'http.response') httpResponseHook = cb;
+        if (name === 'experimental.ws.handshake') wsHandshakeHook = cb;
         return { dispose: async () => {} };
       },
     },
@@ -116,6 +119,7 @@ function createMockCtx(options: Record<string, unknown> = {}, seed: HostSeed = {
     command: () => commandDef,
     hook: () => httpHook,
     responseHook: () => httpResponseHook,
+    wsHandshakeHook: () => wsHandshakeHook,
     rpc: () => rpcHandlers,
     emits,
     generate,
@@ -142,6 +146,21 @@ describe('plugin.setup', () => {
   test('registers the cache-manager command, not cache-ttl', async () => {
     const host = await setup();
     expect(host.command().name).toBe('cache-manager');
+  });
+
+  test('registers a WebSocket handshake hook that strips x-cache-ttl', async () => {
+    const host = await setup();
+    const evt = {
+      headers: { 'authorization': 'Bearer k', 'x-cache-ttl': '1h' } as Record<string, string>,
+      kind: 'primary',
+      model: { id: 'gpt-5.6', providerID: 'openai' },
+      sessionID: 'ses_test',
+      url: 'wss://api.openai.com/v1/responses',
+    };
+
+    await host.wsHandshakeHook()(evt);
+
+    expect(evt.headers).toEqual({ authorization: 'Bearer k' });
   });
 
   test('defaults to 5m when no stored mode or option is present', async () => {

@@ -11,6 +11,7 @@ import { createCacheManagerCommand } from './controllers/command.ts';
 import { createRpcHandlers } from './controllers/rpc-handlers.ts';
 import { createRequestHook } from './middleware/request.ts';
 import { createResponseHook } from './middleware/response.ts';
+import { createWsHandshakeHook } from './middleware/ws-handshake.ts';
 import type { KeepaliveSnapshot } from './models/keepalive.ts';
 import { CacheTtlRpc } from './rpc.ts';
 import { fetchJson } from './services/fetch-json.ts';
@@ -38,7 +39,8 @@ import { isProcessAlive } from './utils/is-process-alive.ts';
  * `cache_control.ttl` using layered settings (built-in defaults, plugin options,
  * global, per-session). An RPC surface (`getSettings` / `setGlobal` /
  * `setSession` / `resetSession`) with a `settings.updated` event lets the TUI
- * drive the same settings through an interactive modal.
+ * drive the same settings through an interactive modal. A WebSocket handshake
+ * hook removes the `x-cache-ttl` header from socket turns, which skip the HTTP hooks.
  *
  * It also observes Anthropic responses and keeps each session's prompt cache
  * warm with transient pings (see `services/keepalive-engine.ts`), publishing
@@ -172,6 +174,7 @@ export default Plugin.define({
       'http.response',
       createResponseHook({ answeredElsewhere, engine, options, pings, profiles })
     );
+    await ctx.session.hook('experimental.ws.handshake', createWsHandshakeHook());
 
     const getSession = async (sessionID: string): Promise<unknown> =>
       ctx.session.get({ sessionID });
