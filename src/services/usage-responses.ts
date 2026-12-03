@@ -66,8 +66,16 @@ function terminalResponse(event: unknown): unknown {
   return isRecord(event.usage) ? event : undefined;
 }
 
+/** What a WebSocket event reports, for `response.completed` / `response.incomplete` only; every other event is `undefined`. */
+function observeResponsesEvent(event: unknown): ObservedResponse | undefined {
+  if (!isRecord(event) || typeof event.type !== 'string' || !TERMINAL_EVENTS.has(event.type)) {
+    return undefined;
+  }
+  return observe(event.response);
+}
+
 /** Response parsers for the OpenAI Responses wire: a body, or the `response.completed` event of a stream. */
-export const RESPONSES_PARSERS: ResponseParsers = {
+const RESPONSES_PARSERS: ResponseParsers = {
   fromJson: observe,
   fromSse(text) {
     let observed: ObservedResponse = {};
@@ -78,3 +86,5 @@ export const RESPONSES_PARSERS: ResponseParsers = {
     return observed;
   },
 };
+
+export { RESPONSES_PARSERS, observeResponsesEvent };

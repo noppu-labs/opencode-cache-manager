@@ -25,6 +25,13 @@ const CLAUDE_MODEL = /(?:^|\/)~?anthropic\/|claude/iu;
 /** Resolved upstream `provider` values that identify Anthropic. */
 const ANTHROPIC_UPSTREAM = /anthropic|claude/iu;
 
+/** An error message naming a cache field this plugin sends; OpenAI's error frames leave `code` and `param` null, so only the message says which field failed. */
+const CACHE_FIELD_REJECTION = /prompt_cache_(?:breakpoint|options)/u;
+
+/** WebSocket events that carry a request error: a bare `error` frame, or a `response.failed` with `response.error`. */
+const SOCKET_ERROR_EVENT = 'error';
+const SOCKET_FAILED_EVENT = 'response.failed';
+
 /** Chat Completions `finish_reason` values renamed to their Messages `stop_reason` equivalent. */
 const FINISH_REASON_MAP: Readonly<Record<string, string>> = { tool_calls: 'tool_use' };
 
@@ -37,4 +44,7 @@ export {
   CLAUDE_MODEL,
   ANTHROPIC_UPSTREAM,
   FINISH_REASON_MAP,
+  CACHE_FIELD_REJECTION,
+  SOCKET_ERROR_EVENT,
+  SOCKET_FAILED_EVENT,
 };

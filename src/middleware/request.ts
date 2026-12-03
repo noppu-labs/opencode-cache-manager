@@ -18,6 +18,7 @@ import { answerPing, carriesPingPrompt } from '../services/ping-answer.ts';
 import type { PingTracker } from '../services/ping-tracker.ts';
 import type { ProfileStore } from '../services/profile-store.ts';
 import { profileFor } from '../services/profiles/index.ts';
+import { buildRequestInfo } from '../services/request-info.ts';
 import type { SettingsStore } from '../services/settings-store.ts';
 import { dbg, dbgUrl } from '../utils/debug-log.ts';
 
@@ -112,15 +113,7 @@ async function sentInfo(
   profile: CacheProfile,
   { isPing, kind, ref }: { isPing: boolean; kind: RequestKind; ref: ModelRef }
 ): Promise<RequestInfo> {
-  const activeMode = resolveActiveMode(original, mode);
-  const requestedTtl = profile.ttlForMode(activeMode);
-  const info: RequestInfo = {
-    isPing,
-    kind,
-    model: ref,
-    requestedTtl,
-    split: activeMode === 'hybrid' && requestedTtl !== null,
-  };
+  const info = buildRequestInfo(resolveActiveMode(original, mode), profile, { isPing, kind, ref });
   if (isPing) info.pingPrompt = await carriesPingPrompt(original);
   return info;
 }

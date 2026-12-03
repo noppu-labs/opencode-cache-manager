@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { RESPONSES_PARSERS } from '../../src/services/usage-responses.ts';
+import { RESPONSES_PARSERS, observeResponsesEvent } from '../../src/services/usage-responses.ts';
 import { responsesSse, responsesUsage } from '../helpers/fixtures.ts';
 
 const writeParsed = {
@@ -142,5 +142,36 @@ describe('RESPONSES_PARSERS.fromSse', () => {
   test('a stream cut before the terminal event yields nothing', () => {
     const cut = responsesSse(responsesUsage.write).split('event: response.completed')[0] ?? '';
     expect(RESPONSES_PARSERS.fromSse(cut)).toEqual({});
+  });
+});
+
+describe('observeResponsesEvent', () => {
+  test('reads the usage of a response.completed event', () => {
+    const event = {
+      response: {
+        model: 'gpt-5.6',
+        status: 'completed',
+        usage: {
+          input_tokens: 8163,
+          input_tokens_details: { cache_write_tokens: 8160, cached_tokens: 0 },
+          output_tokens: 20,
+        },
+      },
+      type: 'response.completed',
+    };
+    expect(observeResponsesEvent(event)?.usage).toMatchObject({
+      cacheReadTokens: 0,
+      cacheWriteTokens: 8160,
+      inputTokens: 3,
+      outputTokens: 20,
+    });
+  });
+
+  test('ignores every non-terminal event', () => {
+    expect(
+      observeResponsesEvent({ delta: 'hi', type: 'response.output_text.delta' })
+    ).toBeUndefined();
+    expect(observeResponsesEvent({ response: {}, type: 'response.created' })).toBeUndefined();
+    expect(observeResponsesEvent('nope')).toBeUndefined();
   });
 });

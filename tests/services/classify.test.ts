@@ -5,6 +5,7 @@ import type { Wire } from '../../src/models/cache.ts';
 import {
   classifyRequest,
   classifyRequestWithBody,
+  classifySocketTurn,
   isAnthropicMessagesRequest,
   keepsWarm,
   observedWireFor,
@@ -829,5 +830,33 @@ describe('profileForRoute', () => {
     expect(pick({ cls, openaiCompatible: true })).toBe('implicit');
     expect(pick({ cls, openaiCompatible: true, hasSentinel: true })).toBe('implicit');
     expect(pick({ cls, openaiCompatible: true, anthropicProvider: true })).toBe('implicit');
+  });
+});
+
+describe('classifySocketTurn', () => {
+  const socket = (id: string) => ({ id, providerID: 'openai' });
+
+  test('a GPT-5.6+ model is openai, an older one implicit', () => {
+    expect(classifySocketTurn(socket('gpt-5.6'), noDeps)).toBe('openai');
+    expect(classifySocketTurn(socket('gpt-5.4'), noDeps)).toBe('implicit');
+  });
+
+  test('a user pattern wins', () => {
+    const deps = { patterns: parseCacheProfiles({ 'gpt-5.6': 'implicit' }) };
+    expect(classifySocketTurn(socket('gpt-5.6'), deps)).toBe('implicit');
+  });
+
+  test('a learned openai never widens the regex', () => {
+    expect(classifySocketTurn(socket('my-alias'), { patterns: [], learned: () => 'openai' })).toBe(
+      'implicit'
+    );
+  });
+
+  test('a Claude model is anthropic', () => {
+    expect(classifySocketTurn(socket('claude-opus-5-5'), noDeps)).toBe('anthropic');
+  });
+
+  test('the frame model is a second look for an alias', () => {
+    expect(classifySocketTurn(socket('my-alias'), noDeps, 'gpt-5.6')).toBe('openai');
   });
 });
