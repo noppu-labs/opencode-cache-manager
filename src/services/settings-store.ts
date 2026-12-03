@@ -64,17 +64,12 @@ class SettingsStore {
     }
   }
 
-  /**
-   * Merges into the stored record, re-read first: another plugin instance may have written it. Resolves to
-   * the global settings the write replaced.
-   */
-  public async setGlobal(patch: SettingsPatch): Promise<Settings> {
+  /** Merges into the stored record, re-read first: another plugin instance may have written it. */
+  public async setGlobal(patch: SettingsPatch): Promise<void> {
     const write = this.globalWrite.then(async () => {
       await this.load();
-      const previous = this.global();
       this.storedGlobal = { ...this.storedGlobal, ...patch };
       await this.kv.set(GLOBAL_KEY, this.storedGlobal);
-      return previous;
     });
     this.globalWrite = write.catch(() => {});
     return write;

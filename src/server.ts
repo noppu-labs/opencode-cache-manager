@@ -160,11 +160,17 @@ export default Plugin.define({
       return {};
     };
 
-    /** Re-reads the stored global layer and reloads the providers; a host without `ctx.provider` only re-reads. */
+    /** The `websocket` value the provider transform last ran with; undefined until it first runs. */
+    let appliedWebsocket: boolean | undefined;
+
+    /**
+     * Re-reads the stored global layer and reloads the providers unless the transform last ran with the
+     * same `websocket`; a host without `ctx.provider` only re-reads.
+     */
     const transportChanged = async (): Promise<void> => {
       try {
         await store.load();
-        await ctx.provider?.reload();
+        if (store.global().websocket !== appliedWebsocket) await ctx.provider?.reload();
       } catch (error) {
         // The setting is stored; it applies when the providers are next built.
         // oxlint-disable-next-line no-console -- server plugins have no log API; the host's docs use console, which lands in its log
@@ -198,7 +204,8 @@ export default Plugin.define({
 
     await optionalHook(async () =>
       ctx.provider?.transform((editor) => {
-        if (store.global().websocket || !options.openaiCompatible) return;
+        appliedWebsocket = store.global().websocket;
+        if (appliedWebsocket || !options.openaiCompatible) return;
         try {
           const forced = providersToForceHttp(
             toTransportProviders(editor.list()),

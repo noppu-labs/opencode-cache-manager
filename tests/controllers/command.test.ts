@@ -146,10 +146,10 @@ describe('createCacheManagerCommand', () => {
       expect(stored).toEqual({ websocket: false });
     });
 
-    test('the stored value again does not change the transport', async () => {
+    test('the stored value again still changes the transport', async () => {
       const { run, said, transportChanged } = await setup({}, { global: { websocket: false } });
       await run('websocket off');
-      expect(transportChanged).not.toHaveBeenCalled();
+      expect(transportChanged).toHaveBeenCalledTimes(1);
       expect(said.map(({ text }) => text)).toEqual([
         'Global cache settings updated: websocket off (all sessions).',
       ]);

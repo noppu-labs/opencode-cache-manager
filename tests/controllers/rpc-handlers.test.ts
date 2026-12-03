@@ -122,21 +122,9 @@ describe('createRpcHandlers', () => {
       expect((await handlers.getSettings({})).global.websocket).toBe(false);
     });
 
-    test('leaves the transport alone when websocket keeps its stored value', async () => {
-      const { handlers, data, settingsChanged, transportChanged } = await setup({
-        global: { websocket: false },
-      });
+    test('changes the transport for any websocket patch, the stored value included', async () => {
+      const { handlers, transportChanged } = await setup({ global: { websocket: false } });
       await handlers.setGlobal({ patch: { websocket: false } });
-      await handlers.setGlobal({ patch: { mode: '1h', websocket: false } });
-      expect(transportChanged).not.toHaveBeenCalled();
-      expect(settingsChanged).toHaveBeenCalledTimes(2);
-      expect(data.get('global')).toEqual({ mode: '1h', websocket: false });
-    });
-
-    test('compares with the stored value another instance wrote', async () => {
-      const { handlers, data, transportChanged } = await setup();
-      data.set('global', { websocket: false });
-      await handlers.setGlobal({ patch: { websocket: true } });
       expect(transportChanged).toHaveBeenCalledTimes(1);
     });
 

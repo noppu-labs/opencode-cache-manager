@@ -188,17 +188,6 @@ describe('SettingsStore', () => {
     expect(data.get('global')).toEqual({ maxPings: 2 });
   });
 
-  test('setGlobal resolves to the global settings it replaced, as stored', async () => {
-    const { kv, data } = memoryKv();
-    const store = new SettingsStore(kv, {});
-    await store.load();
-    data.set('global', { websocket: false });
-    expect(await store.setGlobal({ websocket: true })).toEqual({
-      ...BUILTIN_DEFAULTS,
-      websocket: false,
-    });
-  });
-
   test('setGlobal keeps a legacy stored mode another instance wrote', async () => {
     const { kv, data } = memoryKv();
     const store = new SettingsStore(kv, {});

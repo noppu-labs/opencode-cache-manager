@@ -1,6 +1,6 @@
 import {
   GLOBAL_ONLY_FIELDS,
-  globalOnlyChanged,
+  globalOnlyPart,
   sanitizePatch,
   type Settings,
   type SettingsPatch,
@@ -74,8 +74,8 @@ function createRpcHandlers({
     },
     setGlobal: async (input) => {
       const patch = validatePatch(input.patch);
-      const previous = await store.setGlobal(patch);
-      if (globalOnlyChanged(previous, store.global())) await transportChanged();
+      await store.setGlobal(patch);
+      if (Object.keys(globalOnlyPart(patch)).length > 0) await transportChanged();
       return settingsChanged(null);
     },
     setSession: async (input) => {

@@ -8,6 +8,7 @@ import { PING_PROMPT } from '../src/constants/keepalive.ts';
 import type { SavingsReadout } from '../src/models/savings.ts';
 import { CacheTtlRpc } from '../src/rpc.ts';
 import plugin from '../src/server.ts';
+import { SettingsStore } from '../src/services/settings-store.ts';
 import { configureDebugLog, dbg, dbgEnabled } from '../src/utils/debug-log.ts';
 import {
   collectCacheControls,
@@ -1954,6 +1955,43 @@ describe('cache-manager RPC', () => {
       expect(host.store.get('global')).toEqual({ websocket: true });
       expect(host.emits.filter(({ name }) => name === 'settings.updated')).toHaveLength(2);
       expect(host.synthetic).toHaveLength(1);
+    });
+
+    test('a value another instance already stored still reloads providers built with the old one', async () => {
+      const { apply, host, openai, reload } = await withProviderTransform();
+      apply();
+      const other = new SettingsStore(host.ctx.storage, {});
+      await other.load();
+      await other.setGlobal({ websocket: false });
+
+      await host.rpc().setGlobal({ patch: { websocket: false } });
+      expect(reload).toHaveBeenCalledTimes(1);
+      apply();
+      expect(openai.settings.transport).toBe('http');
+
+      await host.rpc().setGlobal({ patch: { websocket: true } });
+      apply();
+      await other.setGlobal({ websocket: false });
+      await host.command().execute({ ...invocation('websocket off'), sessionID: 'ses_a' });
+      expect(reload).toHaveBeenCalledTimes(3);
+    });
+
+    test('the value the providers were built with reloads nothing', async () => {
+      const { apply, host, reload } = await withProviderTransform({}, { websocket: false });
+      apply();
+
+      await host.rpc().setGlobal({ patch: { websocket: false } });
+      await host.command().execute({ ...invocation('websocket off'), sessionID: 'ses_a' });
+
+      expect(reload).not.toHaveBeenCalled();
+    });
+
+    test('a change before the transform first runs reloads', async () => {
+      const { host, reload } = await withProviderTransform({}, { websocket: false });
+
+      await host.rpc().setGlobal({ patch: { websocket: false } });
+
+      expect(reload).toHaveBeenCalledTimes(1);
     });
 
     test('a host that rejects the provider transform still sets up every other part', async () => {

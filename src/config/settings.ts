@@ -52,11 +52,6 @@ function globalOnlyPart(patch: SettingsPatch): SettingsPatch {
   return part;
 }
 
-/** Whether any global-only field differs between two effective settings. */
-function globalOnlyChanged(before: Settings, after: Settings): boolean {
-  return GLOBAL_ONLY_FIELDS.some((key) => before[key] !== after[key]);
-}
-
 /** Keeps only the valid fields of `value`; anything else is dropped. */
 function sanitizePatch(value: unknown): SettingsPatch {
   if (!isRecord(value)) return {};
@@ -168,7 +163,6 @@ export {
   BUILTIN_DEFAULTS,
   GLOBAL_ONLY_FIELDS,
   MAX_PINGS_LIMIT,
-  globalOnlyChanged,
   globalOnlyPart,
   sanitizePatch,
   settingsFromOptions,
