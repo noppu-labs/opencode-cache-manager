@@ -972,11 +972,11 @@ describe('keepalive engine: review fixes', () => {
     });
   });
 
-  test('an ok response without usage on a primary turn confirms the send time', async () => {
+  test('an ok response without usage after a sent request moves the anchor to the send time', async () => {
     /*
      * A real stream cancelled before its usage block arrives this way (response-observer.ts keeps reading a
-     * cancelled stream for the same reason), and the request did reach the provider. A response another
-     * plugin answered locally arrives the same way and cannot be told apart here.
+     * cancelled stream for the same reason). A plugin registered after this one that answers locally gives
+     * the same signal, requestSent then an ok response without usage, and cannot be told apart here.
      */
     const h = harness({ settings: { maxPings: 1 } });
     await h.request('s1', write5m, '5m');
