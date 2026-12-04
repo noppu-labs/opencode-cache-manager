@@ -64,18 +64,34 @@ function classifyRequest(
     return { profile: 'anthropic', wire };
   }
 
-  const matches = (regex: RegExp): boolean =>
-    regex.test(ref.id) || (bodyModel !== undefined && regex.test(bodyModel));
-  const profile =
-    matchProfilePatterns(deps.patterns, ref) ??
-    (matches(CLAUDE_MODEL) ? 'anthropic' : undefined) ??
-    (wire !== 'anthropic-messages' && matches(OPENAI_CACHE_MODEL) ? 'openai' : undefined) ??
-    learnedProfile(deps, ref, matches) ??
-    'implicit';
+  const profile = modelProfile(ref, deps, bodyModel, wire !== 'anthropic-messages');
   return {
     profile: wire === 'anthropic-messages' && profile === 'openai' ? 'implicit' : profile,
     wire,
   };
+}
+
+/** The model-based precedence: user patterns, built-in Claude regex, built-in OpenAI regex (when `openaiRegex`), learned, implicit. */
+function modelProfile(
+  ref: ModelRef,
+  deps: ClassifyDeps,
+  bodyModel: string | undefined,
+  openaiRegex: boolean
+): CacheProfileId {
+  const matches = (regex: RegExp): boolean =>
+    regex.test(ref.id) || (bodyModel !== undefined && regex.test(bodyModel));
+  return (
+    matchProfilePatterns(deps.patterns, ref) ??
+    (matches(CLAUDE_MODEL) ? 'anthropic' : undefined) ??
+    (openaiRegex && matches(OPENAI_CACHE_MODEL) ? 'openai' : undefined) ??
+    learnedProfile(deps, ref, matches) ??
+    'implicit'
+  );
+}
+
+/** The cache profile of a WebSocket `response.create` turn: an OpenAI-wire request's precedence, with no `Request` to read. */
+function classifySocketTurn(ref: ModelRef, deps: ClassifyDeps, bodyModel?: string): CacheProfileId {
+  return modelProfile(ref, deps, bodyModel, true);
 }
 
 function learnedProfile(
@@ -214,6 +230,7 @@ export {
   requestWire,
   classifyRequest,
   classifyRequestWithBody,
+  classifySocketTurn,
   observedWireFor,
   routeRequest,
   profileForRoute,

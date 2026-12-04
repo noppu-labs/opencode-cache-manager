@@ -14,8 +14,13 @@ function ttlForMode(mode: CacheTtlMode): Ttl {
 
 /** The mode a request runs at: a valid `x-cache-ttl` header, else `fallback`. */
 function resolveActiveMode(request: Request, fallback: CacheTtlMode): CacheTtlMode {
-  const normalized = (request.headers.get(SENTINEL_HEADER) ?? '').trim().toLowerCase();
-  return isCacheTtlMode(normalized) ? normalized : fallback;
+  return sentinelMode(request.headers.get(SENTINEL_HEADER)) ?? fallback;
+}
+
+/** The mode an `x-cache-ttl` value names, trimmed and case-insensitive; `undefined` when it names none. */
+function sentinelMode(raw: string | null | undefined): CacheTtlMode | undefined {
+  const normalized = (raw ?? '').trim().toLowerCase();
+  return isCacheTtlMode(normalized) ? normalized : undefined;
 }
 
 /** The non-empty, trimmed tokens of a comma-separated `anthropic-beta` header value. */
@@ -283,6 +288,7 @@ export type { TransformOptions };
 export {
   ttlForMode,
   resolveActiveMode,
+  sentinelMode,
   betaTokens,
   mergeBetaHeader,
   rewriteAnthropicCacheTtl,

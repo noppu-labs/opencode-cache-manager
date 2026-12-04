@@ -1,3 +1,4 @@
+import { RESPONSE_COMPLETED_EVENT, RESPONSE_INCOMPLETE_EVENT } from '../constants/openai.ts';
 import type {
   CacheUsage,
   ObservedResponse,
@@ -8,7 +9,7 @@ import { isRecord } from '../utils/is-record.ts';
 import { num } from '../utils/num.ts';
 import { sseEvents } from './usage-openai.ts';
 
-const TERMINAL_EVENTS = new Set(['response.completed', 'response.incomplete']);
+const TERMINAL_EVENTS = new Set([RESPONSE_COMPLETED_EVENT, RESPONSE_INCOMPLETE_EVENT]);
 const TOOL_CALL_ITEMS = new Set(['function_call', 'custom_tool_call']);
 
 /**
@@ -66,8 +67,16 @@ function terminalResponse(event: unknown): unknown {
   return isRecord(event.usage) ? event : undefined;
 }
 
+/** What a WebSocket event reports, for `response.completed` / `response.incomplete` only; every other event is `undefined`. */
+function observeResponsesEvent(event: unknown): ObservedResponse | undefined {
+  if (!isRecord(event) || typeof event.type !== 'string' || !TERMINAL_EVENTS.has(event.type)) {
+    return undefined;
+  }
+  return observe(event.response);
+}
+
 /** Response parsers for the OpenAI Responses wire: a body, or the `response.completed` event of a stream. */
-export const RESPONSES_PARSERS: ResponseParsers = {
+const RESPONSES_PARSERS: ResponseParsers = {
   fromJson: observe,
   fromSse(text) {
     let observed: ObservedResponse = {};
@@ -78,3 +87,5 @@ export const RESPONSES_PARSERS: ResponseParsers = {
     return observed;
   },
 };
+
+export { RESPONSES_PARSERS, observeResponsesEvent };

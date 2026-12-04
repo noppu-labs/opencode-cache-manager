@@ -50,7 +50,7 @@ src/
 │   ├── debug.ts               # debug option: default filename, ~/ prefix, excerpt and field caps, file mode, instance ID length
 │   ├── keepalive.ts           # TTL_MS, PING_OFFSET_MS, HIT_RATIO, PING_PROMPT, ...
 │   ├── savings.ts             # savings ledger: price multipliers per token kind and TTL, models.dev and catalog timeouts
-│   ├── openai.ts              # /chat/completions and /responses suffixes, Claude-model and GPT-5.6+ regexes, OpenAI TTL per mode, finish-reason map
+│   ├── openai.ts              # /chat/completions and /responses suffixes, Claude-model and GPT-5.6+ regexes, OpenAI TTL per mode, finish-reason map, WebSocket event names, compaction trigger item, cache-field rejection pattern
 │   ├── sse.ts                 # SSE_DATA_PREFIX
 │   └── units.ts               # time units, THOUSAND, MILLION, PERCENT
 ├── models/
@@ -58,6 +58,7 @@ src/
 │   ├── profile.ts             # CacheProfile interface and RewriteContext
 │   ├── savings.ts             # ModelPrice, LedgerTotals, SavingsReadout
 │   ├── keepalive.ts           # KeepaliveSnapshot, KeepaliveRecord, CacheReadout, SkipReason, PingSkip, RequestKind
+│   ├── socket.ts              # WsHandshakeEvent, WsSendEvent, WsReceiveEvent: the socket hook events' fields the plugin uses
 │   └── storage.ts             # KV and ScannableKV plugin storage interfaces
 ├── controllers/
 │   ├── command.ts             # server /cache-manager handler
@@ -66,7 +67,9 @@ src/
 ├── middleware/
 │   ├── request.ts             # http.request hook: classification, ping alignment, TTL rewrite, breakpoint injection, request bookkeeping, local answers to skipped pings, requests other plugins answered left alone
 │   ├── response.ts            # http.response hook: usage observation and profile learning; responses to requests other plugins answered are ignored
-│   └── ws-handshake.ts        # experimental.ws.handshake hook: strips x-cache-ttl from the WebSocket handshake
+│   ├── ws-handshake.ts        # experimental.ws.handshake hook: strips x-cache-ttl from the WebSocket handshake and keeps its mode for the session's next frame
+│   ├── ws-send.ts             # experimental.ws.send hook: socket turn classification, frame breakpoint rewrite, request bookkeeping, alignment record for pings
+│   └── ws-receive.ts          # experimental.ws.receive hook: output item count, usage observation and profile learning from socket events, breakpoint-rejection back-off
 ├── services/
 │   ├── keepalive-engine.ts    # scheduling engine
 │   ├── savings-math.ts        # pure savings maths: ping cost and avoided cost in input-token units and USD, totals -> readout
@@ -85,14 +88,19 @@ src/
 │   ├── openai-breakpoints.ts  # stripBreakpoints: prompt_cache_breakpoint removal on both OpenAI wires
 │   ├── openai-responses-cache.ts # openai-responses input walking: breakpoint targets on messages and tool output
 │   ├── profiles/              # one CacheProfile per provider: anthropic.ts, openai.ts, implicit.ts; index.ts maps profile ID -> profile
-│   ├── classify.ts            # wire + cache profile (anthropic/openai/implicit) classification on all three wires (Messages-wire requests from non-Anthropic provider IDs are classified by model), Anthropic endpoint detection, request routing (routeRequest, shouldInject)
+│   ├── classify.ts            # wire + cache profile (anthropic/openai/implicit) classification on all three wires (Messages-wire requests from non-Anthropic provider IDs are classified by model), Anthropic endpoint detection, request routing (routeRequest, shouldInject), socket turn classification (classifySocketTurn)
 │   ├── model-patterns.ts      # matchProfilePatterns: first pattern matching <providerID>/<id> gives the profile
 │   ├── profile-store.ts       # profiles learned from responses, kept in memory and plugin storage
-│   ├── ping-alignment.ts      # aligning a ping's messages (or Responses input) with the last primary request
+│   ├── ping-alignment.ts      # aligning a ping's messages (or Responses input) with the last primary request; holes keep the ping's own item
+│   ├── request-info.ts        # buildRequestInfo: what the engine is told of a sent turn (requested TTL, split), shared by HTTP and socket
+│   ├── response-report.ts     # reportResponse: traces a parsed response and tells the engine, shared by HTTP and socket
+│   ├── socket-frame.ts        # rewriteSocketFrame (breakpoints on a response.create frame; none on hybrid continuations) and isBreakpointRejection
+│   ├── socket-turns.ts        # SocketTurns: per-session socket state (handshake mode, turn in flight, alignment record) and the back-off flag
+│   ├── transport.ts           # providersToForceHttp: WebSocket providers with a model the openai profile manages, for the websocket-off transform
 │   ├── response-observer.ts   # observeResponseUsage: response tee that feeds a ResponseParsers set
 │   ├── usage.ts               # Anthropic usage/SSE parsing and response model identity (ANTHROPIC_PARSERS), shared helpers: contextTokens, hasCacheActivity, grantedTtl
 │   ├── usage-openai.ts        # openai-chat usage, finish reason and model identity parsing (OPENAI_PARSERS)
-│   └── usage-responses.ts     # openai-responses usage, status and model parsing (RESPONSES_PARSERS)
+│   └── usage-responses.ts     # openai-responses usage, status and model parsing (RESPONSES_PARSERS), and of one socket event (observeResponsesEvent)
 ├── ui/
 │   ├── command.ts             # TUI /cache-manager runner (typed arguments, toasts)
 │   ├── picker.ts              # Session/Global picker
@@ -134,12 +142,12 @@ Other top-level files:
 Where new code goes:
 
 - Entry files (`src/server.ts`, `src/tui.ts`) only wire parts together. Logic belongs in `services/`, `controllers/` or `middleware/`.
-- `controllers/` handle user-facing input (commands, RPC calls) and delegate to services. `middleware/` holds the HTTP and WebSocket handshake hooks. `services/` holds the core logic and should stay testable without a host.
+- `controllers/` handle user-facing input (commands, RPC calls) and delegate to services. `middleware/` holds the HTTP and WebSocket hooks. `services/` holds the core logic and should stay testable without a host.
 - Types used by more than one module go in `models/`; a type used by one module stays next to it. Fixed values go in `constants/`, not inline.
 - Configuration (settings shape, defaults, option parsing) goes in `config/`.
 - `utils/` is for small pure helpers with no domain knowledge. Don't duplicate a helper; move it here.
 - Anything rendered in the TUI goes in `ui/`. Keep formatting pure (`sidebar-lines.ts`) and separate from Solid components.
-- Each source file with logic gets a unit test file at the matching path under `tests/`; files that only declare types, constants or schemas (`models/keepalive.ts`, `models/storage.ts`, `constants/`, `rpc.ts`) need none, and `ui/sidebar.tsx` can only run inside the TUI host, so its logic lives in `sidebar-lines.ts`. Split test files by area rather than growing one large file.
+- Each source file with logic gets a unit test file at the matching path under `tests/`; files that only declare types, constants or schemas (`models/keepalive.ts`, `models/socket.ts`, `models/storage.ts`, `constants/`, `rpc.ts`) need none, and `ui/sidebar.tsx` can only run inside the TUI host, so its logic lives in `sidebar-lines.ts`. Split test files by area rather than growing one large file.
 - A rewrite, parser or input check with a rule that holds for every input gets a property in `tests/<path>/<module>.property.test.ts`; reuse the generators in `tests/helpers/arbitraries.ts`.
 - Test behaviour in the unit test of the module that owns it. `tests/server.test.ts` and `tests/tui.test.ts` only check what needs the plugin host: registration, setup-time option and storage reads, events emitted, keepalive round trips through both hooks and the engine, and cleanup.
 - A local checkout is loaded by symlinking `src/` (not the repo root) into `~/.config/opencode/plugins/`: OpenCode resolves a plugin directory by file path, not through `package.json` `exports`.

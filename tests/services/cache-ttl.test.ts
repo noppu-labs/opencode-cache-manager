@@ -10,6 +10,7 @@ import {
   mergeBetaHeader,
   resolveActiveMode,
   rewriteAnthropicCacheTtl,
+  sentinelMode,
   transformHttpRequest,
   ttlForMode,
 } from '../../src/services/cache-ttl.ts';
@@ -52,6 +53,20 @@ describe('resolveActiveMode', () => {
 
   test('uses the fallback when the header is absent', () => {
     expect(resolveActiveMode(makeRequest('{}'), '1h')).toBe('1h');
+  });
+});
+
+describe('sentinelMode', () => {
+  test('reads a valid value, trimmed and case-insensitive', () => {
+    expect(sentinelMode(' 1H ')).toBe('1h');
+    expect(sentinelMode('hybrid')).toBe('hybrid');
+  });
+
+  test('is undefined for an invalid or missing value', () => {
+    expect(sentinelMode('bogus')).toBeUndefined();
+    expect(sentinelMode('')).toBeUndefined();
+    expect(sentinelMode(null)).toBeUndefined();
+    expect(sentinelMode(undefined)).toBeUndefined();
   });
 });
 

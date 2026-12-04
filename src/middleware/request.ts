@@ -13,11 +13,12 @@ import {
   shouldInject,
 } from '../services/classify.ts';
 import type { KeepaliveEngine, RequestInfo } from '../services/keepalive-engine.ts';
-import { alignPingRequest, readMessages } from '../services/ping-alignment.ts';
+import { alignPingRequest, keepsMessages, readMessages } from '../services/ping-alignment.ts';
 import { answerPing, carriesPingPrompt } from '../services/ping-answer.ts';
 import type { PingTracker } from '../services/ping-tracker.ts';
 import type { ProfileStore } from '../services/profile-store.ts';
 import { profileFor } from '../services/profiles/index.ts';
+import { buildRequestInfo } from '../services/request-info.ts';
 import type { SettingsStore } from '../services/settings-store.ts';
 import { dbg, dbgUrl } from '../utils/debug-log.ts';
 
@@ -112,15 +113,7 @@ async function sentInfo(
   profile: CacheProfile,
   { isPing, kind, ref }: { isPing: boolean; kind: RequestKind; ref: ModelRef }
 ): Promise<RequestInfo> {
-  const activeMode = resolveActiveMode(original, mode);
-  const requestedTtl = profile.ttlForMode(activeMode);
-  const info: RequestInfo = {
-    isPing,
-    kind,
-    model: ref,
-    requestedTtl,
-    split: activeMode === 'hybrid' && requestedTtl !== null,
-  };
+  const info = buildRequestInfo(resolveActiveMode(original, mode), profile, { isPing, kind, ref });
   if (isPing) info.pingPrompt = await carriesPingPrompt(original);
   return info;
 }
@@ -167,12 +160,7 @@ function createRequestHook({
     const observed = route.observedWire !== undefined;
 
     const { sessionID } = evt;
-    let mode: CacheTtlMode;
-    try {
-      ({ mode } = await store.effective(sessionID));
-    } catch {
-      ({ mode } = store.global());
-    }
+    const mode = await store.modeFor(sessionID);
     const original = evt.request;
     const isPing = observed && pings.isPing(evt.kind, sessionID);
     const keptWarm = observed && profile.pings;
@@ -230,7 +218,7 @@ function createRequestHook({
 
     try {
       if (evt.kind === 'compaction') primaryMessages.delete(sessionID);
-      if (keptWarm && evt.kind === 'primary' && engine.snapshot(sessionID).skipReason !== 'child') {
+      if (keptWarm && keepsMessages(evt.kind, engine.snapshot(sessionID))) {
         const parsed = await readMessages(request);
         if (parsed) primaryMessages.set(sessionID, parsed.messages);
       }

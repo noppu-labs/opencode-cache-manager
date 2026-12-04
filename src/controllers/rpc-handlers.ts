@@ -1,4 +1,10 @@
-import { sanitizePatch, type Settings, type SettingsPatch } from '../config/settings.ts';
+import {
+  GLOBAL_ONLY_FIELDS,
+  globalOnlyPart,
+  sanitizePatch,
+  type Settings,
+  type SettingsPatch,
+} from '../config/settings.ts';
 import type { KeepaliveSnapshot } from '../models/keepalive.ts';
 import type { KeepaliveEngine } from '../services/keepalive-engine.ts';
 import type { SettingsStore } from '../services/settings-store.ts';
@@ -17,11 +23,23 @@ function validatePatch(value: unknown): SettingsPatch {
   return patch;
 }
 
+/** A session patch: `validatePatch`, and no global-only field. */
+function validateSessionPatch(value: unknown): SettingsPatch {
+  const patch = validatePatch(value);
+  const globalOnly = GLOBAL_ONLY_FIELDS.filter((key) => key in patch);
+  if (globalOnly.length > 0) {
+    throw new Error(`Invalid session patch fields (global only): ${globalOnly.join(', ')}`);
+  }
+  return patch;
+}
+
 interface RpcHandlerDeps {
   store: SettingsStore;
   engine: KeepaliveEngine;
   /** Applies a settings change to the keepalive schedule and tells the TUI; resolves to the RPC output. */
   settingsChanged: (sessionID: string | null) => Promise<object>;
+  /** Applies a stored `websocket` change to the providers. */
+  transportChanged: () => Promise<unknown>;
 }
 
 interface CacheTtlRpcHandlers {
@@ -39,6 +57,7 @@ function createRpcHandlers({
   store,
   engine,
   settingsChanged,
+  transportChanged,
 }: RpcHandlerDeps): CacheTtlRpcHandlers {
   return {
     // oxlint-disable-next-line typescript/require-await -- the snapshot is synchronous; async gives the RPC its promise and turns a throw into a rejection
@@ -54,11 +73,13 @@ function createRpcHandlers({
       return settingsChanged(input.sessionID);
     },
     setGlobal: async (input) => {
-      await store.setGlobal(validatePatch(input.patch));
+      const patch = validatePatch(input.patch);
+      await store.setGlobal(patch);
+      if (Object.keys(globalOnlyPart(patch)).length > 0) await transportChanged();
       return settingsChanged(null);
     },
     setSession: async (input) => {
-      await store.setSession(input.sessionID, validatePatch(input.patch));
+      await store.setSession(input.sessionID, validateSessionPatch(input.patch));
       return settingsChanged(input.sessionID);
     },
   };

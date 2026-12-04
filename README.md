@@ -90,7 +90,7 @@ One-off requests (titles and other one-off generate calls) also stop paying for 
 
 The plugin handles the Anthropic Messages API (`POST …/messages`), OpenAI Chat Completions (`POST …/chat/completions`) and the OpenAI Responses API (`POST …/responses`). Claude models get the full treatment on the first two (on `/responses` they are only observed), and GPT-5.6+ on the last two. Other models (older GPT, DeepSeek, Gemini, …) manage their own cache, so the plugin only shows how much of each prompt was cached.
 
-With OpenCode's built-in `openai` provider, set `"transport": "http"` in its `settings`: by default it sends your prompts over a WebSocket, which the plugin can't see ([details](docs/SUPPORTED_PROVIDERS.md#native-openai-provider-use-http-transport)).
+OpenCode's built-in `openai` provider sends your prompts over a WebSocket by default. The plugin manages those turns too, and the `websocket` setting switches them to HTTP if you need to ([details](docs/SUPPORTED_PROVIDERS.md#native-openai-provider-and-the-websocket)).
 
 [docs/SUPPORTED_PROVIDERS.md](docs/SUPPORTED_PROVIDERS.md) covers what the plugin does on each wire, how it decides a model is Claude, the example provider configs, and how each provider caches, with links to their docs.
 
@@ -129,12 +129,12 @@ Run `/cache-manager` in the TUI. It's also in the palette as "Cache Manager".
 With no argument it opens a picker with a Session section (only shown inside a session) and a Global section:
 
 <p align="center">
-  <img src="docs/images/picker.svg" alt="The Cache Manager picker: a Session section with TTL mode 5m · global, Keepalive on · global, Pings per idle 5 · global, Min context 50k · global, Savings on · global and Reset session to global; a Global section with TTL mode 5m, Keepalive on, Pings per idle 5, Min context 50k, Savings on" width="640">
+  <img src="docs/images/picker.svg" alt="The Cache Manager picker: a Session section with TTL mode 5m · global, Keepalive on · global, Pings per idle 5 · global, Min context 50k · global, Savings on · global and Reset session to global; a Global section with TTL mode 5m, Keepalive on, Pings per idle 5, Min context 50k, Savings on, WebSocket on" width="640">
 </p>
 
 Session rows that show `· global` inherit the global value; a row without it has a session override. Picking a row opens a list of values, and the numeric settings also offer "Custom…" for a typed value.
 
-With an argument, the command edits the **current session only**, never the global settings:
+With an argument, the command edits the **current session only**, except `websocket`, which is a global setting:
 
 ```
 /cache-manager 5m                -> session TTL mode 5m
@@ -144,11 +144,12 @@ With an argument, the command edits the **current session only**, never the glob
 /cache-manager pings 3           -> at most 3 pings per idle stretch (0-100)
 /cache-manager min 50k           -> minimum context size to ping (50000 or 50k)
 /cache-manager savings on|off    -> show or hide the savings rows for this session
+/cache-manager websocket on|off  -> keep or leave the native openai WebSocket (all sessions)
 /cache-manager reset             -> drop the session's overrides
 /cache-manager status            -> toast with the session's effective settings
 ```
 
-Typed arguments need an open session. Global settings are changed from the picker's Global section or in the plugin options (see [Settings](#settings)). Session overrides and global settings persist in plugin storage across restarts.
+Typed arguments need an open session, except `websocket`, the one typed argument that works without one. Global settings are changed from the picker's Global section or in the plugin options (see [Settings](#settings)), and `websocket` also by typing it. Session overrides and global settings persist in plugin storage across restarts.
 
 The server side registers the same command, so explicit arguments also work headless; the reply is posted as a synthetic message instead of a toast. With no argument the server-side command toggles the session's TTL mode between `5m` and `1h`.
 
@@ -214,6 +215,7 @@ Plugin options set the defaults. They live in the plugin entry in `~/.config/ope
           "minContextTokens": 50000, // default 50000
         },
         "savings": true, // default true
+        "websocket": true, // default true
         "modelsDevPrices": false, // default false
         "openaiCompatible": true, // default true
         "cacheProfiles": { "opus": "anthropic", "gpt": "implicit" },
@@ -224,17 +226,18 @@ Plugin options set the defaults. They live in the plugin entry in `~/.config/ope
 }
 ```
 
-| Option                       | Default | Meaning                                                                                                                                                                          |
-| ---------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `defaultMode`                | `"5m"`  | TTL mode when nothing else is set                                                                                                                                                |
-| `keepalive.enabled`          | `true`  | Whether keepalive runs                                                                                                                                                           |
-| `keepalive.maxPings`         | `5`     | Pings per idle stretch                                                                                                                                                           |
-| `keepalive.minContextTokens` | `50000` | Smallest context worth pinging                                                                                                                                                   |
-| `savings`                    | `true`  | Show the `saved` and `return` rows and the ping cost in the sidebar. The ledger keeps counting while hidden. Also in the picker and as `/cache-manager savings on\|off`          |
-| `modelsDevPrices`            | `false` | Price models the OpenCode catalog has no price for from models.dev (see [Savings](#savings)). Off means no network calls of the plugin's own. Read at startup; not in the picker |
-| `openaiCompatible`           | `true`  | Handle OpenAI Chat Completions and Responses requests. `false` leaves them untouched, except that a model variant's `x-cache-ttl` header is still applied and stripped           |
-| `cacheProfiles`              | `{}`    | Which cache profile manages a model, by pattern (see below)                                                                                                                      |
-| `debug`                      | `false` | Write a debugging trace to a file (see [Debug log](docs/CONTRIBUTING.md#debug-log)). Not in the picker                                                                           |
+| Option                       | Default | Meaning                                                                                                                                                                                                                                                                                                        |
+| ---------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `defaultMode`                | `"5m"`  | TTL mode when nothing else is set                                                                                                                                                                                                                                                                              |
+| `keepalive.enabled`          | `true`  | Whether keepalive runs                                                                                                                                                                                                                                                                                         |
+| `keepalive.maxPings`         | `5`     | Pings per idle stretch                                                                                                                                                                                                                                                                                         |
+| `keepalive.minContextTokens` | `50000` | Smallest context worth pinging                                                                                                                                                                                                                                                                                 |
+| `savings`                    | `true`  | Show the `saved` and `return` rows and the ping cost in the sidebar. The ledger keeps counting while hidden. Also in the picker and as `/cache-manager savings on\|off`                                                                                                                                        |
+| `websocket`                  | `true`  | Keep the WebSocket of OpenCode's native `openai` provider and manage its turns. `false` switches providers with a model the `openai` profile manages to HTTP, from the next turn; no effect with `openaiCompatible` off. Global only: in the picker's Global section and as `/cache-manager websocket on\|off` |
+| `modelsDevPrices`            | `false` | Price models the OpenCode catalog has no price for from models.dev (see [Savings](#savings)). Off means no network calls of the plugin's own. Read at startup; not in the picker                                                                                                                               |
+| `openaiCompatible`           | `true`  | Handle OpenAI Chat Completions and Responses requests. `false` leaves them untouched, except that a model variant's `x-cache-ttl` header is still applied and stripped                                                                                                                                         |
+| `cacheProfiles`              | `{}`    | Which cache profile manages a model, by pattern (see below)                                                                                                                                                                                                                                                    |
+| `debug`                      | `false` | Write a debugging trace to a file (see [Debug log](docs/CONTRIBUTING.md#debug-log)). Not in the picker                                                                                                                                                                                                         |
 
 `cacheProfiles` maps a pattern to a profile. Patterns are matched against `<providerID>/<modelID>`, in order, and the first match wins:
 
@@ -253,12 +256,12 @@ The effective value of each setting is the first one set, in this order:
 
 1. the session's override (`/cache-manager` typed argument, or the picker's Session section)
 2. the global value stored from the picker's Global section
-3. the plugin option (`defaultMode`, `keepalive.*` or `savings`)
+3. the plugin option (`defaultMode`, `keepalive.*`, `savings` or `websocket`)
 4. the built-in default
 
 A global value stored from the picker overrides the plugin option for the same setting, so changing `defaultMode` in `opencode.jsonc` has no effect once the picker has stored a global value for that setting.
 
-Changes take effect immediately. Turning keepalive off cancels the pending ping, and lowering `pings` to or below the pings already used ends the run. A TTL mode change is picked up by the next request.
+Changes take effect immediately. Turning keepalive off cancels the pending ping, and lowering `pings` to or below the pings already used ends the run. A TTL mode change is picked up by the next request, and a `websocket` change by the next turn of a running session. A global change from the TUI goes to the OpenCode instance of the current session's directory; instances in other directories pick it up on their next reload or restart.
 
 The `x-cache-ttl` model-variant header (see [Per-model override](#per-model-override)) still wins over the session mode for the requests it is on.
 

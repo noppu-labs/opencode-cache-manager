@@ -1,17 +1,22 @@
-import type { Settings } from '../config/settings.ts';
+import { globalOnlyPart, withoutGlobalOnly, type Settings } from '../config/settings.ts';
 import type { SettingsStore } from '../services/settings-store.ts';
 import { parseCommandArg } from './command-args.ts';
 
 const INVALID_ARGUMENT_TEXT =
   'Unknown cache argument. Use `5m`, `1h`, `hybrid`, `keepalive on|off`, ' +
-  '`pings <0-100>`, `min <tokens|50k>`, `savings on|off`, `status`, or `reset`, ' +
+  '`pings <0-100>`, `min <tokens|50k>`, `savings on|off`, `websocket on|off` (all sessions), ' +
+  '`status`, or `reset`, ' +
   'or run `/cache-manager` with no argument to toggle this session between 5m and 1h.';
+
+function describeGlobalOnly(settings: Settings): string {
+  return `websocket ${settings.websocket ? 'on' : 'off'}`;
+}
 
 function describeSettings(settings: Settings): string {
   return (
     `mode ${settings.mode}, keepalive ${settings.keepalive ? 'on' : 'off'}, ` +
     `max pings ${settings.maxPings}, min context ${settings.minContextTokens} tokens, ` +
-    `savings ${settings.savings ? 'on' : 'off'}`
+    `savings ${settings.savings ? 'on' : 'off'}, ${describeGlobalOnly(settings)}`
   );
 }
 
@@ -21,6 +26,8 @@ interface CommandDeps {
   settingsChanged: (sessionID: string | null) => Promise<unknown>;
   /** Shows `text` in the session without resuming it. */
   say: (sessionID: string, text: string) => Promise<unknown>;
+  /** Applies a stored `websocket` change to the providers. */
+  transportChanged: () => Promise<unknown>;
 }
 
 interface CacheManagerCommand {
@@ -29,15 +36,19 @@ interface CacheManagerCommand {
   name: string;
 }
 
-/** The `/cache-manager` command: typed arguments edit the current session's settings. */
+/**
+ * The `/cache-manager` command: typed arguments edit the current session's settings,
+ * except the global-only `websocket`, which edits the global layer.
+ */
 function createCacheManagerCommand({
   store,
   settingsChanged,
   say,
+  transportChanged,
 }: CommandDeps): CacheManagerCommand {
   return {
     description:
-      "Manage this session's prompt cache (5m | 1h | hybrid | keepalive on|off | pings N | min N | savings on|off | status | reset)",
+      "Manage this session's prompt cache (5m | 1h | hybrid | keepalive on|off | pings N | min N | savings on|off | websocket on|off | status | reset)",
     async execute(input: { sessionID: string; prompt: unknown }): Promise<void> {
       const { sessionID } = input;
       const action = parseCommandArg(input.prompt);
@@ -69,7 +80,21 @@ function createCacheManagerCommand({
           break;
         }
         case 'set': {
-          await store.setSession(sessionID, action.patch);
+          const sessionPart = withoutGlobalOnly(action.patch);
+          const globalPart = globalOnlyPart(action.patch);
+          if (Object.keys(sessionPart).length > 0) await store.setSession(sessionID, sessionPart);
+          if (Object.keys(globalPart).length > 0) {
+            await store.setGlobal(globalPart);
+            await transportChanged();
+          }
+          if (Object.keys(sessionPart).length === 0) {
+            await settingsChanged(sessionID);
+            await say(
+              sessionID,
+              `Global cache settings updated: ${describeGlobalOnly(store.global())} (all sessions).`
+            );
+            return;
+          }
           break;
         }
         default: {

@@ -4,6 +4,7 @@ import fc from 'fast-check';
 
 import { SENTINEL_HEADER } from '../../src/constants/anthropic.ts';
 import { createWsHandshakeHook } from '../../src/middleware/ws-handshake.ts';
+import { SocketTurns } from '../../src/services/socket-turns.ts';
 import { handshakeHeaders } from '../helpers/arbitraries.ts';
 
 const URL = 'wss://api.openai.com/v1/responses';
@@ -11,7 +12,10 @@ const isSentinel = (key: string): boolean => key.toLowerCase() === SENTINEL_HEAD
 
 describe('createWsHandshakeHook properties', () => {
   test('removes every casing of the sentinel and keeps everything else', async () => {
-    const hook = createWsHandshakeHook();
+    const hook = createWsHandshakeHook({
+      options: { cacheProfiles: [], modelsDevPrices: false, openaiCompatible: true },
+      turns: new SocketTurns(),
+    });
     await fc.assert(
       fc.asyncProperty(handshakeHeaders, async (input) => {
         const evt = {

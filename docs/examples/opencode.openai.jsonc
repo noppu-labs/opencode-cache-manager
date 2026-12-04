@@ -17,9 +17,9 @@
 // them in the cacheProfiles plugin option ("openai" manages a model, "implicit"
 // leaves it alone).
 //
-// "transport": "http" is required: by default the built-in "openai" provider
-// uses a WebSocket the plugin can't see. See docs/SUPPORTED_PROVIDERS.md,
-// "Native openai provider: use HTTP transport".
+// The provider keeps its default WebSocket transport; the plugin manages those
+// turns too. The "websocket": false plugin option switches it to HTTP. See
+// docs/SUPPORTED_PROVIDERS.md, "Native openai provider and the WebSocket".
 //
 // Plugin options go in the plugin entry of your own opencode.jsonc, not in this
 // file (see the README):
@@ -41,7 +41,6 @@
       "package": "@opencode/ai/providers/openai",
       "settings": {
         "apiKey": "{env:OPENAI_API_KEY}",
-        "transport": "http",
       },
       "models": {
         "gpt-6-luna": {

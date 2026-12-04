@@ -35,6 +35,7 @@ function setup(options: Options = {}) {
     maxPings: 5,
     minContextTokens: 50_000,
     savings: true,
+    websocket: true,
     ...options.global,
   };
 
@@ -95,6 +96,11 @@ describe('formatValue', () => {
     expect(formatValue('keepalive', false)).toBe('off');
   });
 
+  test('renders websocket as on or off', () => {
+    expect(formatValue('websocket', true)).toBe('on');
+    expect(formatValue('websocket', false)).toBe('off');
+  });
+
   test('renders min context in k tokens', () => {
     expect(formatValue('minContextTokens', 50_000)).toBe('50k');
     expect(formatValue('minContextTokens', 0)).toBe('0');
@@ -132,6 +138,7 @@ describe('createPicker', () => {
       ['Global', 'global:maxPings', 'Pings per idle  5'],
       ['Global', 'global:minContextTokens', 'Min context  50k'],
       ['Global', 'global:savings', 'Savings  on'],
+      ['Global', 'global:websocket', 'WebSocket  on'],
     ]);
     expect(t.setSessionCalls).toHaveLength(0);
     expect(t.setGlobalCalls).toHaveLength(0);
@@ -151,6 +158,7 @@ describe('createPicker', () => {
       'global:maxPings',
       'global:minContextTokens',
       'global:savings',
+      'global:websocket',
     ]);
     expect(options.every((o: any) => o.category === 'Global')).toBe(true);
   });
@@ -197,9 +205,53 @@ describe('createPicker', () => {
     await t.picker();
 
     expect(t.selectCalls[1].current).toBe('on');
-    expect(t.setGlobalCalls).toEqual([{ patch: { keepalive: false } }]);
+    expect(t.setGlobalCalls).toEqual([{ patch: { keepalive: false }, sessionID: 'ses_1' }]);
     expect(t.setSessionCalls).toHaveLength(0);
     expect(t.toasts).toEqual([{ message: 'Global keepalive set to off.', variant: 'success' }]);
+  });
+
+  test('selecting global:websocket then off writes the global settings for the session', async () => {
+    const t = setup({ selects: ['global:websocket', 'off'] });
+
+    await t.picker();
+
+    const sub = t.selectCalls[1];
+    expect(sub.title).toBe('Global WebSocket');
+    expect(sub.current).toBe('on');
+    expect(sub.options).toEqual([
+      {
+        description: 'Native openai: keep the WebSocket, managed by the plugin.',
+        title: 'on',
+        value: 'on',
+      },
+      {
+        description: 'Native openai: force HTTP for managed GPT models.',
+        title: 'off',
+        value: 'off',
+      },
+    ]);
+    expect(t.setGlobalCalls).toEqual([{ patch: { websocket: false }, sessionID: 'ses_1' }]);
+    expect(t.setSessionCalls).toHaveLength(0);
+    expect(t.toasts).toEqual([{ message: 'Global WebSocket set to off.', variant: 'success' }]);
+  });
+
+  test('a global write without a session sends no session ID', async () => {
+    const t = setup({ sessionID: undefined, selects: ['global:websocket', 'off'] });
+
+    await t.picker();
+
+    expect(t.setGlobalCalls).toEqual([{ patch: { websocket: false } }]);
+  });
+
+  test('a session:websocket choice writes nothing', async () => {
+    const t = setup({ selects: ['session:websocket', 'off'] });
+
+    await t.picker();
+
+    expect(t.selectCalls).toHaveLength(1);
+    expect(t.setSessionCalls).toHaveLength(0);
+    expect(t.setGlobalCalls).toHaveLength(0);
+    expect(t.toasts).toHaveLength(0);
   });
 
   test('the pings and min context sub-dialogs list their presets', async () => {
@@ -243,7 +295,7 @@ describe('createPicker', () => {
     await t.picker();
 
     expect(t.promptCalls).toHaveLength(1);
-    expect(t.setGlobalCalls).toEqual([{ patch: { maxPings: 7 } }]);
+    expect(t.setGlobalCalls).toEqual([{ patch: { maxPings: 7 }, sessionID: 'ses_1' }]);
     expect(t.toasts).toEqual([{ message: 'Global pings per idle set to 7.', variant: 'success' }]);
   });
 
@@ -252,7 +304,7 @@ describe('createPicker', () => {
 
     await t.picker();
 
-    expect(t.setGlobalCalls).toEqual([{ patch: { minContextTokens: 30_000 } }]);
+    expect(t.setGlobalCalls).toEqual([{ patch: { minContextTokens: 30_000 }, sessionID: 'ses_1' }]);
   });
 
   test('an invalid Custom value warns and writes nothing', async () => {

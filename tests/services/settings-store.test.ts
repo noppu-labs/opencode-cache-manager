@@ -11,6 +11,28 @@ import {
 import { memoryKv } from '../helpers/memory-kv.ts';
 
 describe('SettingsStore', () => {
+  test("modeFor() is the session's effective mode", async () => {
+    const { kv } = memoryKv();
+    const store = new SettingsStore(kv, { mode: '1h' });
+    await store.setSession('ses_a', { mode: 'hybrid' });
+    expect(await store.modeFor('ses_a')).toBe('hybrid');
+    expect(await store.modeFor('ses_b')).toBe('1h');
+  });
+
+  test("modeFor() falls back to the global mode when the session's record cannot be read", async () => {
+    const { kv } = memoryKv();
+    const store = new SettingsStore(
+      {
+        ...kv,
+        get: async () => {
+          throw new Error('storage down');
+        },
+      },
+      { mode: '1h' }
+    );
+    expect(await store.modeFor('ses_a')).toBe('1h');
+  });
+
   test('global() layers options over built-in defaults', async () => {
     const { kv } = memoryKv();
     const store = new SettingsStore(kv, { mode: '1h', maxPings: 2 });
@@ -113,6 +135,95 @@ describe('SettingsStore', () => {
     await store.setGlobal({ maxPings: 3 });
     expect(data.get('global')).toEqual({ mode: '1h', maxPings: 3 });
     expect(store.global()).toEqual({ ...BUILTIN_DEFAULTS, mode: '1h', maxPings: 3 });
+  });
+
+  test('setGlobal merges into the stored record another instance wrote', async () => {
+    const { kv, data } = memoryKv();
+    const stale = new SettingsStore(kv, {});
+    await stale.load();
+    const other = new SettingsStore(kv, {});
+    await other.load();
+    await other.setGlobal({ websocket: false });
+    await stale.setGlobal({ mode: '1h' });
+    expect(data.get('global')).toEqual({ websocket: false, mode: '1h' });
+    expect(stale.global()).toEqual({ ...BUILTIN_DEFAULTS, mode: '1h', websocket: false });
+  });
+
+  test('overlapping setGlobal calls on one store keep every field', async () => {
+    const { kv, data } = memoryKv();
+    const slow: KV = {
+      ...kv,
+      get: async (key) => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return kv.get(key);
+      },
+      set: async (key, value) => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        await kv.set(key, value);
+      },
+    };
+    data.set('global', { mode: '5m' });
+    const store = new SettingsStore(slow, {});
+    await store.load();
+    await Promise.all([store.setGlobal({ mode: '1h' }), store.setGlobal({ websocket: false })]);
+    expect(data.get('global')).toEqual({ mode: '1h', websocket: false });
+    expect(store.global()).toEqual({ ...BUILTIN_DEFAULTS, mode: '1h', websocket: false });
+  });
+
+  test('a failed setGlobal does not block the next one', async () => {
+    const { kv, data } = memoryKv();
+    let fail = true;
+    const flaky: KV = {
+      ...kv,
+      set: async (key, value) => {
+        if (fail) throw new Error('storage down');
+        await kv.set(key, value);
+      },
+    };
+    const store = new SettingsStore(flaky, {});
+    await store.load();
+    await expect(store.setGlobal({ mode: '1h' })).rejects.toThrow('storage down');
+    fail = false;
+    await store.setGlobal({ maxPings: 2 });
+    expect(data.get('global')).toEqual({ maxPings: 2 });
+  });
+
+  test('setGlobal keeps a legacy stored mode another instance wrote', async () => {
+    const { kv, data } = memoryKv();
+    const store = new SettingsStore(kv, {});
+    await store.load();
+    data.set('mode', 'hybrid');
+    await store.setGlobal({ maxPings: 2 });
+    expect(data.get('global')).toEqual({ mode: 'hybrid', maxPings: 2 });
+  });
+
+  describe('websocket is global only', () => {
+    test('setSession drops it before storing', async () => {
+      const { kv, data } = memoryKv();
+      const store = new SettingsStore(kv, {});
+      await store.load();
+      await store.setSession('ses_a', { websocket: false, mode: '1h' });
+      expect(data.get('session/ses_a')).toEqual({ mode: '1h' });
+      expect(await store.sessionPatch('ses_a')).toEqual({ mode: '1h' });
+    });
+
+    test('a stored session record carrying it loads without it', async () => {
+      const { kv, data } = memoryKv();
+      data.set('session/ses_a', { websocket: false });
+      const store = new SettingsStore(kv, {});
+      await store.load();
+      expect(await store.sessionPatch('ses_a')).toEqual({});
+      expect((await store.effective('ses_a')).websocket).toBe(true);
+    });
+
+    test('effective follows the global layer', async () => {
+      const { kv } = memoryKv();
+      const store = new SettingsStore(kv, {});
+      await store.load();
+      await store.setGlobal({ websocket: false });
+      await store.setSession('ses_a', { websocket: true });
+      expect((await store.effective('ses_a')).websocket).toBe(false);
+    });
   });
 });
 

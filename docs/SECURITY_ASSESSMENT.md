@@ -26,7 +26,7 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
 Impact: high. Likelihood: low.
 
-The rewrite builds each new request from the original's URL, method and headers; it never changes the destination and adds no header beyond `anthropic-beta`. On a WebSocket turn the plugin only deletes `x-cache-ttl` from the handshake headers, so the mode string a model variant set doesn't reach the provider; the URL and every other header stay as the host built them. A keepalive ping reuses the messages of the same session's last request, looked up by session ID and held in memory only, and OpenCode sends it to that session's model. The plugin makes one network request of its own, an opt-in `GET` to models.dev that carries no user data.
+The rewrite builds each new request from the original's URL, method and headers; it never changes the destination and adds no header beyond `anthropic-beta`. On a WebSocket turn the plugin deletes `x-cache-ttl` from the handshake headers, so the mode string a model variant set doesn't reach the provider; the URL and every other header stay as the host built them. It changes a socket frame only for a GPT-5.6+ turn, and only by adding `prompt_cache_breakpoint` to the frame's input, as on HTTP; server events are read and never changed. The provider transform changes one provider setting, `transport`, only from `"websocket"` to `"http"`, only while the `websocket` setting is off and `openaiCompatible` is on, and only for a provider with a model the `openai` profile manages. The destination and the credentials stay the provider's. A keepalive ping reuses the messages of the same session's last request, looked up by session ID and held in memory only, and OpenCode sends it to that session's model. The plugin makes one network request of its own, an opt-in `GET` to models.dev that carries no user data.
 
 ### 2. Keepalive spends more than the user expects
 
@@ -50,15 +50,15 @@ What remains: both hooks recognise a request by its object, so a plugin that rep
 
 Impact: medium (a failed turn). Likelihood: medium on proxies and router aliases.
 
-`prompt_cache_breakpoint` and `prompt_cache_options` go only to a model the `openai` profile matched by name or by an explicit `cacheProfiles` entry; a profile learned from a response never widens that. On the Messages wire only known Anthropic provider IDs are trusted as Claude and every other provider is classified by model. A Messages request a non-Anthropic provider answers with 400 or 422 drops the learned profile. A rewrite that throws leaves the request as OpenCode built it.
+`prompt_cache_breakpoint` and `prompt_cache_options` go only to a model the `openai` profile matched by name or by an explicit `cacheProfiles` entry; a profile learned from a response never widens that. On the Messages wire only known Anthropic provider IDs are trusted as Claude and every other provider is classified by model. A Messages request a non-Anthropic provider answers with 400 or 422 drops the learned profile. A rewrite that throws leaves the request as OpenCode built it. Socket frames follow the same rules and never get `prompt_cache_options`. If OpenAI rejects a socket frame over the cache fields, on a turn the plugin rewrote, the plugin stops adding breakpoints to socket frames until OpenCode restarts, so the rejection costs one turn.
 
-What remains: a router alias that switches models runs one turn behind, so the first request after a switch can carry the previous model's fields.
+What remains: a router alias that switches models runs one turn behind, so the first request after a switch can carry the previous model's fields. The socket back-off is shared by every plugin instance in the process and survives a plugin reload, but it is kept in memory only, so each restart can fail one more socket turn if OpenAI keeps rejecting the field.
 
 ### 5. A malformed or hostile response breaks the plugin or the host
 
 Impact: medium. Likelihood: medium, since proxies vary.
 
-The response OpenCode receives is a pass-through of the original body; the plugin parses a separate copy in the background. Every step of that parsing is inside a `try`, the promises it returns never reject, and a value that fails a type check is treated as absent. The parsers, the rewrites and the input parsing are covered by fast-check property tests, 1,000 runs per property on each pull request and 10,000 weekly.
+The response OpenCode receives is a pass-through of the original body; the plugin parses a separate copy in the background. WebSocket events are parsed from the frame text the host passes to the receive hook, which never changes the frame. Every step of that parsing is inside a `try`, the promises it returns never reject, and a value that fails a type check is treated as absent. The parsers, the rewrites and the input parsing are covered by fast-check property tests, 1,000 runs per property on each pull request and 10,000 weekly.
 
 What remains: the background copy is read into memory in full, as the host's own copy is.
 
@@ -68,7 +68,7 @@ Impact: low to medium. Likelihood: low; it needs code already running as the use
 
 Stored settings pass the same validation as typed ones. A keepalive record is checked field by field and dropped when malformed or expired, and a resumed schedule is still subject to every keepalive rule. A learned profile must be one of the three known IDs, and a learned `openai` is never enough on its own to send OpenAI-only fields. Ledger totals must be finite, non-negative numbers.
 
-What remains: a writer can change the TTL mode, switch keepalive on or off and set its limits within the allowed ranges; forge a keepalive record so a session's pings resume on a schedule of the writer's choosing; mark a model on a non-Anthropic provider as Claude, so its next request carries Claude's cache fields; and change the savings figures the sidebar shows.
+What remains: a writer can change the TTL mode, switch keepalive on or off and set its limits within the allowed ranges; turn `websocket` off, which moves providers with a model the `openai` profile manages to HTTP at the next plugin load; forge a keepalive record so a session's pings resume on a schedule of the writer's choosing; mark a model on a non-Anthropic provider as Claude, so its next request carries Claude's cache fields; and change the savings figures the sidebar shows.
 
 ### 7. The debug log exposes something sensitive
 

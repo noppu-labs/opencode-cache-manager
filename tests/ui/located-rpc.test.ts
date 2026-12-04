@@ -59,6 +59,18 @@ describe('withLocation', () => {
     ]);
   });
 
+  test("a global write with a session targets the session's directory without sending the ID", async () => {
+    const { rpc, calls } = rawClient();
+    await withLocation(rpc, locate).setGlobal({ patch: { websocket: false }, sessionID: 'ses_a' });
+    expect(calls).toEqual([
+      {
+        method: 'setGlobal',
+        input: { patch: { websocket: false } },
+        options: { location: { directory: '/work/a' } },
+      },
+    ]);
+  });
+
   test('passes inputs through unchanged', async () => {
     const { rpc, calls } = rawClient();
     await withLocation(rpc, locate).setSession({ sessionID: 'ses_a', patch: { maxPings: 3 } });

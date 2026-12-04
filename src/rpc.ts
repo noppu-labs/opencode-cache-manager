@@ -16,6 +16,7 @@ const settingsSchema = {
     minContextTokens: { minimum: 0, type: 'integer' },
     mode: { enum: ['5m', '1h', 'hybrid'], type: 'string' },
     savings: { type: 'boolean' },
+    websocket: { type: 'boolean' },
   },
   type: 'object',
 } as const;
@@ -134,7 +135,7 @@ const CacheTtlRpc = {
         properties: {
           global: {
             ...settingsSchema,
-            required: ['mode', 'keepalive', 'maxPings', 'minContextTokens', 'savings'],
+            required: ['mode', 'keepalive', 'maxPings', 'minContextTokens', 'savings', 'websocket'],
           },
           session: { oneOf: [settingsSchema, { type: 'null' }] },
         },
@@ -193,7 +194,8 @@ interface CacheTtlRpcClient {
     global: Settings;
     session: SettingsPatch | null;
   }>;
-  setGlobal: (input: { patch: SettingsPatch }) => Promise<unknown>;
+  /** `sessionID` only picks the plugin instance to call; it is not sent. */
+  setGlobal: (input: { patch: SettingsPatch; sessionID?: string }) => Promise<unknown>;
   setSession: (input: { sessionID: string; patch: SettingsPatch }) => Promise<unknown>;
   resetSession: (input: { sessionID: string }) => Promise<unknown>;
   getKeepalive: (input: { sessionID: string }) => Promise<KeepaliveSnapshot>;

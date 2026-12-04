@@ -23,7 +23,7 @@ export function withLocation(
     getKeepalive: async (input) => rpc.getKeepalive(input, options(input.sessionID)),
     getSettings: async (input) => rpc.getSettings(input, options(input.sessionID)),
     resetSession: async (input) => rpc.resetSession(input, options(input.sessionID)),
-    setGlobal: async (input) => rpc.setGlobal(input, options()),
+    setGlobal: async ({ patch, sessionID }) => rpc.setGlobal({ patch }, options(sessionID)),
     setSession: async (input) => rpc.setSession(input, options(input.sessionID)),
   };
 }

@@ -1,5 +1,6 @@
-import type { KeepaliveSnapshot, SkipReason } from '../models/keepalive.ts';
+import type { KeepaliveSnapshot, RequestKind, SkipReason } from '../models/keepalive.ts';
 import { isRecord } from '../utils/is-record.ts';
+import { latestBreakpoint, stripBreakpoints } from './openai-breakpoints.ts';
 
 /** Copy of a message with `cache_control` removed from it and from its content parts. */
 function withoutCacheControl(message: unknown): unknown {
@@ -19,16 +20,25 @@ function withoutCacheControl(message: unknown): unknown {
  * Makes a ping's history match the primary request's so the cached prefix is
  * hit: every message but the ping's last is replaced by the primary's message
  * at the same index, `cache_control` included. Messages that do not come from
- * the primary (the ping's last, and any ping entries beyond the primary's
- * length) have their `cache_control` removed so the ping adds no breakpoints
+ * the primary (the ping's last, ping entries beyond the primary's length, and
+ * those where the primary has a hole, `undefined`, for a socket turn's output
+ * item) have their `cache_control` removed so the ping adds no breakpoints
  * and does not pay to cache itself. Returns a new array; the inputs are not
  * mutated.
  */
 function alignPingMessages(pingMessages: unknown[], primaryMessages: unknown[]): unknown[] {
   const shared = Math.max(0, Math.min(pingMessages.length - 1, primaryMessages.length));
-  return pingMessages.map((message, index) =>
-    index < shared ? primaryMessages[index] : withoutCacheControl(message)
-  );
+  return pingMessages.map((message, index) => {
+    const primary = index < shared ? primaryMessages[index] : undefined;
+    return primary === undefined ? withoutCacheControl(message) : primary;
+  });
+}
+
+/** A deep copy of Responses `input` items with every `prompt_cache_breakpoint` but the last removed. */
+function keepLatestBreakpoint(items: readonly unknown[]): unknown[] {
+  const body = { input: items.map((item) => structuredClone(item)) };
+  stripBreakpoints(body, latestBreakpoint(body));
+  return body.input;
 }
 
 /** The array a ping is aligned on: chat and Messages `messages`, or Responses `input`. */
@@ -84,5 +94,20 @@ function releasesMessages(snapshot: KeepaliveSnapshot, now: number): boolean {
   return expired || (snapshot.skipReason !== null && DROPS_MESSAGES.has(snapshot.skipReason));
 }
 
+/** Whether a turn's messages are kept for the session's pings: primary turns of sessions that are not children. */
+function keepsMessages(
+  kind: RequestKind,
+  snapshot: Pick<KeepaliveSnapshot, 'skipReason'>
+): boolean {
+  return kind === 'primary' && snapshot.skipReason !== 'child';
+}
+
 export type { MessagesKey };
-export { alignPingMessages, readMessages, alignPingRequest, releasesMessages };
+export {
+  alignPingMessages,
+  keepLatestBreakpoint,
+  keepsMessages,
+  readMessages,
+  alignPingRequest,
+  releasesMessages,
+};

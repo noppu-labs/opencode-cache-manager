@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import fc from 'fast-check';
 
 import {
+  globalOnlyPart,
   MAX_PINGS_LIMIT,
   mergeSettings,
   pluginOptions,
@@ -10,6 +11,7 @@ import {
   settingsFromOptions,
   type Settings,
   type SettingsPatch,
+  withoutGlobalOnly,
 } from '../../src/config/settings.ts';
 import { isCacheProfileId, isCacheTtlMode } from '../../src/models/cache.ts';
 import { isRecord } from '../../src/utils/is-record.ts';
@@ -22,6 +24,7 @@ const validPatch: fc.Arbitrary<SettingsPatch> = fc.record(
     minContextTokens: fc.nat(),
     mode,
     savings: fc.boolean(),
+    websocket: fc.boolean(),
   },
   { requiredKeys: [] }
 );
@@ -44,6 +47,7 @@ const options = fc.oneof(
         )
       ),
       openaiCompatible: fc.anything(),
+      websocket: fc.anything(),
     },
     { requiredKeys: [] }
   )
@@ -63,6 +67,7 @@ const patchLike = fc.oneof(
       minContextTokens: fc.oneof(fc.integer({ min: -5 }), fc.double(), fc.anything()),
       mode: fc.oneof(mode, fc.anything()),
       savings: fc.oneof(fc.boolean(), fc.anything()),
+      websocket: fc.oneof(fc.boolean(), fc.anything()),
     },
     { requiredKeys: [] }
   )
@@ -71,12 +76,13 @@ const patchLike = fc.oneof(
 function expectValidPatch(patch: SettingsPatch): void {
   expect(
     Object.keys(patch).every((key) =>
-      ['keepalive', 'maxPings', 'minContextTokens', 'mode', 'savings'].includes(key)
+      ['keepalive', 'maxPings', 'minContextTokens', 'mode', 'savings', 'websocket'].includes(key)
     )
   ).toBe(true);
   if (patch.mode !== undefined) expect(isCacheTtlMode(patch.mode)).toBe(true);
   if (patch.keepalive !== undefined) expect(typeof patch.keepalive).toBe('boolean');
   if (patch.savings !== undefined) expect(typeof patch.savings).toBe('boolean');
+  if (patch.websocket !== undefined) expect(typeof patch.websocket).toBe('boolean');
   if (patch.maxPings !== undefined) {
     expect(Number.isInteger(patch.maxPings)).toBe(true);
     expect(patch.maxPings).toBeGreaterThanOrEqual(0);
@@ -92,6 +98,7 @@ function expectValidSettings(settings: Settings): void {
   expect(isCacheTtlMode(settings.mode)).toBe(true);
   expect(typeof settings.keepalive).toBe('boolean');
   expect(typeof settings.savings).toBe('boolean');
+  expect(typeof settings.websocket).toBe('boolean');
   expect(Number.isInteger(settings.maxPings)).toBe(true);
   expect(settings.maxPings).toBeGreaterThanOrEqual(0);
   expect(settings.maxPings).toBeLessThanOrEqual(MAX_PINGS_LIMIT);
@@ -132,6 +139,7 @@ describe('settings properties', () => {
           'minContextTokens',
           'mode',
           'savings',
+          'websocket',
         ] as const) {
           const expected = layers.findLast((layer) => layer[key] !== undefined)?.[key];
           if (expected !== undefined) expect(merged[key]).toBe(expected);
@@ -159,10 +167,23 @@ describe('settings properties', () => {
           'minContextTokens',
           'mode',
           'savings',
+          'websocket',
         ] as const) {
           const expected = layers.findLast((layer) => layer[key] !== undefined)?.[key];
           if (expected !== undefined) expect(merged[key]).toBe(expected);
         }
+      })
+    );
+  });
+
+  test('withoutGlobalOnly and globalOnlyPart split a patch with no overlap', () => {
+    fc.assert(
+      fc.property(validPatch, (patch) => {
+        const sessionPart = withoutGlobalOnly(patch);
+        const globalPart = globalOnlyPart(patch);
+        expect({ ...sessionPart, ...globalPart }).toEqual(patch);
+        expect(sessionPart.websocket).toBeUndefined();
+        expect(Object.keys(globalPart).every((key) => key === 'websocket')).toBe(true);
       })
     );
   });

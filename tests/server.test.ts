@@ -8,6 +8,7 @@ import { PING_PROMPT } from '../src/constants/keepalive.ts';
 import type { SavingsReadout } from '../src/models/savings.ts';
 import { CacheTtlRpc } from '../src/rpc.ts';
 import plugin from '../src/server.ts';
+import { SettingsStore } from '../src/services/settings-store.ts';
 import { configureDebugLog, dbg, dbgEnabled } from '../src/utils/debug-log.ts';
 import {
   collectCacheControls,
@@ -15,6 +16,7 @@ import {
   openaiSse,
   openaiUsage,
   parsedBodyOf,
+  responsesSse,
   sampleBody,
 } from './helpers/fixtures.ts';
 
@@ -30,6 +32,8 @@ interface MockCtx {
   hook: () => any;
   responseHook: () => any;
   wsHandshakeHook: () => any;
+  wsSendHook: () => any;
+  wsReceiveHook: () => any;
   rpc: () => any;
   emits: { name: string; data: unknown }[];
   generate: ReturnType<typeof mock>;
@@ -45,6 +49,8 @@ interface HostSeed {
   models?: unknown[];
   /** The directory this plugin instance is loaded for. */
   directory?: string;
+  /** Hook names this host rejects, like a host older than those hooks. */
+  missingHooks?: string[];
 }
 
 function createMockCtx(options: Record<string, unknown> = {}, seed: HostSeed = {}): MockCtx {
@@ -54,6 +60,8 @@ function createMockCtx(options: Record<string, unknown> = {}, seed: HostSeed = {
   let httpHook: any;
   let httpResponseHook: any;
   let wsHandshakeHook: any;
+  let wsSendHook: any;
+  let wsReceiveHook: any;
   let rpcHandlers: any;
   const emits: MockCtx['emits'] = [];
   const generate = mock(async (_input: unknown) => ({}));
@@ -85,9 +93,12 @@ function createMockCtx(options: Record<string, unknown> = {}, seed: HostSeed = {
         synthetic.push(input);
       },
       hook: async (name: string, cb: any) => {
+        if (seed.missingHooks?.includes(name) === true) throw new Error(`unknown hook: ${name}`);
         if (name === 'http.request') httpHook = cb;
         if (name === 'http.response') httpResponseHook = cb;
         if (name === 'experimental.ws.handshake') wsHandshakeHook = cb;
+        if (name === 'experimental.ws.send') wsSendHook = cb;
+        if (name === 'experimental.ws.receive') wsReceiveHook = cb;
         return { dispose: async () => {} };
       },
     },
@@ -120,6 +131,8 @@ function createMockCtx(options: Record<string, unknown> = {}, seed: HostSeed = {
     hook: () => httpHook,
     responseHook: () => httpResponseHook,
     wsHandshakeHook: () => wsHandshakeHook,
+    wsSendHook: () => wsSendHook,
+    wsReceiveHook: () => wsReceiveHook,
     rpc: () => rpcHandlers,
     emits,
     generate,
@@ -161,6 +174,29 @@ describe('plugin.setup', () => {
     await host.wsHandshakeHook()(evt);
 
     expect(evt.headers).toEqual({ authorization: 'Bearer k' });
+  });
+
+  test('registers the WebSocket send and receive hooks', async () => {
+    const host = await setup();
+    expect(host.wsSendHook()).toBeFunction();
+    expect(host.wsReceiveHook()).toBeFunction();
+  });
+
+  test('a host without the WebSocket hooks still sets up the HTTP hooks and the command', async () => {
+    const host = await setup(
+      {},
+      {
+        missingHooks: [
+          'experimental.ws.handshake',
+          'experimental.ws.send',
+          'experimental.ws.receive',
+        ],
+      }
+    );
+    expect(host.wsSendHook()).toBeUndefined();
+    expect(host.hook()).toBeFunction();
+    expect(host.responseHook()).toBeFunction();
+    expect(host.command().name).toBe('cache-manager');
   });
 
   test('defaults to 5m when no stored mode or option is present', async () => {
@@ -1002,6 +1038,123 @@ describe('keepalive wiring', () => {
     expect(lastSnapshot(host)).toMatchObject({ ttl: '1h', ttlSource: 'requested' });
   });
 
+  describe('WebSocket turns', () => {
+    const MODEL = { id: 'gpt-5.6', providerID: 'openai' };
+    const BREAKPOINT = { mode: 'explicit', ttl: '12h' };
+    const RESPONSES_URL = 'https://api.openai.com/v1/responses';
+    const WRITE = {
+      input_tokens: 60_000,
+      input_tokens_details: { cached_tokens: 0, cache_write_tokens: 59_000 },
+      output_tokens: 5,
+    };
+    const READ = {
+      input_tokens: 60_020,
+      input_tokens_details: { cached_tokens: 59_000, cache_write_tokens: 0 },
+      output_tokens: 2,
+    };
+    const developer = () => ({
+      type: 'message',
+      role: 'developer',
+      content: [{ type: 'input_text', text: 'You are a helpful assistant.' }],
+    });
+    const user = (text: string) => ({
+      type: 'message',
+      role: 'user',
+      content: [{ type: 'input_text', text }],
+    });
+    const assistant = () => ({
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'output_text', text: 'hi' }],
+    });
+
+    /** One socket model call: handshake, the `response.create` frame, an output item, then `response.completed`. */
+    async function socketTurn(host: MockCtx, headers: Record<string, string> = {}) {
+      const base = { sessionID: 'ses_a', agent: 'build', kind: 'primary', model: MODEL };
+      await host.wsHandshakeHook()({ ...base, url: 'wss://api.openai.com/v1/responses', headers });
+      const send = {
+        ...base,
+        frame: JSON.stringify({
+          type: 'response.create',
+          model: 'gpt-5.6',
+          input: [developer(), user('Hello there')],
+        }),
+      };
+      await host.wsSendHook()(send);
+      const frames = [
+        { type: 'response.output_item.done', item: assistant() },
+        {
+          type: 'response.completed',
+          response: {
+            id: 'resp_1',
+            model: 'gpt-5.6',
+            status: 'completed',
+            output: [assistant()],
+            usage: WRITE,
+          },
+        },
+      ];
+      for (const frame of frames) {
+        await host.wsReceiveHook()({ ...base, frame: JSON.stringify(frame) });
+      }
+      await flush();
+      return JSON.parse(send.frame) as { input: any[] };
+    }
+
+    test('a socket turn arms keepalive and its HTTP ping is aligned with the sent items', async () => {
+      const host = await start({ defaultMode: 'hybrid' });
+      const pings: any[] = [];
+      host.generate.mockImplementation(async () => {
+        const { requestEvt } = await roundTrip(host, {
+          providerID: MODEL.providerID,
+          modelID: MODEL.id,
+          kind: 'generate',
+          url: RESPONSES_URL,
+          contentType: 'text/event-stream',
+          body: {
+            model: 'gpt-5.6',
+            stream: true,
+            input: [developer(), user('Hello there'), assistant(), user(PING_PROMPT)],
+          },
+          responseText: responsesSse(READ, { model: 'gpt-5.6' }),
+        });
+        pings.push(await parsedBodyOf(requestEvt.request));
+        return {};
+      });
+
+      const sent = await socketTurn(host);
+      expect(sent.input[0].content[0].prompt_cache_breakpoint).toEqual(BREAKPOINT);
+      const snapshot = await host.rpc().getKeepalive({ sessionID: 'ses_a' });
+      expect(snapshot).toMatchObject({
+        ttl: '30m',
+        contextTokens: 60_000,
+        skipReason: null,
+        expiresAt: T0 + 1_800_000,
+        nextPingAt: T0 + 1_500_000,
+      });
+
+      jest.advanceTimersByTime(1_500_000);
+      await flush();
+
+      expect(host.generate).toHaveBeenCalledTimes(1);
+      expect(pings[0].input).toEqual([
+        sent.input[0],
+        user('Hello there'),
+        assistant(),
+        user(PING_PROMPT),
+      ]);
+      expect(lastSnapshot(host)).toMatchObject({ lastPing: 'hit', pingsUsed: 1 });
+    });
+
+    test("the handshake's x-cache-ttl sets the turn's mode", async () => {
+      const host = await start({ defaultMode: 'hybrid' });
+      const sent = await socketTurn(host, { 'x-cache-ttl': '1h' });
+      expect(sent.input[0].content[0].prompt_cache_breakpoint).toBeUndefined();
+      expect(sent.input[1].content[0].prompt_cache_breakpoint).toEqual(BREAKPOINT);
+      expect(lastSnapshot(host)).toMatchObject({ ttl: '12h', nextPingAt: T0 + TEN_HOURS });
+    });
+  });
+
   describe('ping alignment', () => {
     const messagesOf = async (request: Request) =>
       ((await parsedBodyOf(request)) as any).messages as unknown[];
@@ -1626,7 +1779,14 @@ describe('cache-manager RPC', () => {
     await (plugin as any).setup(host.ctx);
     expect(host.rpc()).toBeDefined();
     expect(await host.rpc().getSettings({})).toEqual({
-      global: { mode: '5m', keepalive: true, maxPings: 5, minContextTokens: 50_000, savings: true },
+      global: {
+        mode: '5m',
+        keepalive: true,
+        maxPings: 5,
+        minContextTokens: 50_000,
+        savings: true,
+        websocket: true,
+      },
       session: null,
     });
   });
@@ -1666,6 +1826,223 @@ describe('cache-manager RPC', () => {
     expect(host.store.get('global')).toEqual({ mode: '1h', maxPings: 2 });
     expect(host.emits).toEqual([{ name: 'settings.updated', data: { sessionID: null } }]);
     expect((await host.rpc().getSettings({})).global.mode).toBe('1h');
+  });
+
+  describe('websocket', () => {
+    test('a change through RPC or the command reloads the providers after the write', async () => {
+      const host = createMockCtx();
+      const stored: unknown[] = [];
+      const reload = mock(async () => {
+        stored.push(host.store.get('global'));
+      });
+      host.ctx.provider = { reload, transform: async () => ({ dispose: async () => {} }) };
+      await (plugin as any).setup(host.ctx);
+
+      await host.rpc().setGlobal({ patch: { websocket: false } });
+      await host.command().execute({ ...invocation('websocket on'), sessionID: 'ses_a' });
+
+      expect(stored).toEqual([{ websocket: false }, { websocket: true }]);
+      expect(host.store.has('session/ses_a')).toBe(false);
+    });
+
+    test('other global changes leave the providers alone', async () => {
+      const host = createMockCtx();
+      const reload = mock(async () => {});
+      host.ctx.provider = { reload, transform: async () => ({ dispose: async () => {} }) };
+      await (plugin as any).setup(host.ctx);
+
+      await host.rpc().setGlobal({ patch: { mode: '1h' } });
+
+      expect(reload).not.toHaveBeenCalled();
+    });
+
+    async function withProviderTransform(
+      options: Record<string, unknown> = {},
+      global?: Record<string, unknown>
+    ) {
+      const host = createMockCtx(options);
+      if (global) host.store.set('global', global);
+      const transforms: ((editor: any) => void)[] = [];
+      const reload = mock(async () => {});
+      host.ctx.provider = {
+        reload,
+        transform: async (cb: (editor: any) => void) => {
+          transforms.push(cb);
+          return { dispose: async () => {} };
+        },
+      };
+      await (plugin as any).setup(host.ctx);
+      const openai = {
+        id: 'openai',
+        settings: { transport: 'websocket', timeout: 5 } as Record<string, unknown>,
+      };
+      const apply = () => {
+        for (const cb of transforms) {
+          cb({
+            list: () => [{ models: new Map([['gpt-5.6', {}]]), provider: openai }],
+            update: (id: string, fn: (p: any) => void) => {
+              if (id === 'openai') fn(openai);
+            },
+          });
+        }
+      };
+      return { apply, host, openai, reload, transforms };
+    }
+
+    test('websocket off forces http on a websocket provider with a managed GPT model', async () => {
+      const { apply, openai, transforms } = await withProviderTransform({}, { websocket: false });
+      expect(transforms).toHaveLength(1);
+
+      apply();
+
+      expect(openai.settings).toEqual({ timeout: 5, transport: 'http' });
+    });
+
+    test.each([
+      ['the default setting', {}, undefined],
+      ['openaiCompatible: false', { openaiCompatible: false }, { websocket: false }],
+    ])('%s leaves the transport alone', async (_label, options, global) => {
+      const { apply, openai } = await withProviderTransform(options, global);
+
+      apply();
+
+      expect(openai.settings.transport).toBe('websocket');
+    });
+
+    test('turning websocket off through RPC reloads the providers once and forces http', async () => {
+      const { apply, host, openai, reload } = await withProviderTransform();
+
+      await host.rpc().setGlobal({ patch: { websocket: false } });
+      apply();
+
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(openai.settings.transport).toBe('http');
+    });
+
+    test('a provider transform that throws leaves the providers as built', async () => {
+      const { openai, transforms } = await withProviderTransform({}, { websocket: false });
+      const editor = {
+        list: () => {
+          throw new Error('list failed');
+        },
+        update: mock(() => {}),
+      };
+
+      expect(() => {
+        transforms[0](editor);
+      }).not.toThrow();
+      expect(editor.update).not.toHaveBeenCalled();
+      expect(openai.settings.transport).toBe('websocket');
+    });
+
+    test('a provider reload that throws still completes the change', async () => {
+      const { host, reload } = await withProviderTransform();
+      reload.mockImplementation(async () => {
+        throw new Error('reload failed');
+      });
+      const warn = spyOn(console, 'warn').mockImplementation(() => {});
+      let warnings = 0;
+      try {
+        expect(await host.rpc().setGlobal({ patch: { websocket: false } })).toEqual({});
+        await host.command().execute({ ...invocation('websocket on'), sessionID: 'ses_a' });
+        warnings = warn.mock.calls.length;
+      } finally {
+        warn.mockRestore();
+      }
+
+      expect(reload).toHaveBeenCalledTimes(2);
+      expect(warnings).toBe(2);
+      expect(host.store.get('global')).toEqual({ websocket: true });
+      expect(host.emits.filter(({ name }) => name === 'settings.updated')).toHaveLength(2);
+      expect(host.synthetic).toHaveLength(1);
+    });
+
+    test('a value another instance already stored still reloads providers built with the old one', async () => {
+      const { apply, host, openai, reload } = await withProviderTransform();
+      apply();
+      const other = new SettingsStore(host.ctx.storage, {});
+      await other.load();
+      await other.setGlobal({ websocket: false });
+
+      await host.rpc().setGlobal({ patch: { websocket: false } });
+      expect(reload).toHaveBeenCalledTimes(1);
+      apply();
+      expect(openai.settings.transport).toBe('http');
+
+      await host.rpc().setGlobal({ patch: { websocket: true } });
+      apply();
+      await other.setGlobal({ websocket: false });
+      await host.command().execute({ ...invocation('websocket off'), sessionID: 'ses_a' });
+      expect(reload).toHaveBeenCalledTimes(3);
+    });
+
+    test('the value the providers were built with reloads nothing', async () => {
+      const { apply, host, reload } = await withProviderTransform({}, { websocket: false });
+      apply();
+
+      await host.rpc().setGlobal({ patch: { websocket: false } });
+      await host.command().execute({ ...invocation('websocket off'), sessionID: 'ses_a' });
+
+      expect(reload).not.toHaveBeenCalled();
+    });
+
+    test('a change before the transform first runs reloads', async () => {
+      const { host, reload } = await withProviderTransform({}, { websocket: false });
+
+      await host.rpc().setGlobal({ patch: { websocket: false } });
+
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    test('a host that rejects the provider transform still sets up every other part', async () => {
+      const host = createMockCtx();
+      host.ctx.provider = {
+        reload: async () => {},
+        transform: async () => {
+          throw new Error('unknown transform');
+        },
+      };
+      await (plugin as any).setup(host.ctx);
+
+      expect(host.hook()).toBeFunction();
+      expect(host.wsSendHook()).toBeFunction();
+      expect(host.command()).toBeDefined();
+    });
+
+    test('a storage read that fails after the write still completes the change', async () => {
+      const { host, reload } = await withProviderTransform();
+      const { get } = host.ctx.storage;
+      host.ctx.storage.set = async (key: string, value: unknown) => {
+        host.store.set(key, value);
+        host.ctx.storage.get = async () => {
+          throw new Error('storage down');
+        };
+      };
+      const warn = spyOn(console, 'warn').mockImplementation(() => {});
+      let result: unknown;
+      let warnings = 0;
+      try {
+        result = await host.rpc().setGlobal({ patch: { websocket: false } });
+        warnings = warn.mock.calls.length;
+      } finally {
+        warn.mockRestore();
+        host.ctx.storage.get = get;
+      }
+
+      expect(result).toEqual({});
+      expect(warnings).toBe(1);
+      expect(reload).not.toHaveBeenCalled();
+      expect(host.store.get('global')).toEqual({ websocket: false });
+      expect(host.emits.filter(({ name }) => name === 'settings.updated')).toHaveLength(1);
+    });
+
+    test('a host without ctx.provider still stores the change', async () => {
+      const host = createMockCtx();
+      await (plugin as any).setup(host.ctx);
+
+      expect(await host.rpc().setGlobal({ patch: { websocket: false } })).toEqual({});
+      expect((await host.rpc().getSettings({})).global.websocket).toBe(false);
+    });
   });
 
   test('a global change applies to the http.request hook', async () => {
