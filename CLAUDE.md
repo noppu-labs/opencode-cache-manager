@@ -20,7 +20,7 @@ Lint is type-aware through `oxlint-tsgolint`; type checking itself stays with `t
 
 Runtime is Bun (>= 1.3). The `.ts` sources ship as-is and OpenCode loads them directly, with one exception: OpenCode only runs the Solid JSX transform on files outside `node_modules`, so `bun run build` compiles `src/ui/sidebar.tsx` into `src/ui/sidebar.compiled.js` (gitignored, shipped in the tarball), and `tui.ts` loads that copy when installed from npm.
 
-Run the tests on Bun 1.4.2 or newer; CI pins 1.4.2, the version OpenCode v2 embeds. On Bun 1.3.x, advancing fake timers further than the machine's uptime freezes the event loop, and the keepalive tests advance 50 minutes, so they hang on freshly booted CI runners while passing on a long-running laptop.
+Run the tests on Bun 1.4.2 or newer; CI pins 1.4.4, the version OpenCode 2.6 embeds. On Bun 1.3.x, advancing fake timers further than the machine's uptime freezes the event loop, and the keepalive tests advance 50 minutes, so they hang on freshly booted CI runners while passing on a long-running laptop.
 
 ## Code intelligence indexes
 
@@ -134,6 +134,7 @@ Other top-level files:
 
 - `tests/server.test.ts`, `tests/tui.test.ts` - integration suites that run each entry's `setup` against a mock host.
 - `tests/helpers/` - shared test fixtures (sample Anthropic and OpenAI bodies and usage, SSE builders, request builders, in-memory storage), plus `tests/helpers/arbitraries.ts` (fast-check generators), `tests/helpers/properties.ts` (shared walkers and assertions) and `tests/helpers/fc-setup.ts` (applies `FC_NUM_RUNS`; preloaded by `bunfig.toml`).
+- `tests/host-packages.test.ts` - checks that the `@opencode/*` and `@opentui/*` devDependencies match the exact pins between them; on a failing Dependabot bump it names the version to set.
 - `tests/opencode-config.test.ts` - checks that every `docs/examples/*.jsonc` parses and that each of its `-1h` variants rewrites to 1h (to a 12h breakpoint on the Responses example).
 - `tests/package-smoke.test.ts` - runs `npm pack` and resolves `<name>/server|tui|rpc` against the tarball the way OpenCode does.
 - `docs/examples/` - sample provider configs with `-1h` model variants and commented plugin options, one per endpoint kind: `opencode.anthropic.jsonc`, `opencode.openrouter.jsonc`, `opencode.openai-compatible.jsonc`, `opencode.openai.jsonc` (not shipped). Add new examples there; the config test picks up every `.jsonc` file.

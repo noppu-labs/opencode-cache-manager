@@ -1,6 +1,6 @@
 {
   "name": "@noppu-labs/opencode-cache-manager",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "Prompt-cache manager for OpenCode V2: per-session 5m / 1h / hybrid TTL and keepalive pings for Claude and OpenAI GPT-5.6+ on the Anthropic Messages, Chat Completions and Responses APIs (OpenRouter, proxies), plus a sidebar cache status",
   "keywords": [
     "anthropic",
@@ -57,19 +57,19 @@
     "fuzz": "FC_NUM_RUNS=${FC_NUM_RUNS:-1000} bun test --timeout 600000 .property.test"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.4.5",
-    "@opencode/theme": "2.4.5",
-    "@opentui/core": "0.9.13",
-    "@opentui/solid": "0.9.13",
-    "@types/bun": "^1.4.5",
-    "eslint": "^10.13.0",
+    "@opencode/plugin": "2.6.4",
+    "@opencode/theme": "2.6.4",
+    "@opentui/core": "0.9.18",
+    "@opentui/solid": "0.9.18",
+    "@types/bun": "^1.5.0",
+    "eslint": "^10.17.0",
     "eslint-plugin-solid": "^0.20.1",
-    "fast-check": "^4.11.0",
-    "oxfmt": "^0.81.0",
-    "oxlint": "^1.95.0",
-    "oxlint-tsgolint": "^7.0.2008",
-    "solid-js": "1.9.20",
-    "typescript": "^7.0.2"
+    "fast-check": "^4.11.1",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
+    "oxlint-tsgolint": "^7.1.2000",
+    "solid-js": "1.9.21",
+    "typescript": "^7.1.2"
   },
   "peerDependencies": {
     "@opencode/plugin": ">=2.0.22 <3",

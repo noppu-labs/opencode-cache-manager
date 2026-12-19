@@ -12,7 +12,7 @@ Contributions are licensed under the repository's [MIT license](../LICENSE). By 
 
 ## Prerequisites
 
-- [Bun](https://bun.sh) 1.4.2 or newer. CI pins 1.4.2, the version OpenCode V2 embeds. On Bun 1.3.x the keepalive tests, which advance fake timers by 50 minutes, can freeze the event loop on a freshly booted machine.
+- [Bun](https://bun.sh) 1.4.2 or newer. CI pins 1.4.4, the version OpenCode 2.6 embeds. On Bun 1.3.x the keepalive tests, which advance fake timers by 50 minutes, can freeze the event loop on a freshly booted machine.
 - An OpenCode V2 install (>= 2.0.22) if you want to try changes in the TUI.
 
 ```sh
@@ -91,7 +91,7 @@ Dependencies come from the npm registry through `bun install`. `package.json` de
 
 Dependabot tracks updates: it opens weekly pull requests for npm packages and GitHub Actions (`.github/dependabot.yml`) and raises security updates as advisories appear. `overrides` in `package.json` holds a transitive dependency at a patched version when its parent hasn't moved yet. When the only fix is a major version its parents can't use, `osv-scanner.toml` ignores the advisory with a reason and an `effectiveUntil` date, so OpenSSF Scorecard and `osv-scanner` stop reporting it until that date. Remove the entry once the fix can be overridden.
 
-`@opencode/theme` pins `@opentui/core` to an exact version, so `@opencode/*` and `@opentui/*` are bumped together, to the `@opentui/*` version that `@opencode/theme` names. Bumping one without the other installs two copies of `@opentui/core` and `bun run lint` fails on `src/ui/sidebar.tsx`. Dependabot skips `solid-js` major updates until `@opentui/solid` supports Solid 2 ([#60](https://github.com/noppu-labs/opencode-cache-manager/issues/60)).
+`@opencode/plugin` pins `@opencode/theme`, and `@opencode/theme` and `@opentui/solid` pin `@opentui/core`, all to exact versions. Dependabot bumps `@opencode/*` and `@opentui/*` together, each to its latest, which is usually the version those pins name. When `@opentui/*` is ahead of the pin, two copies of `@opentui/core` get installed, `bun run lint` fails on `src/ui/sidebar.tsx`, and `tests/host-packages.test.ts` names the version to set by hand on the Dependabot branch. Dependabot skips `solid-js` major updates until `@opentui/solid` supports Solid 2 ([#60](https://github.com/noppu-labs/opencode-cache-manager/issues/60)).
 
 ## Layout
 

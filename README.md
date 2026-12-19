@@ -96,7 +96,7 @@ OpenCode's built-in `openai` provider sends your prompts over a WebSocket by def
 
 ## Install
 
-Requires OpenCode V2 2.0.22 or later. Tested with OpenCode 2.4.4.
+Requires OpenCode V2 2.0.22 or later. Tested with OpenCode 2.6.4.
 
 ### Via CLI
 
