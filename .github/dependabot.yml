@@ -25,6 +25,10 @@ updates:
       - dependency-name: solid-js
         update-types:
           - version-update:semver-major
+      # fast-check 5 makes every property test async (#80).
+      - dependency-name: fast-check
+        update-types:
+          - version-update:semver-major
 
   - package-ecosystem: github-actions
     directory: /
