@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import {
   globalOnlyPart,
@@ -107,8 +107,8 @@ function expectValidSettings(settings: Settings): void {
 }
 
 describe('settings properties', () => {
-  test('settingsFromOptions never throws and returns a valid patch', () => {
-    fc.assert(
+  test('settingsFromOptions never throws and returns a valid patch', async () => {
+    await fc.assert(
       fc.property(options, (value) => {
         const patch = settingsFromOptions(value);
         expect(sanitizePatch(patch)).toEqual(patch);
@@ -117,8 +117,8 @@ describe('settings properties', () => {
     );
   });
 
-  test('sanitizePatch never throws and returns only valid fields, whatever it is given', () => {
-    fc.assert(
+  test('sanitizePatch never throws and returns only valid fields, whatever it is given', async () => {
+    await fc.assert(
       fc.property(patchLike, (value) => {
         const patch = sanitizePatch(value);
         expectValidPatch(patch);
@@ -127,8 +127,8 @@ describe('settings properties', () => {
     );
   });
 
-  test('mergeSettings is valid and the last layer that sets a field wins on sanitized arbitrary layers', () => {
-    fc.assert(
+  test('mergeSettings is valid and the last layer that sets a field wins on sanitized arbitrary layers', async () => {
+    await fc.assert(
       fc.property(fc.array(patchLike, { maxLength: 4 }), (values) => {
         const layers = values.map((value) => sanitizePatch(value));
         const merged = mergeSettings(...layers);
@@ -148,16 +148,16 @@ describe('settings properties', () => {
     );
   });
 
-  test('sanitizePatch keeps a valid patch unchanged', () => {
-    fc.assert(
+  test('sanitizePatch keeps a valid patch unchanged', async () => {
+    await fc.assert(
       fc.property(validPatch, (patch) => {
         expect(sanitizePatch(patch)).toEqual(patch);
       })
     );
   });
 
-  test('mergeSettings is valid and the last layer that sets a field wins', () => {
-    fc.assert(
+  test('mergeSettings is valid and the last layer that sets a field wins', async () => {
+    await fc.assert(
       fc.property(fc.array(validPatch, { maxLength: 4 }), (layers) => {
         const merged = mergeSettings(...layers);
         expectValidSettings(merged);
@@ -176,8 +176,8 @@ describe('settings properties', () => {
     );
   });
 
-  test('withoutGlobalOnly and globalOnlyPart split a patch with no overlap', () => {
-    fc.assert(
+  test('withoutGlobalOnly and globalOnlyPart split a patch with no overlap', async () => {
+    await fc.assert(
       fc.property(validPatch, (patch) => {
         const sessionPart = withoutGlobalOnly(patch);
         const globalPart = globalOnlyPart(patch);
@@ -188,8 +188,8 @@ describe('settings properties', () => {
     );
   });
 
-  test('pluginOptions never throws and returns known profiles', () => {
-    fc.assert(
+  test('pluginOptions never throws and returns known profiles', async () => {
+    await fc.assert(
       fc.property(options, (value) => {
         const parsed = pluginOptions(value);
         expect(typeof parsed.openaiCompatible).toBe('boolean');
@@ -200,33 +200,33 @@ describe('settings properties', () => {
     );
   });
 
-  test('debug is off for anything other than true or a record', () => {
+  test('debug is off for anything other than true or a record', async () => {
     const notTrueOrRecord = fc
       .oneof(fc.anything(), fc.array(fc.anything()), fc.constantFrom(null, false, 0, 1, '', 'true'))
       .filter((value) => value !== true && !isRecord(value));
-    fc.assert(
+    await fc.assert(
       fc.property(notTrueOrRecord, (value) => {
         expect(pluginOptions({ debug: value }).debug).toBeUndefined();
       })
     );
   });
 
-  test('debug.enabled false is off whatever else the object sets', () => {
-    fc.assert(
+  test('debug.enabled false is off whatever else the object sets', async () => {
+    await fc.assert(
       fc.property(fc.anything(), fc.anything(), (bodies, path) => {
         expect(pluginOptions({ debug: { bodies, enabled: false, path } }).debug).toBeUndefined();
       })
     );
   });
 
-  test('debug.bodies is true only for literal true', () => {
+  test('debug.bodies is true only for literal true', async () => {
     const bodies = fc.oneof(
       fc.constantFrom(true, 'true', 1, {}, []),
       fc.boolean(),
       fc.string(),
       fc.anything()
     );
-    fc.assert(
+    await fc.assert(
       fc.property(bodies, (value) => {
         const parsed = pluginOptions({ debug: { bodies: value, path: '/tmp/t.jsonl' } });
         expect(parsed.debug?.bodies).toBe(value === true);

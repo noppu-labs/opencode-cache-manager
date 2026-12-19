@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import {
   avoidedUnits,
@@ -21,8 +21,8 @@ function expectNonNegativeFinite(value: number): void {
 }
 
 describe('savings math properties', () => {
-  test('every pricing function returns a finite number >= 0', () => {
-    fc.assert(
+  test('every pricing function returns a finite number >= 0', async () => {
+    await fc.assert(
       fc.property(cacheUsage, ttl, modelPrice, tokens, (usage, t, price, count) => {
         expectNonNegativeFinite(pingUnits(usage, t));
         expectNonNegativeFinite(pingUsd(usage, t, price));
@@ -34,8 +34,8 @@ describe('savings math properties', () => {
     );
   });
 
-  test('priced readout nets avoided against ping cost', () => {
-    fc.assert(
+  test('priced readout nets avoided against ping cost', async () => {
+    await fc.assert(
       fc.property(ledgerTotals, (totals) => {
         const clean = { ...totals, pings: Math.max(1, totals.pings), unpricedEvents: 0 };
         expect(toReadout(clean, null).netUsd).toBe(clean.avoidedUsd - clean.pingUsd);
@@ -43,8 +43,8 @@ describe('savings math properties', () => {
     );
   });
 
-  test('any unpriced event hides the dollar figures', () => {
-    fc.assert(
+  test('any unpriced event hides the dollar figures', async () => {
+    await fc.assert(
       fc.property(ledgerTotals, fc.integer({ max: 5, min: 1 }), (totals, unpriced) => {
         const readout = toReadout({ ...totals, unpricedEvents: unpriced }, 1);
         expect(readout.netUsd).toBeNull();
@@ -53,8 +53,8 @@ describe('savings math properties', () => {
     );
   });
 
-  test('return ratio is null or finite and non-negative', () => {
-    fc.assert(
+  test('return ratio is null or finite and non-negative', async () => {
+    await fc.assert(
       fc.property(ledgerTotals, (totals) => {
         const ratio = toReadout(totals, null).returnRatio;
         if (ratio !== null) {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { SocketTurns } from '../../src/services/socket-turns.ts';
 import { responsesBody } from '../helpers/arbitraries.ts';
@@ -14,8 +14,8 @@ const turn = fc.record({
 });
 
 describe('SocketTurns properties', () => {
-  test('the record holds every input and output item, with at most one breakpoint', () => {
-    fc.assert(
+  test('the record holds every input and output item, with at most one breakpoint', async () => {
+    await fc.assert(
       fc.property(fc.array(turn, { maxLength: 6, minLength: 1 }), (sequence) => {
         const turns = new SocketTurns();
         let expected = 0;

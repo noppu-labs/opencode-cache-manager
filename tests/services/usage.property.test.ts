@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { ANTHROPIC_PARSERS } from '../../src/services/usage.ts';
 import { numberish, sseText } from '../helpers/arbitraries.ts';
@@ -55,24 +55,24 @@ const wireUsage = (c: Counts): Record<string, unknown> => ({
 });
 
 describe('ANTHROPIC_PARSERS properties', () => {
-  test('fromJson never throws and reports only finite usage', () => {
-    fc.assert(
+  test('fromJson never throws and reports only finite usage', async () => {
+    await fc.assert(
       fc.property(fc.oneof(fc.jsonValue(), fc.record({ usage: junkUsage })), (body) => {
         expectFiniteUsage(ANTHROPIC_PARSERS.fromJson(body).usage);
       })
     );
   });
 
-  test('fromSse never throws and reports only finite usage', () => {
-    fc.assert(
+  test('fromSse never throws and reports only finite usage', async () => {
+    await fc.assert(
       fc.property(fc.oneof(fc.string(), sseText(event)), (text) => {
         expectFiniteUsage(ANTHROPIC_PARSERS.fromSse(text).usage);
       })
     );
   });
 
-  test('fromJson reads back a full usage block', () => {
-    fc.assert(
+  test('fromJson reads back a full usage block', async () => {
+    await fc.assert(
       fc.property(counts, (c) => {
         expect(ANTHROPIC_PARSERS.fromJson({ usage: wireUsage(c) }).usage).toEqual({
           cacheReadTokens: c.read,
@@ -86,8 +86,8 @@ describe('ANTHROPIC_PARSERS properties', () => {
     );
   });
 
-  test('fromSse lets message_delta override the fields it reports', () => {
-    fc.assert(
+  test('fromSse lets message_delta override the fields it reports', async () => {
+    await fc.assert(
       fc.property(
         counts,
         fc.record(

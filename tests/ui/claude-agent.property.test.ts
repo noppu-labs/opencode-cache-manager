@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { claudeAgentSidebar } from '../../src/ui/claude-agent.ts';
 
@@ -14,8 +14,8 @@ const response = fc.record({
 const message = fc.oneof(response, fc.constant({ type: 'user' }), fc.constant({ type: 'idle' }));
 
 describe('claudeAgentSidebar properties', () => {
-  test('a readout is never empty and never reads more than its prompt', () => {
-    fc.assert(
+  test('a readout is never empty and never reads more than its prompt', async () => {
+    await fc.assert(
       fc.property(fc.array(message), (messages) => {
         const cache = claudeAgentSidebar({ model: AGENT }, messages)?.cache ?? null;
         if (cache === null) return;

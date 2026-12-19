@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import {
   BETA_HEADER,
@@ -27,16 +27,16 @@ import { makeRequest, transformOpts } from '../helpers/fixtures.ts';
 import { ephemeralBlocks, expectedTtl, oneHourFirst, withoutTtls } from '../helpers/properties.ts';
 
 describe('rewriteAnthropicCacheTtl properties', () => {
-  test('never throws on any JSON object body', () => {
-    fc.assert(
+  test('never throws on any JSON object body', async () => {
+    await fc.assert(
       fc.property(fc.oneof(messagesBody, looseBody), mode, (input, m) => {
         expect(() => rewriteAnthropicCacheTtl(structuredClone(input), m)).not.toThrow();
       })
     );
   });
 
-  test("gives every ephemeral breakpoint its mode's TTL", () => {
-    fc.assert(
+  test("gives every ephemeral breakpoint its mode's TTL", async () => {
+    await fc.assert(
       fc.property(messagesBody, mode, (input, m) => {
         const body = structuredClone(input);
         rewriteAnthropicCacheTtl(body, m);
@@ -47,8 +47,8 @@ describe('rewriteAnthropicCacheTtl properties', () => {
     );
   });
 
-  test('never leaves a 1h breakpoint after a 5m one', () => {
-    fc.assert(
+  test('never leaves a 1h breakpoint after a 5m one', async () => {
+    await fc.assert(
       fc.property(messagesBody, mode, (input, m) => {
         const body = structuredClone(input);
         rewriteAnthropicCacheTtl(body, m);
@@ -57,8 +57,8 @@ describe('rewriteAnthropicCacheTtl properties', () => {
     );
   });
 
-  test('changes nothing but cache_control.ttl', () => {
-    fc.assert(
+  test('changes nothing but cache_control.ttl', async () => {
+    await fc.assert(
       fc.property(fc.oneof(messagesBody, looseBody), mode, (input, m) => {
         const body = structuredClone(input);
         rewriteAnthropicCacheTtl(body, m);
@@ -67,8 +67,8 @@ describe('rewriteAnthropicCacheTtl properties', () => {
     );
   });
 
-  test('is idempotent', () => {
-    fc.assert(
+  test('is idempotent', async () => {
+    await fc.assert(
       fc.property(fc.oneof(messagesBody, looseBody), mode, (input, m) => {
         const body = structuredClone(input);
         rewriteAnthropicCacheTtl(body, m);
@@ -83,40 +83,34 @@ describe('rewriteAnthropicCacheTtl properties', () => {
 describe('transformHttpRequest header properties', () => {
   test('anthropic profile: strips x-cache-ttl and merges the beta flag for 1h and hybrid', async () => {
     await fc.assert(
-      fc.asyncProperty(
-        messagesBody,
-        mode,
-        betaHeader,
-        sentinel,
-        async (body, fallback, beta, ttl) => {
-          const headers: Record<string, string> = {};
-          if (beta !== undefined) headers[BETA_HEADER] = beta;
-          if (ttl !== undefined) headers[SENTINEL_HEADER] = ttl;
-          const request = makeRequest(JSON.stringify(body), headers);
-          const requested = (ttl ?? '').trim().toLowerCase();
-          const active = isCacheTtlMode(requested) ? requested : fallback;
-          const before = request.headers.get(BETA_HEADER);
+      fc.property(messagesBody, mode, betaHeader, sentinel, async (body, fallback, beta, ttl) => {
+        const headers: Record<string, string> = {};
+        if (beta !== undefined) headers[BETA_HEADER] = beta;
+        if (ttl !== undefined) headers[SENTINEL_HEADER] = ttl;
+        const request = makeRequest(JSON.stringify(body), headers);
+        const requested = (ttl ?? '').trim().toLowerCase();
+        const active = isCacheTtlMode(requested) ? requested : fallback;
+        const before = request.headers.get(BETA_HEADER);
 
-          const out = await transformHttpRequest(request, fallback, transformOpts());
+        const out = await transformHttpRequest(request, fallback, transformOpts());
 
-          expect(out.headers.has(SENTINEL_HEADER)).toBe(false);
-          if (active === '5m') {
-            expect(out.headers.get(BETA_HEADER)).toBe(before);
-            return;
-          }
-          const tokens = betaTokens(before);
-          const expected = tokens.includes(EXTENDED_CACHE_BETA)
-            ? tokens
-            : [...tokens, EXTENDED_CACHE_BETA];
-          expect(betaTokens(out.headers.get(BETA_HEADER))).toEqual(expected);
+        expect(out.headers.has(SENTINEL_HEADER)).toBe(false);
+        if (active === '5m') {
+          expect(out.headers.get(BETA_HEADER)).toBe(before);
+          return;
         }
-      )
+        const tokens = betaTokens(before);
+        const expected = tokens.includes(EXTENDED_CACHE_BETA)
+          ? tokens
+          : [...tokens, EXTENDED_CACHE_BETA];
+        expect(betaTokens(out.headers.get(BETA_HEADER))).toEqual(expected);
+      })
     );
   });
 
   test('openai profile: never adds or changes anthropic-beta', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.oneof(messagesBody, responsesBody),
         mode,
         betaHeader,

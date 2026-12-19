@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { RESPONSES_PARSERS } from '../../src/services/usage-responses.ts';
 import { sseText, tokenish } from '../helpers/arbitraries.ts';
@@ -64,8 +64,8 @@ const known = fc
   }));
 
 describe('RESPONSES_PARSERS properties', () => {
-  test('fromJson never throws and reports finite, non-negative input', () => {
-    fc.assert(
+  test('fromJson never throws and reports finite, non-negative input', async () => {
+    await fc.assert(
       fc.property(fc.oneof(fc.jsonValue(), junkResponse), (body) => {
         const { usage } = RESPONSES_PARSERS.fromJson(body);
         expectFiniteUsage(usage);
@@ -74,16 +74,16 @@ describe('RESPONSES_PARSERS properties', () => {
     );
   });
 
-  test('fromSse never throws and reports only finite usage', () => {
-    fc.assert(
+  test('fromSse never throws and reports only finite usage', async () => {
+    await fc.assert(
       fc.property(fc.oneof(fc.string(), sseText(event)), (text) => {
         expectFiniteUsage(RESPONSES_PARSERS.fromSse(text).usage);
       })
     );
   });
 
-  test('reads back known counts from a body and from response.completed', () => {
-    fc.assert(
+  test('reads back known counts from a body and from response.completed', async () => {
+    await fc.assert(
       fc.property(known, ({ expected, response }) => {
         expect(RESPONSES_PARSERS.fromJson(response).usage).toEqual(expected);
         const text = `event: response.completed\ndata: ${JSON.stringify({ response, type: 'response.completed' })}\n\n`;

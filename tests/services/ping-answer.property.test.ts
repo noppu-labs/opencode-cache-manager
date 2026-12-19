@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { PING_PROMPT } from '../../src/constants/keepalive.ts';
 import type { ResponseParsers, Wire } from '../../src/models/cache.ts';
@@ -66,7 +66,7 @@ function endsInPing(body: Record<string, unknown>): boolean {
 describe('answerPing', () => {
   test('answers exactly when the last message is the ping prompt', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.oneof(anyBody, bodyWithPing), wire, reason, async (body, w, why) => {
+      fc.property(fc.oneof(anyBody, bodyWithPing), wire, reason, async (body, w, why) => {
         const answer = await answerPing(makeRequest(JSON.stringify(body)), w, why, 'fallback');
         expect(answer !== undefined).toBe(endsInPing(body));
       })
@@ -77,7 +77,7 @@ describe('answerPing', () => {
 describe('skippedPingResponse', () => {
   test("every wire's stream parses back through that wire's parsers to zero usage, for any model", async () => {
     await fc.assert(
-      fc.asyncProperty(wire, reason, fc.string(), async (w, why, model) => {
+      fc.property(wire, reason, fc.string(), async (w, why, model) => {
         const observed = observeResponseUsage(skippedPingResponse(w, why, model), PARSERS[w]);
         const drained = observed.response.text();
         const [usage, stopReason] = await Promise.all([observed.usage, observed.stopReason]);

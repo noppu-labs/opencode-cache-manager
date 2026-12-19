@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { OPENAI_PARSERS } from '../../src/services/usage-openai.ts';
 import { sseText, tokenish } from '../helpers/arbitraries.ts';
@@ -49,8 +49,8 @@ const known = fc
   }));
 
 describe('OPENAI_PARSERS properties', () => {
-  test('fromJson never throws and reports finite, non-negative input', () => {
-    fc.assert(
+  test('fromJson never throws and reports finite, non-negative input', async () => {
+    await fc.assert(
       fc.property(fc.oneof(fc.jsonValue(), fc.record({ usage: junkUsage })), (body) => {
         const { usage } = OPENAI_PARSERS.fromJson(body);
         expectFiniteUsage(usage);
@@ -59,8 +59,8 @@ describe('OPENAI_PARSERS properties', () => {
     );
   });
 
-  test('fromSse never throws and reports only finite usage', () => {
-    fc.assert(
+  test('fromSse never throws and reports only finite usage', async () => {
+    await fc.assert(
       fc.property(
         fc.oneof(fc.string(), sseText(fc.oneof(fc.jsonValue(), fc.record({ usage: junkUsage })))),
         (text) => {
@@ -70,16 +70,16 @@ describe('OPENAI_PARSERS properties', () => {
     );
   });
 
-  test('fromJson reads back known counts', () => {
-    fc.assert(
+  test('fromJson reads back known counts', async () => {
+    await fc.assert(
       fc.property(known, ({ expected, usage }) => {
         expect(OPENAI_PARSERS.fromJson({ usage }).usage).toEqual(expected);
       })
     );
   });
 
-  test('fromSse takes the last chunk that carries usage', () => {
-    fc.assert(
+  test('fromSse takes the last chunk that carries usage', async () => {
+    await fc.assert(
       fc.property(fc.array(known, { maxLength: 4, minLength: 1 }), (chunks) => {
         const text = chunks
           .map(

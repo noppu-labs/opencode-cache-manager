@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import {
   injectOpenAiBreakpoints,
@@ -17,16 +17,16 @@ import {
 } from '../helpers/properties.ts';
 
 describe('rewriteOpenAiCacheTtl properties', () => {
-  test('never throws on any JSON object body', () => {
-    fc.assert(
+  test('never throws on any JSON object body', async () => {
+    await fc.assert(
       fc.property(fc.oneof(messagesBody, looseBody), mode, (input, m) => {
         expect(() => rewriteOpenAiCacheTtl(structuredClone(input), m)).not.toThrow();
       })
     );
   });
 
-  test("gives every ephemeral breakpoint its mode's TTL", () => {
-    fc.assert(
+  test("gives every ephemeral breakpoint its mode's TTL", async () => {
+    await fc.assert(
       fc.property(messagesBody, mode, (input, m) => {
         const body = structuredClone(input);
         rewriteOpenAiCacheTtl(body, m);
@@ -37,8 +37,8 @@ describe('rewriteOpenAiCacheTtl properties', () => {
     );
   });
 
-  test('never leaves a 1h breakpoint after a 5m one', () => {
-    fc.assert(
+  test('never leaves a 1h breakpoint after a 5m one', async () => {
+    await fc.assert(
       fc.property(messagesBody, mode, (input, m) => {
         const body = structuredClone(input);
         rewriteOpenAiCacheTtl(body, m);
@@ -47,8 +47,8 @@ describe('rewriteOpenAiCacheTtl properties', () => {
     );
   });
 
-  test('changes nothing but cache_control.ttl', () => {
-    fc.assert(
+  test('changes nothing but cache_control.ttl', async () => {
+    await fc.assert(
       fc.property(fc.oneof(messagesBody, looseBody), mode, (input, m) => {
         const body = structuredClone(input);
         rewriteOpenAiCacheTtl(body, m);
@@ -57,8 +57,8 @@ describe('rewriteOpenAiCacheTtl properties', () => {
     );
   });
 
-  test('is idempotent', () => {
-    fc.assert(
+  test('is idempotent', async () => {
+    await fc.assert(
       fc.property(fc.oneof(messagesBody, looseBody), mode, (input, m) => {
         const body = structuredClone(input);
         rewriteOpenAiCacheTtl(body, m);
@@ -71,8 +71,8 @@ describe('rewriteOpenAiCacheTtl properties', () => {
 });
 
 describe('injectOpenAiBreakpoints properties', () => {
-  test('adds at most 3 ephemeral breakpoints to a body that has none', () => {
-    fc.assert(
+  test('adds at most 3 ephemeral breakpoints to a body that has none', async () => {
+    await fc.assert(
       fc.property(fc.oneof(messagesBody, looseBody), (input) => {
         const body = withoutKey(input, 'cache_control') as Record<string, unknown>;
         injectOpenAiBreakpoints(body);
