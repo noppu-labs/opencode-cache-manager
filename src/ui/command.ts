@@ -38,7 +38,10 @@ function createCommandRunner({ rpc, toast, currentSessionID, openPicker }: Comma
 
   const runTyped = async (input: string): Promise<void> => {
     const action = parseCommandArg(input);
-    if (action.type === 'toggle') return openPicker();
+    if (action.type === 'toggle') {
+      await openPicker();
+      return;
+    }
     if (action.type === 'invalid') {
       toast(USAGE, 'warning');
       return;

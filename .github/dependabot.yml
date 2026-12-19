@@ -8,17 +8,19 @@ updates:
       prefix: chore
       include: scope
     groups:
-      # @opencode/theme pins @opentui/core to an exact version. Bumping one without the other installs two copies and fails the type-aware lint.
-      opencode-host:
-        patterns:
-          - '@opencode/*'
-          - '@opentui/*'
       dev-dependencies:
         dependency-type: development
         update-types:
           - minor
           - patch
     ignore:
+      # The host packages are bumped by hand, as one set, when a release moves to a new OpenCode.
+      # @opencode/plugin pins @opencode/theme, and @opencode/theme and @opentui/solid pin @opentui/core,
+      # all to exact versions. Dependabot takes each package's latest, which can be ahead of those pins:
+      # two copies of @opentui/core get installed and the type-aware lint fails on RGBA (#79).
+      # tests/host-packages.test.ts checks that a hand bump kept the pins in line.
+      - dependency-name: '@opencode/*'
+      - dependency-name: '@opentui/*'
       # @opentui/solid still requires solid-js 1.x (#60).
       - dependency-name: solid-js
         update-types:
