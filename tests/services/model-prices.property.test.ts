@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { selectTier, toCatalogModels, type CatalogCost } from '../../src/services/model-prices.ts';
 
@@ -21,8 +21,8 @@ const anyCost: fc.Arbitrary<CatalogCost> = fc.oneof(
 );
 
 describe('toCatalogModels properties', () => {
-  test('never throws and only returns entries with string ids', () => {
-    fc.assert(
+  test('never throws and only returns entries with string ids', async () => {
+    await fc.assert(
       fc.property(fc.jsonValue(), (data) => {
         for (const entry of toCatalogModels(data)) {
           expect(typeof entry.id).toBe('string');
@@ -34,8 +34,8 @@ describe('toCatalogModels properties', () => {
 });
 
 describe('selectTier properties', () => {
-  test('returns a member of its input, or undefined for no input', () => {
-    fc.assert(
+  test('returns a member of its input, or undefined for no input', async () => {
+    await fc.assert(
       fc.property(fc.array(anyCost), fc.nat({ max: 2_000_000 }), (costs, tokens) => {
         const picked = selectTier(costs, tokens);
         if (picked === undefined) {
@@ -47,8 +47,8 @@ describe('selectTier properties', () => {
     );
   });
 
-  test('the selected tier size never shrinks as the context grows', () => {
-    fc.assert(
+  test('the selected tier size never shrinks as the context grows', async () => {
+    await fc.assert(
       fc.property(
         fc.array(tieredCost, { minLength: 1 }),
         fc.nat({ max: 2_000_000 }),

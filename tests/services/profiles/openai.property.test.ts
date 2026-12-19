@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import type { RequestKind } from '../../../src/models/keepalive.ts';
 import type { RewriteContext } from '../../../src/models/profile.ts';
@@ -136,8 +136,8 @@ const expectReturnMatchesChange = (input: Rec, ctx: RewriteContext): void => {
 };
 
 describe('openai profile rewrite properties', () => {
-  test('never throws on any JSON object body, wire, mode or kind', () => {
-    fc.assert(
+  test('never throws on any JSON object body, wire, mode or kind', async () => {
+    await fc.assert(
       fc.property(
         anyBody,
         fc.record({ inject: fc.boolean(), isPing: fc.boolean(), kind, mode, wire }),
@@ -148,8 +148,8 @@ describe('openai profile rewrite properties', () => {
     );
   });
 
-  test('leaves pings and non-OpenAI wires untouched', () => {
-    fc.assert(
+  test('leaves pings and non-OpenAI wires untouched', async () => {
+    await fc.assert(
       fc.property(
         anyBody,
         fc
@@ -164,8 +164,8 @@ describe('openai profile rewrite properties', () => {
     );
   });
 
-  test('primary and compaction: never add prompt_cache_options, end with at most one 12h breakpoint', () => {
-    fc.assert(
+  test('primary and compaction: never add prompt_cache_options, end with at most one 12h breakpoint', async () => {
+    await fc.assert(
       fc.property(
         request(fc.constantFrom<RequestKind>('primary', 'compaction')),
         ({ body: input, ctx }) => {
@@ -184,8 +184,8 @@ describe('openai profile rewrite properties', () => {
     );
   });
 
-  test('title and generate: explicit mode and no breakpoint', () => {
-    fc.assert(
+  test('title and generate: explicit mode and no breakpoint', async () => {
+    await fc.assert(
       fc.property(
         request(fc.constantFrom<RequestKind>('title', 'generate')),
         ({ body: input, ctx }) => {
@@ -198,8 +198,8 @@ describe('openai profile rewrite properties', () => {
     );
   });
 
-  test('changes nothing but the breakpoint, the explicit option and the target string-to-part conversion', () => {
-    fc.assert(
+  test('changes nothing but the breakpoint, the explicit option and the target string-to-part conversion', async () => {
+    await fc.assert(
       fc.property(request(kind), ({ body: input, ctx }) => {
         const body = structuredClone(input);
         openaiProfile.rewrite(body, ctx);
@@ -232,8 +232,8 @@ describe('openai profile rewrite properties', () => {
     );
   });
 
-  test('is idempotent', () => {
-    fc.assert(
+  test('is idempotent', async () => {
+    await fc.assert(
       fc.property(request(kind), ({ body: input, ctx }) => {
         const body = structuredClone(input);
         openaiProfile.rewrite(body, ctx);
@@ -244,8 +244,8 @@ describe('openai profile rewrite properties', () => {
     );
   });
 
-  test('1h and hybrid on primary and compaction: one 12h breakpoint on the expected target, or none', () => {
-    fc.assert(
+  test('1h and hybrid on primary and compaction: one 12h breakpoint on the expected target, or none', async () => {
+    await fc.assert(
       fc.property(
         request(fc.constantFrom<RequestKind>('primary', 'compaction')).filter(
           ({ ctx }) => ctx.mode !== '5m'
@@ -269,8 +269,8 @@ describe('openai profile rewrite properties', () => {
     );
   });
 
-  test('returns true exactly when the body changed, on any JSON object body', () => {
-    fc.assert(
+  test('returns true exactly when the body changed, on any JSON object body', async () => {
+    await fc.assert(
       fc.property(
         anyBody,
         fc.record({ inject: fc.boolean(), isPing: fc.boolean(), kind, mode, wire }),
@@ -281,16 +281,16 @@ describe('openai profile rewrite properties', () => {
     );
   });
 
-  test('returns true exactly when the body changed, on bodies shaped for their wire', () => {
-    fc.assert(
+  test('returns true exactly when the body changed, on bodies shaped for their wire', async () => {
+    await fc.assert(
       fc.property(request(kind), ({ body, ctx }) => {
         expectReturnMatchesChange(body, ctx);
       })
     );
   });
 
-  test('a second rewrite of a non-ping OpenAI request reports no change', () => {
-    fc.assert(
+  test('a second rewrite of a non-ping OpenAI request reports no change', async () => {
+    await fc.assert(
       fc.property(request(kind), ({ body: input, ctx }) => {
         const body = structuredClone(input);
         openaiProfile.rewrite(body, ctx);
@@ -301,8 +301,8 @@ describe('openai profile rewrite properties', () => {
     );
   });
 
-  test('injecting into a body without breakpoints reports a change', () => {
-    fc.assert(
+  test('injecting into a body without breakpoints reports a change', async () => {
+    await fc.assert(
       fc.property(
         request(fc.constantFrom<RequestKind>('primary', 'compaction'))
           .map(({ body, ctx }) => ({

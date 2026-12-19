@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { rewriteSocketFrame } from '../../src/services/socket-frame.ts';
 import { isRecord } from '../../src/utils/is-record.ts';
@@ -19,16 +19,16 @@ const frame: fc.Arbitrary<Rec> = fc
   }));
 
 describe('rewriteSocketFrame properties', () => {
-  test('never throws', () => {
-    fc.assert(
+  test('never throws', async () => {
+    await fc.assert(
       fc.property(frame, mode, (input, m) => {
         expect(() => rewriteSocketFrame(structuredClone(input), m)).not.toThrow();
       })
     );
   });
 
-  test('never adds prompt_cache_options', () => {
-    fc.assert(
+  test('never adds prompt_cache_options', async () => {
+    await fc.assert(
       fc.property(frame, mode, (input, m) => {
         const body = structuredClone(input);
         rewriteSocketFrame(body, m);
@@ -38,8 +38,8 @@ describe('rewriteSocketFrame properties', () => {
     );
   });
 
-  test('ends with at most one 12h breakpoint, unless the frame is left alone', () => {
-    fc.assert(
+  test('ends with at most one 12h breakpoint, unless the frame is left alone', async () => {
+    await fc.assert(
       fc.property(frame, mode, (input, m) => {
         const body = structuredClone(input);
         rewriteSocketFrame(body, m);
@@ -59,8 +59,8 @@ describe('rewriteSocketFrame properties', () => {
     );
   });
 
-  test('leaves a hybrid continuation frame unchanged', () => {
-    fc.assert(
+  test('leaves a hybrid continuation frame unchanged', async () => {
+    await fc.assert(
       fc.property(frame, (input) => {
         fc.pre(typeof input.previous_response_id === 'string');
         const body = structuredClone(input);

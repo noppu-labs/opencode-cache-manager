@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import type { KeepaliveRecord } from '../../src/models/keepalive.ts';
 import { KEEPALIVE_KEY_PREFIX, KeepaliveStore } from '../../src/services/keepalive-store.ts';
@@ -52,7 +52,7 @@ const validRecord: fc.Arbitrary<KeepaliveRecord> = fc.record({
 describe('KeepaliveStore properties', () => {
   test('whatever is in storage, restoring never rejects and hands back only what it validated', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.dictionary(fc.string(), fc.jsonValue()), async (stored) => {
+      fc.property(fc.dictionary(fc.string(), fc.jsonValue()), async (stored) => {
         const seed = Object.entries(stored).map(([key, value]): [string, unknown] => [
           `${KEEPALIVE_KEY_PREFIX}${key}`,
           value,
@@ -69,7 +69,7 @@ describe('KeepaliveStore properties', () => {
 
   test('a valid record comes back exactly as it was saved', async () => {
     await fc.assert(
-      fc.asyncProperty(validRecord, async (record) => {
+      fc.property(validRecord, async (record) => {
         const kv = storage();
         new KeepaliveStore(kv, owner).save('s1', record);
         for (let i = 0; i < 3; i++) await Promise.resolve();
@@ -83,7 +83,7 @@ describe('KeepaliveStore properties', () => {
 
   test('corrupting any one field of a stored record never restores the corrupt value', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         validRecord,
         fc.constantFrom<keyof KeepaliveRecord>(
           'lastRequestAt',

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { parseCacheProfiles } from '../../src/config/model-patterns.ts';
 import { isCacheProfileId } from '../../src/models/cache.ts';
@@ -20,8 +20,8 @@ const patternKey = fc.oneof(
 const ref = fc.record({ id: binary, providerID: binary });
 
 describe('parseCacheProfiles properties', () => {
-  test('never throws on any value, and returns only known profiles', () => {
-    fc.assert(
+  test('never throws on any value, and returns only known profiles', async () => {
+    await fc.assert(
       fc.property(fc.anything(), (value) => {
         for (const pattern of parseCacheProfiles(value)) {
           expect(isCacheProfileId(pattern.profile)).toBe(true);
@@ -30,8 +30,8 @@ describe('parseCacheProfiles properties', () => {
     );
   });
 
-  test('drops entries it cannot compile, and the rest match without throwing', () => {
-    fc.assert(
+  test('drops entries it cannot compile, and the rest match without throwing', async () => {
+    await fc.assert(
       fc.property(
         fc.dictionary(patternKey, profile, { noNullPrototype: true }),
         ref,
@@ -46,8 +46,8 @@ describe('parseCacheProfiles properties', () => {
 
   // Printable ASCII here: with binary strings a lone surrogate in the pattern can pair with one in
   // The ID, and the `u`-flag match then (correctly) sees a different code point.
-  test('a plain pattern matches any model ID that contains it', () => {
-    fc.assert(
+  test('a plain pattern matches any model ID that contains it', async () => {
+    await fc.assert(
       fc.property(
         fc.string().filter((source) => source !== '' && !source.startsWith('/')),
         fc.string(),

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { SENTINEL_HEADER } from '../../src/constants/anthropic.ts';
 import { createWsHandshakeHook } from '../../src/middleware/ws-handshake.ts';
@@ -17,7 +17,7 @@ describe('createWsHandshakeHook properties', () => {
       turns: new SocketTurns(),
     });
     await fc.assert(
-      fc.asyncProperty(handshakeHeaders, async (input) => {
+      fc.property(handshakeHeaders, async (input) => {
         const evt = {
           headers: { ...input },
           kind: 'primary' as const,

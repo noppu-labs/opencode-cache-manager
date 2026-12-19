@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { EXTENDED_CACHE_BETA, SENTINEL_HEADER } from '../../src/constants/anthropic.ts';
 import type { CacheTtlMode, CacheUsage, Ttl, Wire } from '../../src/models/cache.ts';

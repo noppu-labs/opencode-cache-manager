@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import type { CacheUsage, Ttl } from '../../src/models/cache.ts';
 import type { ModelPrice } from '../../src/models/savings.ts';
@@ -34,7 +34,7 @@ const fire = (ledger: SavingsLedger, e: Ev): Promise<void> =>
 describe('SavingsLedger properties', () => {
   test('totals equal the savings-math sums over the same events', async () => {
     await fc.assert(
-      fc.asyncProperty(modelPrice, fc.array(event, { maxLength: 12 }), async (price, events) => {
+      fc.property(modelPrice, fc.array(event, { maxLength: 12 }), async (price, events) => {
         const store = new LedgerStore(memoryKv().kv);
         const ledger = new SavingsLedger({
           onChange: () => {},
@@ -73,7 +73,7 @@ describe('SavingsLedger properties', () => {
 
   test('a session with any unpriced event never yields a dollar readout', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         modelPrice,
         fc.array(fc.tuple(event, fc.boolean()), { maxLength: 10 }),
         async (price, steps) => {
@@ -96,7 +96,7 @@ describe('SavingsLedger properties', () => {
 
   test('no totals counter ever decreases', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         modelPrice,
         fc.array(fc.tuple(event, fc.boolean()), { maxLength: 10 }),
         async (price, steps) => {
@@ -119,7 +119,7 @@ describe('SavingsLedger properties', () => {
 
   test('concurrent events give the same totals as sequential ones', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         modelPrice,
         fc.array(fc.tuple(event, fc.boolean()), { maxLength: 10 }),
         async (price, steps) => {

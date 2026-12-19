@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { MAX_PINGS_LIMIT, sanitizePatch } from '../../src/config/settings.ts';
 import { parseCommandArg } from '../../src/controllers/command-args.ts';
@@ -25,8 +25,8 @@ const raw = fc.oneof(
 );
 
 describe('parseCommandArg properties', () => {
-  test('never throws, and every set action carries a valid patch', () => {
-    fc.assert(
+  test('never throws, and every set action carries a valid patch', async () => {
+    await fc.assert(
       fc.property(raw, (value) => {
         const action = parseCommandArg(value);
         expect(ACTIONS.has(action.type)).toBe(true);
@@ -35,8 +35,8 @@ describe('parseCommandArg properties', () => {
     );
   });
 
-  test('accepts modes in any case with surrounding whitespace', () => {
-    fc.assert(
+  test('accepts modes in any case with surrounding whitespace', async () => {
+    await fc.assert(
       fc.property(mode, fc.boolean(), fc.constantFrom('', ' ', '\t', '  '), (m, upper, pad) => {
         const text = `${pad}${upper ? m.toUpperCase() : m}${pad}`;
         expect(parseCommandArg(text)).toEqual({ patch: { mode: m }, type: 'set' });
@@ -44,8 +44,8 @@ describe('parseCommandArg properties', () => {
     );
   });
 
-  test('pings accepts 0 to the limit and rejects anything above', () => {
-    fc.assert(
+  test('pings accepts 0 to the limit and rejects anything above', async () => {
+    await fc.assert(
       fc.property(fc.integer({ max: MAX_PINGS_LIMIT * 10, min: 0 }), (count) => {
         expect(parseCommandArg(`pings ${count}`)).toEqual(
           count <= MAX_PINGS_LIMIT
@@ -56,8 +56,8 @@ describe('parseCommandArg properties', () => {
     );
   });
 
-  test('min reads a count with an optional k suffix', () => {
-    fc.assert(
+  test('min reads a count with an optional k suffix', async () => {
+    await fc.assert(
       fc.property(fc.nat({ max: 10_000_000 }), fc.boolean(), (count, thousands) => {
         expect(parseCommandArg(`min ${count}${thousands ? 'k' : ''}`)).toEqual({
           patch: { minContextTokens: count * (thousands ? 1000 : 1) },
@@ -67,9 +67,9 @@ describe('parseCommandArg properties', () => {
     );
   });
 
-  test('min with any digit string gives a valid patch or invalid', () => {
+  test('min with any digit string gives a valid patch or invalid', async () => {
     // Long digit strings reach Number's limits (precision, then Infinity past ~309 digits).
-    fc.assert(
+    await fc.assert(
       fc.property(digitString, (count) => {
         const action = parseCommandArg(`min ${count}`);
         if (action.type === 'set') expect(sanitizePatch(action.patch)).toEqual(action.patch);
