@@ -135,9 +135,11 @@ faq:
       you'd pay for every ping twice.
   - q: What about OpenCode's `cache.ttl` setting?
     a: >-
-      Leave it unset. On Claude the plugin rewrites every breakpoint to the session's mode, so a
-      `cache.ttl` of `1h` becomes 5m under the default `5m` mode. Pick the TTL with `/cache-manager`,
-      the `defaultMode` option or an `x-cache-ttl` header on a model variant.
+      On Claude the plugin rewrites every breakpoint to the session's mode, so a `cache.ttl` of `1h`
+      becomes 5m under the default `5m` mode. Either leave it unset and pick the TTL with
+      `/cache-manager`, the `defaultMode` option or an `x-cache-ttl` header on a model variant, or set
+      `respectOpenCodeTtl: true` to keep it in place of `defaultMode` and the global mode (a session's
+      own mode and `x-cache-ttl` still win).
   - q: Why does OpenCode's sidebar show a different cached percentage?
     a: >-
       Since 2.6.0 OpenCode's Context section shows its own `% cached` line. It reads the same usage

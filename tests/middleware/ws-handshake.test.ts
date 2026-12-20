@@ -10,6 +10,7 @@ const URL = 'wss://api.openai.com/v1/responses';
 const OPTIONS: PluginOptions = {
   cacheProfiles: [],
   modelsDevPrices: false,
+  respectOpenCodeTtl: false,
   openaiCompatible: true,
 };
 

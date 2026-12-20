@@ -29,6 +29,7 @@ function harness(
   const options: PluginOptions = {
     openaiCompatible: true,
     modelsDevPrices: false,
+    respectOpenCodeTtl: false,
     cacheProfiles: [],
     ...config.options,
   };
@@ -247,7 +248,12 @@ describe('createRequestHook TTL rewrite', () => {
         requestSent: () => {},
       } as unknown as KeepaliveEngine,
       pings: new PingTracker(),
-      options: { openaiCompatible: true, modelsDevPrices: false, cacheProfiles: [] },
+      options: {
+        openaiCompatible: true,
+        modelsDevPrices: false,
+        respectOpenCodeTtl: false,
+        cacheProfiles: [],
+      },
       profiles: { get: () => undefined },
       primaryMessages: new Map(),
     });
@@ -1350,6 +1356,7 @@ describe('createRequestHook with the real keepalive engine', () => {
     const options: PluginOptions = {
       openaiCompatible: true,
       modelsDevPrices: false,
+      respectOpenCodeTtl: false,
       cacheProfiles: [],
     };
     const hook = createRequestHook({
@@ -1784,5 +1791,225 @@ describe('debug log', () => {
 
     expect(existsSync(trace.path)).toBe(false);
     expect(off).toEqual(on);
+  });
+});
+
+describe('createRequestHook with respectOpenCodeTtl', () => {
+  const trace = useDebugTrace();
+  const on = { options: { respectOpenCodeTtl: true } };
+  const modeSourceOf = () =>
+    trace.events().find((event) => event.ev === 'request.hook')?.modeSource;
+  const withTtl = (value: Record<string, unknown>, ttl: string) => {
+    for (const cc of collectCacheControls(value)) cc.ttl = ttl;
+    return value;
+  };
+  const ttlsOf = async (request: Request) =>
+    collectCacheControls(await parsedBodyOf(request)).map((cc) => cc.ttl);
+  const CHAT_URL = 'https://omni.example/v1/chat/completions';
+  const chatBody = (extra: Record<string, unknown> = {}) => ({
+    model: 'claude-opus-5-5',
+    tools: [{ type: 'function', function: { name: 'tool_a' } }],
+    messages: [
+      { role: 'system', content: 'You are helpful.' },
+      { role: 'user', content: 'hello' },
+      { role: 'assistant', content: 'hi' },
+      { role: 'user', content: 'again' },
+    ],
+    ...extra,
+  });
+  const chatRequest = (value: Record<string, unknown>) =>
+    new Request(CHAT_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(value),
+    });
+  const claude = { providerID: 'omniroute', modelID: 'auto/claude-opus-5-5' };
+
+  test('off by default: a 1h ttl from OpenCode is stripped in 5m mode', async () => {
+    const h = harness();
+    const evt = await h.dispatch(body(withTtl(sampleBody(), '1h')));
+    for (const cc of collectCacheControls(await parsedBodyOf(evt.request))) {
+      expect('ttl' in cc).toBe(false);
+    }
+    expect(evt.request.headers.get('anthropic-beta')).toBeNull();
+  });
+
+  test('on: a 1h ttl from OpenCode is kept and gets the beta header', async () => {
+    const h = harness(on);
+    const evt = await h.dispatch(body(withTtl(sampleBody(), '1h')));
+    const ttls = await ttlsOf(evt.request);
+    expect(ttls.length).toBeGreaterThan(0);
+    expect(ttls.every((ttl) => ttl === '1h')).toBe(true);
+    expect(evt.request.headers.get('anthropic-beta')).toBe(EXTENDED_CACHE_BETA);
+    expect(h.sent[0]?.info.requestedTtl).toBe('1h');
+  });
+
+  test('modeSource is opencode when the ttl from OpenCode is used', async () => {
+    await harness(on).dispatch(body(withTtl(sampleBody(), '1h')));
+    expect(modeSourceOf()).toBe('opencode');
+  });
+
+  test('modeSource is plugin when the option is off', async () => {
+    await harness().dispatch(body(withTtl(sampleBody(), '1h')));
+    expect(modeSourceOf()).toBe('plugin');
+  });
+
+  test('modeSource is header when a valid x-cache-ttl header decides', async () => {
+    const request = makeRequest(JSON.stringify(withTtl(sampleBody(), '1h')), {
+      [SENTINEL_HEADER]: '5m',
+    });
+    await harness(on).dispatch(request);
+    expect(modeSourceOf()).toBe('header');
+  });
+
+  test('on: OpenCode beats the stored global mode', async () => {
+    const h = harness(on);
+    await h.store.setGlobal({ mode: 'hybrid' });
+    const evt = await h.dispatch(body(withTtl(sampleBody(), '1h')));
+    const ttls = await ttlsOf(evt.request);
+    expect(ttls.every((ttl) => ttl === '1h')).toBe(true);
+    expect(h.sent[0]?.info.split).toBe(false);
+  });
+
+  test('on: a session mode beats OpenCode', async () => {
+    const h = harness(on);
+    await h.store.setSession('ses_a', { mode: '5m' });
+    const evt = await h.dispatch(body(withTtl(sampleBody(), '1h')));
+    for (const cc of collectCacheControls(await parsedBodyOf(evt.request))) {
+      expect('ttl' in cc).toBe(false);
+    }
+  });
+
+  test('on: the x-cache-ttl header beats OpenCode', async () => {
+    const h = harness(on);
+    const request = makeRequest(JSON.stringify(withTtl(sampleBody(), '1h')), {
+      [SENTINEL_HEADER]: '5m',
+    });
+    const evt = await h.dispatch(request);
+    for (const cc of collectCacheControls(await parsedBodyOf(evt.request))) {
+      expect('ttl' in cc).toBe(false);
+    }
+    expect(evt.request.headers.has(SENTINEL_HEADER)).toBe(false);
+  });
+
+  test('on: after resetSession OpenCode applies again', async () => {
+    const h = harness(on);
+    await h.store.setSession('ses_a', { mode: '5m' });
+    const first = await h.dispatch(body(withTtl(sampleBody(), '1h')));
+    expect((await ttlsOf(first.request)).includes('1h')).toBe(false);
+    await h.store.resetSession('ses_a');
+    const second = await h.dispatch(body(withTtl(sampleBody(), '1h')));
+    const ttls = await ttlsOf(second.request);
+    expect(ttls.every((ttl) => ttl === '1h')).toBe(true);
+  });
+
+  test('on: a body with no ttl follows the plugin mode', async () => {
+    const h = harness(on);
+    await h.store.setGlobal({ mode: '1h' });
+    const evt = await h.dispatch(body());
+    const ttls = await ttlsOf(evt.request);
+    expect(ttls.every((ttl) => ttl === '1h')).toBe(true);
+  });
+
+  test('on: a partly-set ttl follows the plugin mode', async () => {
+    const h = harness(on);
+    const value = withTtl(sampleBody(), '1h');
+    delete collectCacheControls(value)[0]?.ttl;
+    const evt = await h.dispatch(body(value));
+    for (const cc of collectCacheControls(await parsedBodyOf(evt.request))) {
+      expect('ttl' in cc).toBe(false);
+    }
+  });
+
+  test('on: an unsupported ttl follows the plugin mode', async () => {
+    const h = harness(on);
+    const evt = await h.dispatch(body(withTtl(sampleBody(), '30m')));
+    for (const cc of collectCacheControls(await parsedBodyOf(evt.request))) {
+      expect('ttl' in cc).toBe(false);
+    }
+  });
+
+  test('on: a ping resolves like its primary', async () => {
+    const h = harness(on);
+    await h.dispatch(body(withTtl(sampleBody(), '1h')));
+    const pingBody = sampleBody();
+    pingBody.messages = [userText('hello'), userText(PING_PROMPT)];
+    withTtl(pingBody, '1h');
+    const ping = await h.duringPing('ses_a', () =>
+      h.dispatch(body(pingBody), { kind: 'generate' })
+    );
+    expect(h.sent.map((entry) => entry.info.requestedTtl)).toEqual(['1h', '1h']);
+    const ttls = await ttlsOf(ping.request);
+    expect(ttls.length).toBeGreaterThan(0);
+    expect(ttls.every((ttl) => ttl === '1h')).toBe(true);
+  });
+
+  test('on: chat-wire Claude without breakpoints is injected at the plugin mode', async () => {
+    const h = harness(on);
+    await h.store.setGlobal({ mode: 'hybrid' });
+    const evt = await h.dispatch(chatRequest(chatBody()), claude);
+    const out = (await parsedBodyOf(evt.request)) as { tools: any[] };
+    expect(collectCacheControls(out)).toHaveLength(3);
+    expect(out.tools[0].cache_control.ttl).toBe('1h');
+    expect(evt.request.headers.get('anthropic-beta')).toBe(EXTENDED_CACHE_BETA);
+    expect(h.sent[0]?.info.split).toBe(true);
+  });
+
+  test('on: chat-wire Claude with 1h breakpoints from OpenCode keeps 1h', async () => {
+    const h = harness(on);
+    const marked = chatBody({
+      messages: [
+        {
+          role: 'system',
+          content: [{ type: 'text', text: 'sys', cache_control: ephemeral({ ttl: '1h' }) }],
+        },
+        { role: 'user', content: 'hello' },
+        {
+          role: 'user',
+          content: [{ type: 'text', text: 'again', cache_control: ephemeral({ ttl: '1h' }) }],
+        },
+      ],
+    });
+    const evt = await h.dispatch(chatRequest(marked), claude);
+    const ttls = await ttlsOf(evt.request);
+    expect(ttls.length).toBeGreaterThan(0);
+    expect(ttls.every((ttl) => ttl === '1h')).toBe(true);
+    expect(h.sent[0]?.info.requestedTtl).toBe('1h');
+  });
+
+  test('on: the openai profile is unaffected', async () => {
+    const gpt = { providerID: 'openrouter', modelID: 'openai/gpt-6-luna' };
+    const gptBody = {
+      model: 'openai/gpt-6-luna',
+      prompt_cache_options: { ttl: '12h' },
+      messages: [
+        {
+          role: 'system',
+          content: [
+            { type: 'text', text: 'You are helpful.', cache_control: ephemeral({ ttl: '1h' }) },
+          ],
+        },
+        { role: 'user', content: 'hello' },
+      ],
+    };
+    const url = 'https://openrouter.ai/api/v1/chat/completions';
+    const make = () =>
+      new Request(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(gptBody),
+      });
+    const off = await harness().dispatch(make(), gpt);
+    const enabled = await harness(on).dispatch(make(), gpt);
+    expect(await parsedBodyOf(enabled.request)).toEqual(await parsedBodyOf(off.request));
+  });
+
+  test('on: an unparseable body goes out as with the option off', async () => {
+    const off = await harness().dispatch(makeRequest('not json'));
+    const evt = await harness(on).dispatch(makeRequest('not json'));
+    expect(await evt.request.text()).toBe(await off.request.text());
+    expect(evt.request.headers.get('anthropic-beta')).toBe(
+      off.request.headers.get('anthropic-beta')
+    );
   });
 });

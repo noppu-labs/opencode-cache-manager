@@ -33,6 +33,49 @@ describe('SettingsStore', () => {
     expect(await store.modeFor('ses_a')).toBe('1h');
   });
 
+  test('hasSessionMode is false for a fresh session', async () => {
+    const { kv } = memoryKv();
+    const store = new SettingsStore(kv, { mode: '1h' });
+    expect(await store.hasSessionMode('ses_a')).toBe(false);
+  });
+
+  test('hasSessionMode is true after setSession with a mode', async () => {
+    const { kv } = memoryKv();
+    const store = new SettingsStore(kv, {});
+    await store.setSession('ses_a', { mode: 'hybrid' });
+    expect(await store.hasSessionMode('ses_a')).toBe(true);
+    expect(await store.hasSessionMode('ses_b')).toBe(false);
+  });
+
+  test('hasSessionMode is false after setSession without a mode', async () => {
+    const { kv } = memoryKv();
+    const store = new SettingsStore(kv, {});
+    await store.setSession('ses_a', { keepalive: false });
+    expect(await store.hasSessionMode('ses_a')).toBe(false);
+  });
+
+  test('hasSessionMode is false after resetSession', async () => {
+    const { kv } = memoryKv();
+    const store = new SettingsStore(kv, {});
+    await store.setSession('ses_a', { mode: '1h' });
+    await store.resetSession('ses_a');
+    expect(await store.hasSessionMode('ses_a')).toBe(false);
+  });
+
+  test('hasSessionMode is false when storage throws', async () => {
+    const { kv } = memoryKv();
+    const store = new SettingsStore(
+      {
+        ...kv,
+        get: async () => {
+          throw new Error('storage down');
+        },
+      },
+      {}
+    );
+    expect(await store.hasSessionMode('ses_a')).toBe(false);
+  });
+
   test('global() layers options over built-in defaults', async () => {
     const { kv } = memoryKv();
     const store = new SettingsStore(kv, { mode: '1h', maxPings: 2 });

@@ -48,6 +48,7 @@ function harness(config: { options?: Partial<PluginOptions> } = {}) {
   const options: PluginOptions = {
     openaiCompatible: true,
     modelsDevPrices: false,
+    respectOpenCodeTtl: false,
     cacheProfiles: [],
     ...config.options,
   };
@@ -442,7 +443,12 @@ describe('createResponseHook on openai-chat', () => {
         },
       } as unknown as KeepaliveEngine,
       pings: new PingTracker(),
-      options: { openaiCompatible: true, modelsDevPrices: false, cacheProfiles: [] },
+      options: {
+        openaiCompatible: true,
+        modelsDevPrices: false,
+        respectOpenCodeTtl: false,
+        cacheProfiles: [],
+      },
       profiles: {
         learnFromResponse: async () => {
           throw new Error('storage down');

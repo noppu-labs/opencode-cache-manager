@@ -3,7 +3,7 @@ import { BETA_HEADER, SENTINEL_HEADER } from '../constants/anthropic.ts';
 import type { CacheTtlMode, ModelRef, Wire } from '../models/cache.ts';
 import type { RequestKind } from '../models/keepalive.ts';
 import type { CacheProfile } from '../models/profile.ts';
-import { resolveActiveMode, transformHttpRequest } from '../services/cache-ttl.ts';
+import { resolveActiveMode, sentinelMode, transformHttpRequest } from '../services/cache-ttl.ts';
 import {
   type Classification,
   classifyRequestWithBody,
@@ -13,6 +13,7 @@ import {
   shouldInject,
 } from '../services/classify.ts';
 import type { KeepaliveEngine, RequestInfo } from '../services/keepalive-engine.ts';
+import { openCodeMode } from '../services/opencode-ttl.ts';
 import { alignPingRequest, keepsMessages, readMessages } from '../services/ping-alignment.ts';
 import { answerPing, carriesPingPrompt } from '../services/ping-answer.ts';
 import type { PingTracker } from '../services/ping-tracker.ts';
@@ -21,6 +22,7 @@ import { profileFor } from '../services/profiles/index.ts';
 import { buildRequestInfo } from '../services/request-info.ts';
 import type { SettingsStore } from '../services/settings-store.ts';
 import { dbg, dbgUrl } from '../utils/debug-log.ts';
+import { isRecord } from '../utils/is-record.ts';
 
 /** The fields of OpenCode's `http.request` hook event this plugin reads or writes. */
 interface HttpRequestEvent {
@@ -106,6 +108,36 @@ async function preparePing(
   }
 }
 
+/** The TTL OpenCode set on a Claude request's breakpoints; undefined when the body is unreadable or has none. */
+async function openCodeTtlOf(request: Request): Promise<CacheTtlMode | undefined> {
+  try {
+    const parsed: unknown = JSON.parse(await request.clone().text());
+    return isRecord(parsed) ? openCodeMode(parsed) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The mode a request is managed in (`source` says what decided it): OpenCode's own `cache.ttl` when the option is on and nothing explicit (the
+ * `x-cache-ttl` header, a session mode) applies to a rewritten Claude request, else the plugin's stored mode.
+ */
+async function resolveMode(
+  { options, store }: Pick<RequestHookDeps, 'options' | 'store'>,
+  request: Request,
+  sessionID: string,
+  eligible: boolean
+): Promise<{ mode: CacheTtlMode; source: 'header' | 'opencode' | 'plugin' }> {
+  if (sentinelMode(request.headers.get(SENTINEL_HEADER)) !== undefined) {
+    return { mode: await store.modeFor(sessionID), source: 'header' };
+  }
+  if (options.respectOpenCodeTtl && eligible && !(await store.hasSessionMode(sessionID))) {
+    const detected = await openCodeTtlOf(request);
+    if (detected !== undefined) return { mode: detected, source: 'opencode' };
+  }
+  return { mode: await store.modeFor(sessionID), source: 'plugin' };
+}
+
 /** What the engine is told of a request that went out; `original` is the request as the host built it. */
 async function sentInfo(
   original: Request,
@@ -160,8 +192,13 @@ function createRequestHook({
     const observed = route.observedWire !== undefined;
 
     const { sessionID } = evt;
-    const mode = await store.modeFor(sessionID);
     const original = evt.request;
+    const { mode, source: modeSource } = await resolveMode(
+      { options, store },
+      original,
+      sessionID,
+      profileId === 'anthropic' && rewrites && !hasSentinel
+    );
     const isPing = observed && pings.isPing(evt.kind, sessionID);
     const keptWarm = observed && profile.pings;
 
@@ -205,6 +242,7 @@ function createRequestHook({
       isPing,
       kind: evt.kind,
       mode,
+      modeSource,
       model: ref.id,
       observed,
       profile: profileId,
