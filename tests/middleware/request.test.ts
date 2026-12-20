@@ -1856,10 +1856,33 @@ describe('createRequestHook with respectOpenCodeTtl', () => {
 
   test('modeSource is header when a valid x-cache-ttl header decides', async () => {
     const request = makeRequest(JSON.stringify(withTtl(sampleBody(), '1h')), {
-      [SENTINEL_HEADER]: '5m',
+      [SENTINEL_HEADER]: 'hybrid',
     });
     await harness(on).dispatch(request);
-    expect(modeSourceOf()).toBe('header');
+    const logged = trace.events().find((event) => event.ev === 'request.hook');
+    expect(logged?.modeSource).toBe('header');
+    expect(logged?.mode).toBe('hybrid');
+  });
+
+  test('on: an invalid x-cache-ttl header leaves the ttl from OpenCode in charge', async () => {
+    const h = harness(on);
+    const request = makeRequest(JSON.stringify(withTtl(sampleBody(), '1h')), {
+      [SENTINEL_HEADER]: '12h',
+    });
+    const evt = await h.dispatch(request);
+    const ttls = await ttlsOf(evt.request);
+    expect(ttls.length).toBeGreaterThan(0);
+    expect(ttls.every((ttl) => ttl === '1h')).toBe(true);
+    expect(modeSourceOf()).toBe('opencode');
+    expect(evt.request.headers.has(SENTINEL_HEADER)).toBe(false);
+  });
+
+  test('on: a Messages-wire model the plugin only observes is left untouched', async () => {
+    const h = harness(on);
+    const modelID = 'deepseek/deepseek-v4.1-flash';
+    const request = body(withTtl({ ...sampleBody(), model: modelID }, '1h'));
+    const evt = await h.dispatch(request, { providerID: 'omniroute', modelID });
+    expect(evt.request).toBe(request);
   });
 
   test('on: OpenCode beats the stored global mode', async () => {

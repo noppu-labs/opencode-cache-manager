@@ -98,7 +98,7 @@ interface PluginOptions {
   openaiCompatible: boolean;
   cacheProfiles: ProfilePattern[];
   modelsDevPrices: boolean;
-  /** Opt-in: OpenCode's own `cache.ttl` replaces the plugin's default mode on Claude. */
+  /** Opt-in: on Claude, OpenCode's own `cache.ttl` stands in for the default and global mode; a session mode or `x-cache-ttl` still wins. */
   respectOpenCodeTtl: boolean;
   debug?: DebugOptions;
 }

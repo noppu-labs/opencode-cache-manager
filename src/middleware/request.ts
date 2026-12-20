@@ -119,8 +119,8 @@ async function openCodeTtlOf(request: Request): Promise<CacheTtlMode | undefined
 }
 
 /**
- * The mode a request is managed in (`source` says what decided it): OpenCode's own `cache.ttl` when the option is on and nothing explicit (the
- * `x-cache-ttl` header, a session mode) applies to a rewritten Claude request, else the plugin's stored mode.
+ * The mode a request is managed in (`source` says what decided it): a valid `x-cache-ttl` header first, then OpenCode's own `cache.ttl` when the
+ * option is on and the session has no mode of its own on a rewritten Claude request, else the plugin's stored mode.
  */
 async function resolveMode(
   { options, store }: Pick<RequestHookDeps, 'options' | 'store'>,
@@ -128,9 +128,8 @@ async function resolveMode(
   sessionID: string,
   eligible: boolean
 ): Promise<{ mode: CacheTtlMode; source: 'header' | 'opencode' | 'plugin' }> {
-  if (sentinelMode(request.headers.get(SENTINEL_HEADER)) !== undefined) {
-    return { mode: await store.modeFor(sessionID), source: 'header' };
-  }
+  const header = sentinelMode(request.headers.get(SENTINEL_HEADER));
+  if (header !== undefined) return { mode: header, source: 'header' };
   if (options.respectOpenCodeTtl && eligible && !(await store.hasSessionMode(sessionID))) {
     const detected = await openCodeTtlOf(request);
     if (detected !== undefined) return { mode: detected, source: 'opencode' };
@@ -197,7 +196,7 @@ function createRequestHook({
       { options, store },
       original,
       sessionID,
-      profileId === 'anthropic' && rewrites && !hasSentinel
+      profileId === 'anthropic' && rewrites
     );
     const isPing = observed && pings.isPing(evt.kind, sessionID);
     const keptWarm = observed && profile.pings;

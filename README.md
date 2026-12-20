@@ -210,7 +210,7 @@ All eligible top-level sessions are kept warm at once, not only the one in view.
 
 > **Don't combine this with OpenCode's built-in `warming: true`.** Both would ping the same session, so you would pay for double the pings. Use one or the other.
 
-> **On Claude, the plugin's mode replaces OpenCode's `cache.ttl` unless `respectOpenCodeTtl` is on.** By default, if you set `cache.ttl` on a provider or model, the plugin still rewrites every breakpoint to the session's mode, so with the default `5m` mode a `cache.ttl: "1h"` ends up as 5m. Either leave `cache.ttl` unset and pick the TTL with `/cache-manager`, the `defaultMode` option or the [`x-cache-ttl` header](#per-model-override), or turn on [`respectOpenCodeTtl`](#settings) to keep `cache.ttl` in place of `defaultMode` and the global mode. That only works where OpenCode marks Claude's breakpoints itself; behind OpenCode's `openai-compatible` provider it sends `cache.ttl` as a request-level option and marks no breakpoints, so the plugin's mode applies.
+> **On Claude, the plugin's mode replaces OpenCode's `cache.ttl` unless `respectOpenCodeTtl` is on.** By default, if you set `cache.ttl` on a provider or model, the plugin still rewrites every breakpoint to the session's mode, so with the default `5m` mode a `cache.ttl: "1h"` ends up as 5m. Either leave `cache.ttl` unset and pick the TTL with `/cache-manager`, the `defaultMode` option or the [`x-cache-ttl` header](#per-model-override), or turn on [`respectOpenCodeTtl`](#settings) to keep `cache.ttl` in place of `defaultMode` and the global mode. That only works where OpenCode marks Claude's breakpoints itself; behind OpenCode's `openai-compatible` provider it sends `cache.ttl` as a request-level option (`prompt_cache_options.ttl`) and marks no breakpoints, so the breakpoints the plugin adds follow its own mode while that request-level TTL is still forwarded to the proxy unchanged.
 
 ## Settings
 
@@ -271,15 +271,16 @@ Entries that are empty, aren't valid regexes or name another profile are ignored
 The effective value of each setting is the first one set, in this order:
 
 1. the session's override (`/cache-manager` typed argument, or the picker's Session section)
-2. the global value stored from the picker's Global section
-3. the plugin option (`defaultMode`, `keepalive.*`, `savings` or `websocket`)
-4. the built-in default
+2. for the TTL mode on Claude, only with `respectOpenCodeTtl`: OpenCode's `cache.ttl`
+3. the global value stored from the picker's Global section
+4. the plugin option (`defaultMode`, `keepalive.*`, `savings` or `websocket`)
+5. the built-in default
 
 A global value stored from the picker overrides the plugin option for the same setting, so changing `defaultMode` in `opencode.jsonc` has no effect once the picker has stored a global value for that setting.
 
 Changes take effect immediately. Turning keepalive off cancels the pending ping, and lowering `pings` to or below the pings already used ends the run. A TTL mode change is picked up by the next request, and a `websocket` change by the next turn of a running session. A global change from the TUI goes to the OpenCode instance of the current session's directory; instances in other directories pick it up on their next reload or restart.
 
-The `x-cache-ttl` model-variant header (see [Per-model override](#per-model-override)) still wins over the session mode for the requests it is on.
+A valid `x-cache-ttl` model-variant header (see [Per-model override](#per-model-override)) still wins over the session mode for the requests it is on. Picking a value in the picker's Session section always stores it on the session, even when it matches the value shown, so the session keeps it whatever `cache.ttl` says.
 
 ## Sidebar
 
