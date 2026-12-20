@@ -64,6 +64,16 @@ class SettingsStore {
     }
   }
 
+  /** Whether the session chose its own mode; false when its stored record cannot be read. */
+  public async hasSessionMode(sessionID: string): Promise<boolean> {
+    try {
+      const { mode } = await this.sessionPatch(sessionID);
+      return mode !== undefined;
+    } catch {
+      return false;
+    }
+  }
+
   /** Merges into the stored record, re-read first: another plugin instance may have written it. */
   public async setGlobal(patch: SettingsPatch): Promise<void> {
     const write = this.globalWrite.then(async () => {
