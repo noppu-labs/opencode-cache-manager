@@ -54,7 +54,7 @@ opencode plugin add @noppu-labs/opencode-cache-manager
 
 ## Why
 
-OpenCode marks Claude's cache breakpoints on its own (tools, system prompt, the last message) but always sends `ttl: "5m"`, and there is no config option for it. Step away for ten minutes and your next prompt writes the whole context into the cache again at 1.25x the base input price (2x for the 1h cache) instead of reading it at about 0.1x. GPT-5.6+ has the same problem: OpenAI caches for 30 minutes on its own, and the 12-hour cache has to be requested per breakpoint, which OpenCode never does.
+OpenCode marks Claude's cache breakpoints on its own (tools, system prompt, the last message) and sends them at 5m unless you set `cache.ttl` on the provider or model in your config. That setting is one TTL for every session of the model: there is no per-session switch, no split between a long-lived prefix and a short-lived tail, and model variants can't change it. Step away for ten minutes on the default and your next prompt writes the whole context into the cache again at 1.25x the base input price (2x for the 1h cache) instead of reading it at about 0.1x. GPT-5.6+ is in the same position: OpenAI caches for 30 minutes on its own, and OpenCode only asks for longer when `cache.ttl` is set, for the whole model.
 
 This plugin rewrites the outgoing request after OpenCode's own cache policy runs, so you can switch a session to the long-lived cache (1 hour on Claude, 12 hours on GPT-5.6+) without forking the provider package. Keepalive handles the other half: it sends a small ping shortly before the cache would expire, so the context is still cached when you come back.
 
@@ -209,6 +209,8 @@ All eligible top-level sessions are kept warm at once, not only the one in view.
 > **Pings cost tokens.** Each one is a real provider request that reads the whole context from cache. Keepalive saves money when you come back after a long gap and stay within the ping limit; it costs money for sessions you never return to.
 
 > **Don't combine this with OpenCode's built-in `warming: true`.** Both would ping the same session, so you would pay for double the pings. Use one or the other.
+
+> **On Claude, the plugin's mode replaces OpenCode's `cache.ttl`.** If you set `cache.ttl` on a provider or model, the plugin still rewrites every breakpoint to the session's mode, so with the default `5m` mode a `cache.ttl: "1h"` ends up as 5m. Leave `cache.ttl` unset and pick the TTL with `/cache-manager`, the `defaultMode` option or the [`x-cache-ttl` header](#per-model-override) instead.
 
 ## Settings
 
