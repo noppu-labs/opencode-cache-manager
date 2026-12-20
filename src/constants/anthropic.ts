@@ -15,6 +15,9 @@ const CLAUDE_AGENT_PROVIDER_ID = 'claude-agent';
 /** What the CLI's own usage reports for its cache writes; the plugin can't read this per session. */
 const CLAUDE_AGENT_TTL: Ttl = '1h';
 
+/** The `cache_control.ttl` values Anthropic takes, and so the ones OpenCode's `cache.ttl` can set. */
+const ANTHROPIC_TTLS = ['5m', '1h'] as const;
+
 /** Path suffix of the Anthropic Messages endpoint. */
 const MESSAGES_SUFFIX = '/messages';
 
@@ -33,6 +36,7 @@ export {
   ANTHROPIC_PROVIDER_IDS,
   CLAUDE_AGENT_PROVIDER_ID,
   CLAUDE_AGENT_TTL,
+  ANTHROPIC_TTLS,
   MESSAGES_SUFFIX,
   BETA_HEADER,
   REJECTED_REQUEST_STATUSES,
