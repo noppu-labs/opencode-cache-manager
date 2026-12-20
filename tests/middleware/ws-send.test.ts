@@ -48,6 +48,7 @@ function harness(
   const options: PluginOptions = {
     cacheProfiles: [],
     modelsDevPrices: false,
+    respectOpenCodeTtl: false,
     openaiCompatible: true,
     ...config.options,
   };

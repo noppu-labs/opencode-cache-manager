@@ -193,6 +193,7 @@ describe('settings properties', () => {
       fc.property(options, (value) => {
         const parsed = pluginOptions(value);
         expect(typeof parsed.openaiCompatible).toBe('boolean');
+        expect(typeof parsed.respectOpenCodeTtl).toBe('boolean');
         for (const pattern of parsed.cacheProfiles) {
           expect(isCacheProfileId(pattern.profile)).toBe(true);
         }

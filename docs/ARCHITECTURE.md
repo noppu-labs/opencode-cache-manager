@@ -25,7 +25,7 @@ The file-by-file layout is in [CONTRIBUTING.md](CONTRIBUTING.md#layout).
 OpenCode calls the `http.request` hook (`src/middleware/request.ts`) before it sends a model request over HTTP. The built-in `openai` provider's primary turns go over a WebSocket instead and never reach the HTTP hooks; [Socket turns](#socket-turns) covers them. The `http.request` hook:
 
 1. Classifies the request. The wire comes from the URL path (`/messages`, `/chat/completions`, `/responses`). The cache profile (`anthropic`, `openai` or `implicit`) comes from the provider ID, the model name, the `cacheProfiles` option, or what an earlier response reported (`src/services/classify.ts`). A request no profile applies to is left untouched.
-2. Resolves the TTL mode: the session's setting, then the stored global one, then the plugin option, then the default. An `x-cache-ttl` header on the request wins over all of them.
+2. Resolves the TTL mode: the session's setting, then OpenCode's `ttl` (only with `respectOpenCodeTtl`, on the `anthropic` profile, when every ephemeral breakpoint carries the same `5m` or `1h`), then the stored global one, then the plugin option, then the default. An `x-cache-ttl` header naming a valid mode wins over all of them; one naming no mode is ignored (and still removed).
 3. For a keepalive ping, first asks the engine whether it is still worth sending. On a host that offers `response` (2.4.4+), a ping overtaken by a session turn since it fired, or built after `expiresAt - EXPIRY_MARGIN_MS` (a host retry after a 429 or 529 can wait minutes), is answered here with a local 200 event stream and is not sent; the hook stops at this step (`src/services/ping-answer.ts`). Otherwise it replaces the ping's messages with those of the session's last real request, so the ping reads the same cached prefix (`src/services/ping-alignment.ts`). Those messages are held in memory only.
 4. Lets the profile rewrite the JSON body for the mode: TTLs on `cache_control` blocks, breakpoints where the profile adds them, and the `anthropic-beta` header for 1h (`src/services/cache-ttl.ts`, `src/services/profiles/`). The `x-cache-ttl` header is removed.
 5. Tells the keepalive engine a request went out.
@@ -112,7 +112,7 @@ At setup the server part loads settings and learned profiles, registers the RPC 
 
 ### Plugin options
 
-The plugin reads its options once at startup from its entry in `opencode.jsonc`: `defaultMode`, `keepalive.enabled`, `keepalive.maxPings`, `keepalive.minContextTokens`, `savings`, `websocket`, `modelsDevPrices`, `openaiCompatible`, `cacheProfiles`, `debug`. [The README](../README.md#settings) documents each one. An invalid value is ignored and the default applies.
+The plugin reads its options once at startup from its entry in `opencode.jsonc`: `defaultMode`, `keepalive.enabled`, `keepalive.maxPings`, `keepalive.minContextTokens`, `savings`, `websocket`, `modelsDevPrices`, `openaiCompatible`, `respectOpenCodeTtl`, `cacheProfiles`, `debug`. [The README](../README.md#settings) documents each one. An invalid value is ignored and the default applies.
 
 ### The `/cache-manager` command
 

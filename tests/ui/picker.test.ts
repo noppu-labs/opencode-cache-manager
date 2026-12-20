@@ -328,12 +328,30 @@ describe('createPicker', () => {
     expect(t.toasts).toHaveLength(0);
   });
 
-  test('selecting the value already in effect writes nothing and shows no toast', async () => {
+  test('a session pick equal to the inherited value pins it on the session', async () => {
     const t = setup({ global: { mode: 'hybrid' }, selects: ['session:mode', 'hybrid'] });
 
     await t.picker();
 
+    expect(t.setSessionCalls).toEqual([{ sessionID: 'ses_1', patch: { mode: 'hybrid' } }]);
+    expect(t.toasts).toEqual([{ message: 'Session cache TTL set to hybrid.', variant: 'success' }]);
+  });
+
+  test('a session pick equal to the value the session stores writes nothing', async () => {
+    const t = setup({ session: { mode: 'hybrid' }, selects: ['session:mode', 'hybrid'] });
+
+    await t.picker();
+
     expect(t.setSessionCalls).toHaveLength(0);
+    expect(t.toasts).toHaveLength(0);
+  });
+
+  test('a global pick equal to the global value writes nothing', async () => {
+    const t = setup({ global: { mode: 'hybrid' }, selects: ['global:mode', 'hybrid'] });
+
+    await t.picker();
+
+    expect(t.setGlobalCalls).toHaveLength(0);
     expect(t.toasts).toHaveLength(0);
   });
 
