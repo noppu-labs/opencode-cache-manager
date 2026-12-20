@@ -122,6 +122,18 @@ Add the package to the `plugins` array in `~/.config/opencode/opencode.jsonc`. O
 
 To run from a local clone, see [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md). Upgrading from 0.1.x? See [docs/UPGRADE.md](docs/UPGRADE.md).
 
+### Optional: one source of cache info
+
+Since OpenCode 2.6.0 the sidebar's own Context section also shows a `% cached` line, next to this plugin's Cache section. Both read the same usage from the last response, but OpenCode rounds to the nearest percent while the plugin rounds down, so they can differ by one (`99% cached` against `98% · 48.4k / 49k`). To see only the plugin's figure, turn off OpenCode's built-in Context section in `~/.config/opencode/tui.json`:
+
+```json
+{
+  "plugin": ["-opencode.sidebar.context"]
+}
+```
+
+This hides the whole Context section, including its token count, `% used` and `$ spent` lines. The prompt footer still shows context use and cost. Remove the entry to bring the section back.
+
 ## Usage
 
 Run `/cache-manager` in the TUI. It's also in the palette as "Cache Manager".
