@@ -210,7 +210,7 @@ All eligible top-level sessions are kept warm at once, not only the one in view.
 
 > **Don't combine this with OpenCode's built-in `warming: true`.** Both would ping the same session, so you would pay for double the pings. Use one or the other.
 
-> **On Claude, the plugin's mode replaces OpenCode's `cache.ttl`.** If you set `cache.ttl` on a provider or model, the plugin still rewrites every breakpoint to the session's mode, so with the default `5m` mode a `cache.ttl: "1h"` ends up as 5m. Leave `cache.ttl` unset and pick the TTL with `/cache-manager`, the `defaultMode` option or the [`x-cache-ttl` header](#per-model-override) instead.
+> **On Claude, the plugin's mode replaces OpenCode's `cache.ttl` unless `respectOpenCodeTtl` is on.** By default, if you set `cache.ttl` on a provider or model, the plugin still rewrites every breakpoint to the session's mode, so with the default `5m` mode a `cache.ttl: "1h"` ends up as 5m. Either leave `cache.ttl` unset and pick the TTL with `/cache-manager`, the `defaultMode` option or the [`x-cache-ttl` header](#per-model-override), or turn on [`respectOpenCodeTtl`](#settings) to keep `cache.ttl` in place of `defaultMode` and the global mode.
 
 ## Settings
 
@@ -232,6 +232,7 @@ Plugin options set the defaults. They live in the plugin entry in `~/.config/ope
         "websocket": true, // default true
         "modelsDevPrices": false, // default false
         "openaiCompatible": true, // default true
+        "respectOpenCodeTtl": false, // default false
         "cacheProfiles": { "opus": "anthropic", "gpt": "implicit" },
         "debug": false, // default false
       },
@@ -250,6 +251,7 @@ Plugin options set the defaults. They live in the plugin entry in `~/.config/ope
 | `websocket`                  | `true`  | Keep the WebSocket of OpenCode's native `openai` provider and manage its turns. `false` switches providers with a model the `openai` profile manages to HTTP, from the next turn; no effect with `openaiCompatible` off. Global only: in the picker's Global section and as `/cache-manager websocket on\|off` |
 | `modelsDevPrices`            | `false` | Price models the OpenCode catalog has no price for from models.dev (see [Savings](#savings)). Off means no network calls of the plugin's own. Read at startup; not in the picker                                                                                                                               |
 | `openaiCompatible`           | `true`  | Handle OpenAI Chat Completions and Responses requests. `false` leaves them untouched, except that a model variant's `x-cache-ttl` header is still applied and stripped                                                                                                                                         |
+| `respectOpenCodeTtl`         | `false` | On Claude, keep the `cache.ttl` OpenCode sets on a provider or model in place of `defaultMode` and the global mode. A session's own mode and the `x-cache-ttl` header still win. Only `5m` and `1h` are kept. Read at startup; not in the picker                                                               |
 | `cacheProfiles`              | `{}`    | Which cache profile manages a model, by pattern (see below)                                                                                                                                                                                                                                                    |
 | `debug`                      | `false` | Write a debugging trace to a file (see [Debug log](docs/CONTRIBUTING.md#debug-log)). Not in the picker                                                                                                                                                                                                         |
 
