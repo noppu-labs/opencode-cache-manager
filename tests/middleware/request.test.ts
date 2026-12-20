@@ -1795,7 +1795,10 @@ describe('debug log', () => {
 });
 
 describe('createRequestHook with respectOpenCodeTtl', () => {
+  const trace = useDebugTrace();
   const on = { options: { respectOpenCodeTtl: true } };
+  const modeSourceOf = () =>
+    trace.events().find((event) => event.ev === 'request.hook')?.modeSource;
   const withTtl = (value: Record<string, unknown>, ttl: string) => {
     for (const cc of collectCacheControls(value)) cc.ttl = ttl;
     return value;
@@ -1839,6 +1842,24 @@ describe('createRequestHook with respectOpenCodeTtl', () => {
     expect(ttls.every((ttl) => ttl === '1h')).toBe(true);
     expect(evt.request.headers.get('anthropic-beta')).toBe(EXTENDED_CACHE_BETA);
     expect(h.sent[0]?.info.requestedTtl).toBe('1h');
+  });
+
+  test('modeSource is opencode when the ttl from OpenCode is used', async () => {
+    await harness(on).dispatch(body(withTtl(sampleBody(), '1h')));
+    expect(modeSourceOf()).toBe('opencode');
+  });
+
+  test('modeSource is plugin when the option is off', async () => {
+    await harness().dispatch(body(withTtl(sampleBody(), '1h')));
+    expect(modeSourceOf()).toBe('plugin');
+  });
+
+  test('modeSource is header when a valid x-cache-ttl header decides', async () => {
+    const request = makeRequest(JSON.stringify(withTtl(sampleBody(), '1h')), {
+      [SENTINEL_HEADER]: '5m',
+    });
+    await harness(on).dispatch(request);
+    expect(modeSourceOf()).toBe('header');
   });
 
   test('on: OpenCode beats the stored global mode', async () => {
@@ -1962,7 +1983,12 @@ describe('createRequestHook with respectOpenCodeTtl', () => {
       model: 'openai/gpt-6-luna',
       prompt_cache_options: { ttl: '12h' },
       messages: [
-        { role: 'system', content: 'You are helpful.' },
+        {
+          role: 'system',
+          content: [
+            { type: 'text', text: 'You are helpful.', cache_control: ephemeral({ ttl: '1h' }) },
+          ],
+        },
         { role: 'user', content: 'hello' },
       ],
     };

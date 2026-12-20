@@ -3,7 +3,7 @@ import { BETA_HEADER, SENTINEL_HEADER } from '../constants/anthropic.ts';
 import type { CacheTtlMode, ModelRef, Wire } from '../models/cache.ts';
 import type { RequestKind } from '../models/keepalive.ts';
 import type { CacheProfile } from '../models/profile.ts';
-import { resolveActiveMode, transformHttpRequest } from '../services/cache-ttl.ts';
+import { resolveActiveMode, sentinelMode, transformHttpRequest } from '../services/cache-ttl.ts';
 import {
   type Classification,
   classifyRequestWithBody,
@@ -119,7 +119,7 @@ async function openCodeTtlOf(request: Request): Promise<CacheTtlMode | undefined
 }
 
 /**
- * The mode a request is managed in: OpenCode's own `cache.ttl` when the option is on and nothing explicit (the
+ * The mode a request is managed in (`source` says what decided it): OpenCode's own `cache.ttl` when the option is on and nothing explicit (the
  * `x-cache-ttl` header, a session mode) applies to a rewritten Claude request, else the plugin's stored mode.
  */
 async function resolveMode(
@@ -127,7 +127,10 @@ async function resolveMode(
   request: Request,
   sessionID: string,
   eligible: boolean
-): Promise<{ mode: CacheTtlMode; source: 'opencode' | 'plugin' }> {
+): Promise<{ mode: CacheTtlMode; source: 'header' | 'opencode' | 'plugin' }> {
+  if (sentinelMode(request.headers.get(SENTINEL_HEADER)) !== undefined) {
+    return { mode: await store.modeFor(sessionID), source: 'header' };
+  }
   if (options.respectOpenCodeTtl && eligible && !(await store.hasSessionMode(sessionID))) {
     const detected = await openCodeTtlOf(request);
     if (detected !== undefined) return { mode: detected, source: 'opencode' };
