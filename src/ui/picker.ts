@@ -195,12 +195,17 @@ function createPicker({ dialog, rpc, toast, currentSessionID }: PickerDeps): () 
     return value;
   };
 
-  /** Picks a new value for one setting and writes it; cancelling writes nothing. */
+  /**
+   * Picks a new value for one setting and writes it; cancelling writes nothing. A session pick is written whenever the session has no value
+   * of its own for the field, even one equal to the shown value, so it pins the session (with `respectOpenCodeTtl`, OpenCode's `cache.ttl`
+   * otherwise decides an unpinned session's mode).
+   */
   const editField = async (
     scope: Scope,
     field: Field,
     sessionID: string | undefined,
-    effective: Settings
+    effective: Settings,
+    own: SettingsPatch | null
   ): Promise<void> => {
     const current = effective[field];
     const currentChoice = typeof current === 'boolean' ? onOff(current) : current;
@@ -224,7 +229,8 @@ function createPicker({ dialog, rpc, toast, currentSessionID }: PickerDeps): () 
     }
 
     const next = patch[field];
-    if (next === undefined || next === current) return;
+    if (next === undefined) return;
+    if (next === current && (scope === 'global' || own?.[field] !== undefined)) return;
     await write(scope, sessionID, patch);
     toast(
       `${scope === 'session' ? 'Session' : 'Global'} ${FIELD_INFO[field].label} set to ${formatValue(field, next)}.`,
@@ -259,7 +265,13 @@ function createPicker({ dialog, rpc, toast, currentSessionID }: PickerDeps): () 
     const [scope, field] = choice.split(':');
     if (!isScope(scope) || !isField(field)) return;
     if (scope === 'session' && isGlobalOnly(field)) return;
-    await editField(scope, field, sessionID, scope === 'session' ? effective : global);
+    await editField(
+      scope,
+      field,
+      sessionID,
+      scope === 'session' ? effective : global,
+      scope === 'session' ? session : null
+    );
   };
 }
 
