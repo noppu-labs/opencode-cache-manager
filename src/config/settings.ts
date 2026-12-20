@@ -98,6 +98,8 @@ interface PluginOptions {
   openaiCompatible: boolean;
   cacheProfiles: ProfilePattern[];
   modelsDevPrices: boolean;
+  /** Opt-in: OpenCode's own `cache.ttl` replaces the plugin's default mode on Claude. */
+  respectOpenCodeTtl: boolean;
   debug?: DebugOptions;
 }
 
@@ -132,7 +134,7 @@ function parseDebugOption(value: unknown): DebugOptions | undefined {
 
 /**
  * Reads `openaiCompatible` (default `true`), `modelsDevPrices` (default `false`),
- * `cacheProfiles` and `debug` (default off); invalid values fall back to the defaults.
+ * `respectOpenCodeTtl` (default `false`), `cacheProfiles` and `debug` (default off); invalid values fall back to the defaults.
  */
 function pluginOptions(options: unknown): PluginOptions {
   const record = isRecord(options) ? options : {};
@@ -141,6 +143,7 @@ function pluginOptions(options: unknown): PluginOptions {
     debug: parseDebugOption(record.debug),
     modelsDevPrices: typeof record.modelsDevPrices === 'boolean' ? record.modelsDevPrices : false,
     openaiCompatible: typeof record.openaiCompatible === 'boolean' ? record.openaiCompatible : true,
+    respectOpenCodeTtl: record.respectOpenCodeTtl === true,
   };
 }
 

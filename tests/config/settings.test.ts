@@ -137,11 +137,13 @@ describe('pluginOptions', () => {
     expect(pluginOptions(undefined)).toEqual({
       openaiCompatible: true,
       modelsDevPrices: false,
+      respectOpenCodeTtl: false,
       cacheProfiles: [],
     });
     expect(pluginOptions({})).toEqual({
       openaiCompatible: true,
       modelsDevPrices: false,
+      respectOpenCodeTtl: false,
       cacheProfiles: [],
     });
   });
@@ -187,6 +189,24 @@ describe('savings and modelsDevPrices options', () => {
     expect(pluginOptions({}).modelsDevPrices).toBe(false);
     expect(pluginOptions({ modelsDevPrices: true }).modelsDevPrices).toBe(true);
     expect(pluginOptions({ modelsDevPrices: 'yes' }).modelsDevPrices).toBe(false);
+  });
+});
+
+describe('respectOpenCodeTtl option', () => {
+  test('respectOpenCodeTtl defaults to false', () => {
+    expect(pluginOptions({}).respectOpenCodeTtl).toBe(false);
+    expect(pluginOptions(undefined).respectOpenCodeTtl).toBe(false);
+  });
+
+  test('respectOpenCodeTtl reads a boolean', () => {
+    expect(pluginOptions({ respectOpenCodeTtl: true }).respectOpenCodeTtl).toBe(true);
+    expect(pluginOptions({ respectOpenCodeTtl: false }).respectOpenCodeTtl).toBe(false);
+  });
+
+  test('an invalid respectOpenCodeTtl is false', () => {
+    for (const value of ['true', 1, null, {}]) {
+      expect(pluginOptions({ respectOpenCodeTtl: value }).respectOpenCodeTtl).toBe(false);
+    }
   });
 });
 

@@ -29,6 +29,7 @@ function harness(
   const options: PluginOptions = {
     openaiCompatible: true,
     modelsDevPrices: false,
+    respectOpenCodeTtl: false,
     cacheProfiles: [],
     ...config.options,
   };
@@ -247,7 +248,12 @@ describe('createRequestHook TTL rewrite', () => {
         requestSent: () => {},
       } as unknown as KeepaliveEngine,
       pings: new PingTracker(),
-      options: { openaiCompatible: true, modelsDevPrices: false, cacheProfiles: [] },
+      options: {
+        openaiCompatible: true,
+        modelsDevPrices: false,
+        respectOpenCodeTtl: false,
+        cacheProfiles: [],
+      },
       profiles: { get: () => undefined },
       primaryMessages: new Map(),
     });
@@ -1350,6 +1356,7 @@ describe('createRequestHook with the real keepalive engine', () => {
     const options: PluginOptions = {
       openaiCompatible: true,
       modelsDevPrices: false,
+      respectOpenCodeTtl: false,
       cacheProfiles: [],
     };
     const hook = createRequestHook({

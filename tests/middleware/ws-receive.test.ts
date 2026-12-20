@@ -33,7 +33,13 @@ function harness(options: Partial<PluginOptions> = {}) {
   const turns = new SocketTurns();
   const hook = createWsReceiveHook({
     engine,
-    options: { cacheProfiles: [], modelsDevPrices: false, openaiCompatible: true, ...options },
+    options: {
+      cacheProfiles: [],
+      modelsDevPrices: false,
+      respectOpenCodeTtl: false,
+      openaiCompatible: true,
+      ...options,
+    },
     profiles,
     turns,
   });
