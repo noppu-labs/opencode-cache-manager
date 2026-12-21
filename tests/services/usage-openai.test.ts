@@ -59,6 +59,30 @@ describe('parseOpenAiUsageFromJson', () => {
     expect(grantedTtl(usage)).toBe('5m');
   });
 
+  test('prompt_tokens_details.cache_creation wins over the top-level one', () => {
+    const usage = parseOpenAiUsageFromJson({
+      usage: {
+        prompt_tokens: 100,
+        prompt_tokens_details: { cache_creation: { ephemeral_1h_input_tokens: 5 } },
+        cache_creation: { ephemeral_5m_input_tokens: 9 },
+      },
+    })!;
+    expect(usage.write1hTokens).toBe(5);
+    expect(usage.write5mTokens).toBe(0);
+  });
+
+  test('a non-record prompt_tokens_details.cache_creation falls back to the top-level one', () => {
+    const usage = parseOpenAiUsageFromJson({
+      usage: {
+        prompt_tokens: 100,
+        prompt_tokens_details: { cache_creation: 42 },
+        cache_creation: { ephemeral_5m_input_tokens: 9 },
+      },
+    })!;
+    expect(usage.write5mTokens).toBe(9);
+    expect(usage.write1hTokens).toBe(0);
+  });
+
   test('usage without cache_creation keeps the 5m/1h breakdown undefined', () => {
     for (const raw of [openaiUsage.omnirouteAutoWrite, openaiUsage.lunaWrite]) {
       const usage = parseOpenAiUsageFromJson({ usage: raw })!;
