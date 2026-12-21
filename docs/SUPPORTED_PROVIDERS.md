@@ -47,7 +47,7 @@ A model counts as Claude or GPT-5.6+, in this order:
 
 Anything else is treated as implicit. A `-1h` variant on an implicit model has its `x-cache-ttl` header stripped and nothing else changed.
 
-On Chat Completions, Claude requests in `1h` and `hybrid` carry the same `anthropic-beta: extended-cache-ttl-2025-04-11` header as on the Anthropic wire. OpenRouter adds it itself, but some proxies need it before they honour the 1h TTL. GPT requests never get that header. The OpenAI usage format doesn't say which TTL the provider granted, so the sidebar shows `ttl 1h (requested)` for Claude there, and `30m` or `12h` for GPT.
+On Chat Completions, Claude requests in `1h` and `hybrid` carry the same `anthropic-beta: extended-cache-ttl-2025-04-11` header as on the Anthropic wire. OpenRouter adds it itself, but some proxies need it before they honour the 1h TTL. GPT requests never get that header. The OpenAI usage format has no TTL breakdown for Claude, so the sidebar shows `ttl 1h (requested)` for Claude there. For GPT it shows `(detected)` when the proxy passes the TTL breakdown through (OmniRoute and OpenRouter do), and `(requested)` otherwise.
 
 ### Native `openai` provider and the WebSocket
 
