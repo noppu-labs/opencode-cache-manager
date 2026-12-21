@@ -180,7 +180,7 @@ class KeepaliveEngine {
       state.split = info.split === true;
       if (info.model) state.model = info.model;
       state.requestedTtl = info.requestedTtl;
-      // A detected TTL only describes its own provider's cache, so a switch between the Claude (5m/1h) and GPT (30m/12h) families drops it.
+      // A detected TTL describes one provider's cache, so a switch to the other family (5m/1h vs 30m/12h) drops it.
       const requested = info.requestedTtl;
       if (
         state.ttlSource === 'detected' &&
@@ -687,7 +687,9 @@ class KeepaliveEngine {
   private learn(state: SessionState, usage: CacheUsage): void {
     const active = hasCacheActivity(usage);
     if (active) state.cacheSeen = true;
-    const granted = grantedTtl(usage);
+    // In `1h` mode on GPT the 30m write is only the tail after the last 12h breakpoint, so a 12h write wins.
+    const granted =
+      state.requestedTtl === '12h' && (usage.write12hTokens ?? 0) > 0 ? '12h' : grantedTtl(usage);
     if (granted) {
       state.ttl = granted;
       state.ttlSource = 'detected';
@@ -759,6 +761,7 @@ class KeepaliveEngine {
       sessionID,
       skipReason: state.skipReason,
       ttl: state.ttl,
+      ttlSource: state.ttlSource,
     });
 
     if (state.nextPingAt !== null) {

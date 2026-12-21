@@ -22,6 +22,10 @@ async function reportResponse(
     sessionID,
     stopReason: stopReason === undefined ? null : dbgLabel(stopReason),
     unmanaged,
+    write1h: usage?.write1hTokens ?? null,
+    write5m: usage?.write5mTokens ?? null,
+    write12h: usage?.write12hTokens ?? null,
+    write30m: usage?.write30mTokens ?? null,
   });
   await engine.responseObserved(sessionID, {
     ...info,

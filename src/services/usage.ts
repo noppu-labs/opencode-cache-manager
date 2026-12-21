@@ -20,11 +20,7 @@ const WRITE_TTLS: readonly (readonly [Ttl, Extract<keyof CacheUsage, `write${str
   ['12h', 'write12hTokens'],
 ];
 
-/**
- * The TTL the response was actually billed at: the shortest one with a write,
- * because a request with a short breakpoint expires its tail at that TTL;
- * `undefined` when there was no write or no breakdown.
- */
+/** The shortest TTL with a write, since the cache expires at its earliest breakpoint; `undefined` when there was no write or no breakdown. */
 function grantedTtl(usage: CacheUsage): Ttl | undefined {
   return WRITE_TTLS.find(([, field]) => (usage[field] ?? 0) > 0)?.[0];
 }

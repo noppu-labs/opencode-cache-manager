@@ -530,6 +530,39 @@ describe('keepalive engine: scheduling', () => {
     });
   });
 
+  test('GPT 1h mode keeps 12h when a 30m tail is also written', async () => {
+    const h = harness();
+    await h.request('s1', { ...write12h, write30mTokens: 39, write12hTokens: 31_516 }, '12h');
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '12h',
+      ttlSource: 'detected',
+      nextPingAt: 600 * MIN,
+    });
+  });
+
+  test('GPT 1h mode on a route that ignores the breakpoint detects 30m', async () => {
+    const h = harness();
+    await h.request('s1', { ...write12h, write30mTokens: 27_913, write12hTokens: 0 }, '12h');
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '30m',
+      ttlSource: 'detected',
+      nextPingAt: PING_OFFSET_MS['30m'],
+    });
+  });
+
+  test('a detected GPT 12h gives way to a requested 5m on a compaction turn', async () => {
+    const h = harness();
+    await h.request('s1', write12h, '12h');
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '12h', ttlSource: 'detected' });
+    await h.advance(MIN);
+    await h.request('s1', writeNoBreakdown, '5m', { kind: 'compaction' });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '5m',
+      ttlSource: 'requested',
+      nextPingAt: MIN + PING_OFFSET_MS['5m'],
+    });
+  });
+
   test('a detected 12h survives a pure read on the same family', async () => {
     const h = harness();
     await h.request('s1', write12h, '12h');
@@ -2273,6 +2306,7 @@ describe('debug log', () => {
       sessionID: 's1',
       skipReason: null,
       ttl: '1h',
+      ttlSource: 'detected',
     });
     expect(
       events.slice(fired + 1).find((event) => event.ev === 'engine.pingObserved')
