@@ -26,6 +26,8 @@ const write1h: CacheUsage = {
   cacheWriteTokens: 80_000,
   outputTokens: 0,
   write5mTokens: 0,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
   write1hTokens: 80_000,
 };
 const write5m: CacheUsage = { ...write1h, write5mTokens: 80_000, write1hTokens: 0 };
@@ -33,6 +35,8 @@ const writeNoBreakdown: CacheUsage = {
   ...write1h,
   outputTokens: 0,
   write5mTokens: undefined,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
   write1hTokens: undefined,
 };
 const pureRead: CacheUsage = {
@@ -41,6 +45,8 @@ const pureRead: CacheUsage = {
   cacheWriteTokens: 0,
   outputTokens: 0,
   write5mTokens: 0,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
   write1hTokens: 0,
 };
 const noCache: CacheUsage = {
@@ -49,6 +55,8 @@ const noCache: CacheUsage = {
   cacheWriteTokens: 0,
   outputTokens: 0,
   write5mTokens: 0,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
   write1hTokens: 0,
 };
 const smallWrite: CacheUsage = {
@@ -57,6 +65,8 @@ const smallWrite: CacheUsage = {
   cacheWriteTokens: 30_000,
   outputTokens: 0,
   write5mTokens: 0,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
   write1hTokens: 30_000,
 };
 const hit: CacheUsage = { ...pureRead, cacheReadTokens: 80_100 };
@@ -66,6 +76,8 @@ const miss: CacheUsage = {
   cacheWriteTokens: 79_000,
   outputTokens: 0,
   write5mTokens: 0,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
   write1hTokens: 79_000,
 };
 
@@ -1689,6 +1701,8 @@ describe('keepalive engine: requested TTL without a write breakdown', () => {
     cacheWriteTokens: 500,
     outputTokens: 0,
     write5mTokens: undefined,
+    write30mTokens: undefined,
+    write12hTokens: undefined,
     write1hTokens: undefined,
   };
 
@@ -1741,6 +1755,8 @@ describe('keepalive engine: savings', () => {
     cacheWriteTokens: 80_000,
     outputTokens: 0,
     write5mTokens: 60_000,
+    write30mTokens: undefined,
+    write12hTokens: undefined,
     write1hTokens: 20_000,
   };
 
@@ -1934,6 +1950,8 @@ describe('keepalive engine: savings', () => {
         cacheWriteTokens: 62_000,
         write1hTokens: 2000,
         write5mTokens: 60_000,
+        write30mTokens: undefined,
+        write12hTokens: undefined,
       };
       await splitPingAndReturn(h, partial);
       expect(rescues(h)).toEqual([['stretchRescued', 's1', priced(), 60_000, '5m', 80_100]]);
@@ -1967,6 +1985,8 @@ describe('keepalive engine: savings', () => {
         ...hybridWrite,
         cacheWriteTokens: 80_000,
         write5mTokens: 0,
+        write30mTokens: undefined,
+        write12hTokens: undefined,
         write1hTokens: 80_000,
       };
       await h.request('s1', full, '1h');

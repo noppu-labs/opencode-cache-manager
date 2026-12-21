@@ -28,6 +28,9 @@ interface CacheUsage {
   /** `undefined` when the provider omits the `cache_creation` breakdown. */
   write5mTokens: number | undefined;
   write1hTokens: number | undefined;
+  /** OpenAI `cache_write_tokens_details`; `undefined` when the provider omits it. */
+  write30mTokens: number | undefined;
+  write12hTokens: number | undefined;
 }
 
 /** Request wire format the plugin understands. */

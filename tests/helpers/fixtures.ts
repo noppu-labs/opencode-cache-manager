@@ -93,6 +93,16 @@ const openaiUsage = {
     completion_tokens_details: { reasoning_tokens: 0 },
     cache_read_input_tokens: 14_845,
   },
+  lunaSplitWrite: {
+    prompt_tokens: 27_913,
+    completion_tokens: 6,
+    total_tokens: 27_919,
+    prompt_tokens_details: {
+      cached_tokens: 0,
+      cache_write_tokens: 27_910,
+      cache_write_tokens_details: { ttl_30m_tokens: 7, ttl_12h_tokens: 27_903 },
+    },
+  },
   lunaWrite: {
     prompt_tokens: 8887,
     completion_tokens: 5,
@@ -157,6 +167,8 @@ const fullParsed: CacheUsage = {
   cacheWriteTokens: 500,
   outputTokens: 0,
   write5mTokens: 0,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
   write1hTokens: 500,
 };
 
@@ -170,6 +182,15 @@ function sse(usage: unknown): string {
 
 /** Usage objects captured from OpenRouter's `/responses` endpoint on `openai/gpt-6-luna` (probe notes, "Responses wire"). */
 const responsesUsage = {
+  probe12h: {
+    input_tokens: 8163,
+    input_tokens_details: {
+      cached_tokens: 0,
+      cache_write_tokens: 8160,
+      cache_write_tokens_details: { ttl_30m_tokens: 33, ttl_12h_tokens: 8127 },
+    },
+    output_tokens: 5,
+  },
   write: {
     input_tokens: 8888,
     input_tokens_details: { cached_tokens: 0, cache_write_tokens: 8885 },

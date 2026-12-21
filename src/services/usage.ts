@@ -49,6 +49,8 @@ function finalize(partial: PartialUsage): CacheUsage {
     outputTokens: partial.outputTokens ?? 0,
     write1hTokens: partial.write1hTokens,
     write5mTokens: partial.write5mTokens,
+    write12hTokens: undefined,
+    write30mTokens: undefined,
   };
 }
 

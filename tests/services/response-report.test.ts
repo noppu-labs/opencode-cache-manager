@@ -11,6 +11,8 @@ const USAGE = {
   outputTokens: 4,
   write1hTokens: undefined,
   write5mTokens: undefined,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
 };
 
 function fakeEngine() {

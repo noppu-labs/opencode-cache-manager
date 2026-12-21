@@ -17,6 +17,8 @@ const write: CacheUsage = {
   outputTokens: 0,
   write1hTokens: 0,
   write5mTokens: CONTEXT,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
 };
 const hit: CacheUsage = {
   cacheReadTokens: CONTEXT,
@@ -25,6 +27,8 @@ const hit: CacheUsage = {
   outputTokens: 0,
   write1hTokens: 0,
   write5mTokens: 0,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
 };
 
 const flush = async (): Promise<void> => {

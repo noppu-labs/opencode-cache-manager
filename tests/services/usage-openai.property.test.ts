@@ -19,6 +19,10 @@ const junkUsage = fc.record(
         {
           cache_creation_in_prompt: fc.jsonValue(),
           cache_write_tokens: tokenish,
+          cache_write_tokens_details: fc.oneof(
+            fc.jsonValue(),
+            fc.record({ ttl_12h_tokens: tokenish, ttl_30m_tokens: tokenish }, { requiredKeys: [] })
+          ),
           cached_tokens: tokenish,
         },
         { requiredKeys: [] }
@@ -38,6 +42,8 @@ const known = fc
       inputTokens: extra,
       outputTokens: 0,
       write1hTokens: undefined,
+      write30mTokens: undefined,
+      write12hTokens: undefined,
       write5mTokens: undefined,
     },
     usage: {
@@ -91,6 +97,23 @@ describe('OPENAI_PARSERS properties', () => {
         expect(OPENAI_PARSERS.fromSse(`${text}data: [DONE]\n\n`).usage).toEqual(
           chunks.at(-1)?.expected
         );
+      })
+    );
+  });
+
+  test('reads back a per-TTL write breakdown', async () => {
+    await fc.assert(
+      fc.property(fc.nat(), fc.nat(), (m30, h12) => {
+        const usage = {
+          prompt_tokens: m30 + h12,
+          prompt_tokens_details: {
+            cache_write_tokens: m30 + h12,
+            cache_write_tokens_details: { ttl_12h_tokens: h12, ttl_30m_tokens: m30 },
+          },
+        };
+        const parsed = OPENAI_PARSERS.fromJson({ usage }).usage;
+        expect(parsed?.write30mTokens).toBe(m30);
+        expect(parsed?.write12hTokens).toBe(h12);
       })
     );
   });

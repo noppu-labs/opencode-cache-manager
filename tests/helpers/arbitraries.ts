@@ -230,6 +230,8 @@ const cacheUsage: fc.Arbitrary<CacheUsage> = fc.record({
   outputTokens: tokenCount,
   write1hTokens: fc.option(tokenCount, { nil: undefined }),
   write5mTokens: fc.option(tokenCount, { nil: undefined }),
+  write30mTokens: fc.option(tokenCount, { nil: undefined }),
+  write12hTokens: fc.option(tokenCount, { nil: undefined }),
 });
 
 const modelPrice: fc.Arbitrary<ModelPrice> = fc.record({

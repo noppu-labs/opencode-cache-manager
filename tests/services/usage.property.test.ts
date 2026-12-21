@@ -81,6 +81,8 @@ describe('ANTHROPIC_PARSERS properties', () => {
           outputTokens: c.output,
           write1hTokens: c.w1h,
           write5mTokens: c.w5m,
+          write30mTokens: undefined,
+          write12hTokens: undefined,
         });
       })
     );
@@ -105,6 +107,8 @@ describe('ANTHROPIC_PARSERS properties', () => {
             outputTokens: delta.output_tokens ?? c.output,
             write1hTokens: c.w1h,
             write5mTokens: c.w5m,
+            write30mTokens: undefined,
+            write12hTokens: undefined,
           });
         }
       )

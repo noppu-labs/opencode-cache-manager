@@ -19,11 +19,26 @@ describe('parseOpenAiUsageFromJson', () => {
       cacheReadTokens: 0,
       cacheWriteTokens: 14_845,
       write5mTokens: undefined,
+      write30mTokens: undefined,
+      write12hTokens: undefined,
       outputTokens: 4,
       write1hTokens: undefined,
     });
     expect(contextTokens(usage)).toBe(16_543);
     expect(grantedTtl(usage)).toBeUndefined();
+  });
+
+  test('gpt-6-luna split write through OmniRoute', () => {
+    expect(parseOpenAiUsageFromJson({ usage: openaiUsage.lunaSplitWrite })).toEqual({
+      inputTokens: 3,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 27_910,
+      outputTokens: 6,
+      write5mTokens: undefined,
+      write1hTokens: undefined,
+      write30mTokens: 7,
+      write12hTokens: 27_903,
+    });
   });
 
   test('OmniRoute auto/ read', () => {

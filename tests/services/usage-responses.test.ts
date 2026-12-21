@@ -8,6 +8,8 @@ const writeParsed = {
   cacheReadTokens: 0,
   cacheWriteTokens: 8885,
   write5mTokens: undefined,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
   outputTokens: 5,
   write1hTokens: undefined,
 };
@@ -16,6 +18,8 @@ const readParsed = {
   cacheReadTokens: 8885,
   cacheWriteTokens: 19,
   write5mTokens: undefined,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
   outputTokens: 16,
   write1hTokens: undefined,
 };
@@ -29,6 +33,53 @@ const jsonBody = (usage: unknown, extra: Record<string, unknown> = {}) => ({
 });
 
 describe('RESPONSES_PARSERS.fromJson', () => {
+  const breakdownParsed = {
+    inputTokens: 3,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 8160,
+    outputTokens: 5,
+    write5mTokens: undefined,
+    write1hTokens: undefined,
+    write30mTokens: 33,
+    write12hTokens: 8127,
+  };
+
+  test('reads the per-TTL write breakdown', () => {
+    const body = jsonBody(responsesUsage.probe12h);
+    expect(RESPONSES_PARSERS.fromJson(body).usage).toEqual(breakdownParsed);
+    expect(RESPONSES_PARSERS.fromSse(responsesSse(responsesUsage.probe12h)).usage).toEqual(
+      breakdownParsed
+    );
+    expect(observeResponsesEvent({ type: 'response.completed', response: body })?.usage).toEqual(
+      breakdownParsed
+    );
+  });
+
+  test('a breakdown missing one key reads it as 0', () => {
+    const usage = {
+      input_tokens: 600,
+      input_tokens_details: {
+        cache_write_tokens: 500,
+        cache_write_tokens_details: { ttl_12h_tokens: 500 },
+      },
+    };
+    expect(RESPONSES_PARSERS.fromJson(jsonBody(usage)).usage).toMatchObject({
+      write30mTokens: 0,
+      write12hTokens: 500,
+    });
+  });
+
+  test('a non-object breakdown is undefined', () => {
+    const usage = {
+      input_tokens: 600,
+      input_tokens_details: { cache_write_tokens: 500, cache_write_tokens_details: 'x' },
+    };
+    expect(RESPONSES_PARSERS.fromJson(jsonBody(usage)).usage).toMatchObject({
+      write30mTokens: undefined,
+      write12hTokens: undefined,
+    });
+  });
+
   test('reads cache writes and reads from input_tokens_details', () => {
     expect(RESPONSES_PARSERS.fromJson(jsonBody(responsesUsage.write)).usage).toEqual(writeParsed);
     expect(RESPONSES_PARSERS.fromJson(jsonBody(responsesUsage.read)).usage).toEqual(readParsed);
@@ -41,6 +92,8 @@ describe('RESPONSES_PARSERS.fromJson', () => {
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
       write5mTokens: undefined,
+      write30mTokens: undefined,
+      write12hTokens: undefined,
       outputTokens: 3,
       write1hTokens: undefined,
     });
