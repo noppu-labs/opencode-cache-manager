@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { BUILTIN_DEFAULTS, type Settings } from '../../src/config/settings.ts';
 import { EXPIRY_MARGIN_MS, PING_OFFSET_MS, TTL_MS } from '../../src/constants/keepalive.ts';
 import { SAVINGS_EXPIRY_MARGIN_MS } from '../../src/constants/savings.ts';
-import type { CacheUsage, ModelRef } from '../../src/models/cache.ts';
+import type { CacheUsage, ModelRef, Ttl } from '../../src/models/cache.ts';
 import type { KeepaliveRecord } from '../../src/models/keepalive.ts';
 import { KeepaliveEngine } from '../../src/services/keepalive-engine.ts';
 import { useDebugTrace } from '../helpers/debug-log.ts';
@@ -19,6 +19,21 @@ const write: CacheUsage = {
   write5mTokens: CONTEXT,
   write30mTokens: undefined,
   write12hTokens: undefined,
+};
+const write12h: CacheUsage = {
+  cacheReadTokens: 0,
+  cacheWriteTokens: CONTEXT,
+  inputTokens: 100,
+  outputTokens: 0,
+  write1hTokens: undefined,
+  write5mTokens: undefined,
+  write30mTokens: 0,
+  write12hTokens: CONTEXT,
+};
+const writeNoBreakdown: CacheUsage = {
+  ...write,
+  write5mTokens: undefined,
+  write1hTokens: undefined,
 };
 const hit: CacheUsage = {
   cacheReadTokens: CONTEXT,
@@ -108,12 +123,12 @@ function world(settings: Partial<Settings> = {}) {
       },
       engine,
       pings,
-      async request(sessionID: string, usage: CacheUsage = write) {
+      async request(sessionID: string, usage: CacheUsage = write, requestedTtl: Ttl = '5m') {
         engine.requestSent(sessionID, {
           isPing: false,
           kind: 'primary',
           model: MODEL,
-          requestedTtl: '5m',
+          requestedTtl,
         });
         await flush();
         await engine.responseObserved(sessionID, {
@@ -261,6 +276,22 @@ describe('keepalive engine: surviving a plugin reload', () => {
     await second.engine.restore('s1', stale);
 
     expect(second.engine.snapshot('s1').lastRequestAt).toBe(live.lastRequestAt);
+  });
+
+  test('a restored detected 12h gives way to a Claude 5m request', async () => {
+    const w = world();
+    const first = w.boot();
+    await first.request('s1', write12h, '12h');
+    expect(first.engine.snapshot('s1')).toMatchObject({ ttl: '12h', ttlSource: 'detected' });
+    const second = await first.reload();
+    expect(second.engine.snapshot('s1')).toMatchObject({ ttl: '12h', ttlSource: 'detected' });
+    await second.advance(60_000);
+    await second.request('s1', writeNoBreakdown, '5m');
+    expect(second.engine.snapshot('s1')).toMatchObject({
+      ttl: '5m',
+      ttlSource: 'requested',
+      nextPingAt: w.clock + PING_OFFSET_MS['5m'],
+    });
   });
 
   test('a disposed engine restores nothing', async () => {

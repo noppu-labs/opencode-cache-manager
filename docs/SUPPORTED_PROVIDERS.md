@@ -27,7 +27,7 @@ The Claude column applies on the Anthropic Messages and Chat Completions wires, 
 
 The plugin never sends a request-level `prompt_cache_options.ttl`. It is ignored on Chat Completions and OpenRouter rejects it with a 400 on Responses unless `mode` is `"explicit"`, and explicit mode on a normal turn would disable the automatic cache for the message tail. The 12h lifetime is always a `ttl` on the breakpoint itself. Pings are never changed beyond aligning their messages with the session's last request.
 
-OpenAI's usage reports how many tokens were read and written but not the lifetime, so the sidebar shows `ttl 30m (requested)` or `ttl 12h (requested)`.
+OpenAI's usage reports how many tokens were read and written, and on the Responses API and on Chat Completions through a proxy that passes it on, how many were written at each TTL. The sidebar shows `ttl 30m (detected)` or `ttl 12h (detected)` from that breakdown, and `(requested)` when the response has none.
 
 Older models such as `gpt-5` answer 400 to `prompt_cache_options` and `prompt_cache_breakpoint`, so the plugin never sends them. A model counts as GPT-5.6+ only when its name matches (`gpt-5.6` and up, `gpt-6` and up) or when you map it yourself with `"openai"` in `cacheProfiles`.
 

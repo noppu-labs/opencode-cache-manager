@@ -1,6 +1,5 @@
 import { BUILTIN_DEFAULTS, type Settings } from '../config/settings.ts';
 import {
-  DETECTABLE_TTLS,
   EXPIRY_MARGIN_MS,
   HIT_RATIO,
   PING_OFFSET_MS,
@@ -181,13 +180,13 @@ class KeepaliveEngine {
       state.split = info.split === true;
       if (info.model) state.model = info.model;
       state.requestedTtl = info.requestedTtl;
-      // A TTL usage cannot report means the session switched to a model whose cache the detected TTL does not describe.
+      // A detected TTL only describes its own provider's cache, so a switch between the Claude (5m/1h) and GPT (30m/12h) families drops it.
       const requested = info.requestedTtl;
       if (
         state.ttlSource === 'detected' &&
         requested !== null &&
-        requested !== state.ttl &&
-        !DETECTABLE_TTLS.has(requested)
+        state.ttl !== null &&
+        OPENAI_TTLS.has(requested) !== OPENAI_TTLS.has(state.ttl)
       ) {
         state.ttl = null;
         state.ttlSource = null;

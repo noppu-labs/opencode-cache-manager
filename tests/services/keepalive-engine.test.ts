@@ -49,6 +49,16 @@ const pureRead: CacheUsage = {
   write12hTokens: undefined,
   write1hTokens: 0,
 };
+const write12h: CacheUsage = {
+  ...pureRead,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 80_000,
+  write5mTokens: undefined,
+  write1hTokens: undefined,
+  write30mTokens: 0,
+  write12hTokens: 80_000,
+};
+const writeGptSplit: CacheUsage = { ...write12h, write30mTokens: 33, write12hTokens: 79_967 };
 const noCache: CacheUsage = {
   inputTokens: 80_100,
   cacheReadTokens: 0,
@@ -485,6 +495,47 @@ describe('keepalive engine: scheduling', () => {
     });
     await h.advance(25 * MIN);
     expect(h.pings).toEqual([{ sessionID: 's1', at: 35 * MIN }]);
+  });
+
+  test('a detected GPT 12h gives way to a requested 5m after a switch to Claude', async () => {
+    const h = harness();
+    await h.request('s1', write12h, '12h');
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '12h', ttlSource: 'detected' });
+    await h.advance(MIN);
+    await h.request('s1', writeNoBreakdown, '5m');
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '5m',
+      ttlSource: 'requested',
+      nextPingAt: MIN + PING_OFFSET_MS['5m'],
+    });
+  });
+
+  test('GPT hybrid split detects 30m', async () => {
+    const h = harness();
+    await h.request('s1', writeGptSplit, '30m', { split: true });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '30m',
+      ttlSource: 'detected',
+      nextPingAt: PING_OFFSET_MS['30m'],
+    });
+  });
+
+  test('GPT 1h mode detects 12h and pings at 10h', async () => {
+    const h = harness();
+    await h.request('s1', write12h, '12h');
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '12h',
+      ttlSource: 'detected',
+      nextPingAt: 600 * MIN,
+    });
+  });
+
+  test('a detected 12h survives a pure read on the same family', async () => {
+    const h = harness();
+    await h.request('s1', write12h, '12h');
+    await h.advance(MIN);
+    await h.request('s1', pureRead, '12h');
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '12h', ttlSource: 'detected' });
   });
 
   test('12h requested pings at 10h and stays requested without a breakdown', async () => {

@@ -12,15 +12,21 @@ function hasCacheActivity(usage: CacheUsage): boolean {
   return usage.cacheReadTokens + usage.cacheWriteTokens > 0;
 }
 
+/** Write fields in ascending TTL order, across both provider families. */
+const WRITE_TTLS: readonly (readonly [Ttl, keyof CacheUsage])[] = [
+  ['5m', 'write5mTokens'],
+  ['30m', 'write30mTokens'],
+  ['1h', 'write1hTokens'],
+  ['12h', 'write12hTokens'],
+];
+
 /**
- * The TTL the response was actually billed at. Any 5m write wins because a
- * request with a 5m breakpoint expires its tail at 5m; `undefined` when there
- * was no write or no breakdown.
+ * The TTL the response was actually billed at: the shortest one with a write,
+ * because a request with a short breakpoint expires its tail at that TTL;
+ * `undefined` when there was no write or no breakdown.
  */
 function grantedTtl(usage: CacheUsage): Ttl | undefined {
-  if ((usage.write5mTokens ?? 0) > 0) return '5m';
-  if ((usage.write1hTokens ?? 0) > 0) return '1h';
-  return undefined;
+  return WRITE_TTLS.find(([, field]) => (usage[field] ?? 0) > 0)?.[0];
 }
 
 type PartialUsage = Partial<CacheUsage>;
