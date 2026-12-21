@@ -28,6 +28,45 @@ describe('parseOpenAiUsageFromJson', () => {
     expect(grantedTtl(usage)).toBeUndefined();
   });
 
+  test('OmniRoute Claude write carries the 5m/1h breakdown', () => {
+    const expected = {
+      inputTokens: 11,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 30_626,
+      outputTokens: 6,
+      write5mTokens: 0,
+      write1hTokens: 30_626,
+      write30mTokens: undefined,
+      write12hTokens: undefined,
+    };
+    const usage = parseOpenAiUsageFromJson({ usage: openaiUsage.omnirouteClaudeWrite });
+    expect(usage).toEqual(expected);
+    expect(grantedTtl(usage!)).toBe('1h');
+    const streamed = parseOpenAiUsageFromSse(openaiSse(openaiUsage.omnirouteClaudeWrite));
+    expect(streamed).toEqual(expected);
+  });
+
+  test('a top-level cache_creation is read when the details carry none', () => {
+    const usage = parseOpenAiUsageFromJson({
+      usage: {
+        prompt_tokens: 100,
+        cache_creation_input_tokens: 90,
+        cache_creation: { ephemeral_5m_input_tokens: 90 },
+      },
+    })!;
+    expect(usage.write5mTokens).toBe(90);
+    expect(usage.write1hTokens).toBe(0);
+    expect(grantedTtl(usage)).toBe('5m');
+  });
+
+  test('usage without cache_creation keeps the 5m/1h breakdown undefined', () => {
+    for (const raw of [openaiUsage.omnirouteAutoWrite, openaiUsage.lunaWrite]) {
+      const usage = parseOpenAiUsageFromJson({ usage: raw })!;
+      expect(usage.write5mTokens).toBeUndefined();
+      expect(usage.write1hTokens).toBeUndefined();
+    }
+  });
+
   test('gpt-6-luna split write through OmniRoute', () => {
     expect(parseOpenAiUsageFromJson({ usage: openaiUsage.lunaSplitWrite })).toEqual({
       inputTokens: 3,

@@ -93,6 +93,19 @@ const openaiUsage = {
     completion_tokens_details: { reasoning_tokens: 0 },
     cache_read_input_tokens: 14_845,
   },
+  omnirouteClaudeWrite: {
+    prompt_tokens: 11,
+    completion_tokens: 6,
+    total_tokens: 17,
+    prompt_tokens_details: {
+      cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 30_626 },
+      cache_creation_input_tokens: 30_626,
+      cache_creation_tokens: 30_626,
+      cache_creation_in_prompt: false,
+    },
+    cache_creation_input_tokens: 30_626,
+    cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 30_626 },
+  },
   lunaSplitWrite: {
     prompt_tokens: 27_913,
     completion_tokens: 6,

@@ -8,6 +8,7 @@ import { expectFiniteUsage } from '../helpers/properties.ts';
 
 const junkUsage = fc.record(
   {
+    cache_creation: fc.jsonValue(),
     cache_creation_input_tokens: tokenish,
     cache_read_input_tokens: tokenish,
     cached_tokens: tokenish,
@@ -17,6 +18,7 @@ const junkUsage = fc.record(
       fc.jsonValue(),
       fc.record(
         {
+          cache_creation: fc.jsonValue(),
           cache_creation_in_prompt: fc.jsonValue(),
           cache_write_tokens: tokenish,
           cache_write_tokens_details: fc.oneof(
@@ -114,6 +116,23 @@ describe('OPENAI_PARSERS properties', () => {
         const parsed = OPENAI_PARSERS.fromJson({ usage }).usage;
         expect(parsed?.write30mTokens).toBe(m30);
         expect(parsed?.write12hTokens).toBe(h12);
+      })
+    );
+  });
+
+  test('reads back a 5m/1h breakdown from prompt_tokens_details.cache_creation', async () => {
+    await fc.assert(
+      fc.property(fc.nat(), fc.nat(), (m5, h1) => {
+        const usage = {
+          prompt_tokens: m5 + h1,
+          prompt_tokens_details: {
+            cache_creation: { ephemeral_1h_input_tokens: h1, ephemeral_5m_input_tokens: m5 },
+            cache_write_tokens: m5 + h1,
+          },
+        };
+        const parsed = OPENAI_PARSERS.fromJson({ usage }).usage;
+        expect(parsed?.write5mTokens).toBe(m5);
+        expect(parsed?.write1hTokens).toBe(h1);
       })
     );
   });

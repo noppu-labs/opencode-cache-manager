@@ -27,6 +27,15 @@ function grantedTtl(usage: CacheUsage): Ttl | undefined {
 
 type PartialUsage = Partial<CacheUsage>;
 
+/** Claude's 5m/1h write split from a `cache_creation` record; both `undefined` when `raw` is not a record. */
+function readEphemeralBreakdown(raw: unknown): Pick<CacheUsage, 'write1hTokens' | 'write5mTokens'> {
+  if (!isRecord(raw)) return { write1hTokens: undefined, write5mTokens: undefined };
+  return {
+    write1hTokens: num(raw.ephemeral_1h_input_tokens) ?? 0,
+    write5mTokens: num(raw.ephemeral_5m_input_tokens) ?? 0,
+  };
+}
+
 /** Reads only the fields actually present so later events can override selectively. */
 function readUsage(raw: unknown): PartialUsage | undefined {
   if (!isRecord(raw)) return undefined;
@@ -36,10 +45,7 @@ function readUsage(raw: unknown): PartialUsage | undefined {
     inputTokens: num(raw.input_tokens),
     outputTokens: num(raw.output_tokens),
   };
-  if (isRecord(raw.cache_creation)) {
-    out.write5mTokens = num(raw.cache_creation.ephemeral_5m_input_tokens) ?? 0;
-    out.write1hTokens = num(raw.cache_creation.ephemeral_1h_input_tokens) ?? 0;
-  }
+  if (isRecord(raw.cache_creation)) Object.assign(out, readEphemeralBreakdown(raw.cache_creation));
   return out;
 }
 
@@ -171,6 +177,7 @@ export {
   contextTokens,
   hasCacheActivity,
   grantedTtl,
+  readEphemeralBreakdown,
   parseUsageFromJson,
   parseUsageFromSse,
   parseStopReasonFromJson,
