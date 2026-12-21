@@ -3,6 +3,7 @@ import { SSE_DATA_PREFIX } from '../constants/sse.ts';
 import type { CacheUsage, ResponseIdentity, ResponseParsers } from '../models/cache.ts';
 import { isRecord } from '../utils/is-record.ts';
 import { num } from '../utils/num.ts';
+import { readEphemeralBreakdown } from './usage.ts';
 
 /** OpenAI's per-TTL cache write split; `undefined` when `details` carries no breakdown record. */
 function readWriteBreakdown(
@@ -37,8 +38,9 @@ function readOpenAiUsage(raw: unknown): CacheUsage | undefined {
     cacheWriteTokens: write,
     inputTokens: Math.max(0, promptTokens - read - writeInPrompt),
     outputTokens: num(raw.completion_tokens) ?? 0,
-    write1hTokens: undefined,
-    write5mTokens: undefined,
+    ...readEphemeralBreakdown(
+      isRecord(details.cache_creation) ? details.cache_creation : raw.cache_creation
+    ),
     ...readWriteBreakdown(details.cache_write_tokens_details),
   };
 }
