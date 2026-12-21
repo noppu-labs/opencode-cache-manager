@@ -76,7 +76,7 @@ Known limitations:
 
 ### OmniRoute and other proxies
 
-OmniRoute forwards `prompt_cache_options` and, in its newer builds, `prompt_cache_breakpoint`. In a 2026-12-21 probe the 12h breakpoint reached OpenAI through OmniRoute's Chat Completions endpoint: the response reported its writes at `ttl_12h_tokens`. Older builds drop the breakpoint; the fix is OmniRoute PR #18255 (issue #18254). The `/v1/responses` endpoint ignored the breakpoint in the same probe and cached everything at 30m. Either way keepalive follows the TTL the response reports, so a route that ignores the breakpoint shows `ttl 30m (detected)` and pings every 25 minutes, and no `5m` workaround is needed. Caching turned off on one-off calls works through `prompt_cache_options`.
+OmniRoute forwards `prompt_cache_options` and, in its newer builds, `prompt_cache_breakpoint`. In a 2026-12-21 probe the 12h breakpoint reached OpenAI through OmniRoute's Chat Completions endpoint: the response reported its writes at `ttl_12h_tokens`. Older builds drop the breakpoint; the fix is OmniRoute PR #18255 (issue #18254). The `/v1/responses` endpoint ignored the breakpoint in the same probe and cached everything at 30m. Either way keepalive follows the TTL the response reports, so a route that ignores the breakpoint shows `ttl 30m (detected)` and pings every 25 minutes, and no `5m` workaround is needed as long as the response reports the breakdown. A build that drops the breakpoint and reports no breakdown shows `ttl 12h (requested)` in `1h`, and its 10-hour pings miss the 30m cache, so use `5m` for GPT there. Caching turned off on one-off calls works through `prompt_cache_options`.
 
 Example provider configs with `-1h` variants:
 

@@ -20,8 +20,9 @@
 // /regex/flags is a regex. The value is "anthropic" (manage as Claude), "openai"
 // (manage as GPT-5.6+) or "implicit" (observe only, never rewrite or ping).
 //
-// Some proxies (OmniRoute) drop prompt_cache_breakpoint, so the 12h cache of
-// GPT-5.6+ doesn't reach OpenAI through them; see docs/SUPPORTED_PROVIDERS.md.
+// Older OmniRoute builds drop prompt_cache_breakpoint, so the 12h cache of
+// GPT-5.6+ doesn't reach OpenAI through them. Keepalive follows the TTL the
+// response reports; see docs/SUPPORTED_PROVIDERS.md.
 //
 // Plugin options go in the plugin entry of your own opencode.jsonc, not in this
 // file:
