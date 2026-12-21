@@ -1,6 +1,6 @@
 {
   "name": "@noppu-labs/opencode-cache-manager",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "Prompt-cache manager for OpenCode V2: per-session 5m / 1h / hybrid TTL and keepalive pings for Claude and OpenAI GPT-5.6+ on the Anthropic Messages, Chat Completions and Responses APIs (OpenRouter, proxies), plus a sidebar cache status",
   "keywords": [
     "anthropic",
@@ -19,7 +19,7 @@
     "tui",
     "typescript"
   ],
-  "homepage": "https://toolkit.noppu.com/opencode/opencode-cache-manager",
+  "homepage": "https://toolkit.noppu.com/plugins/opencode-cache-manager",
   "bugs": {
     "url": "https://github.com/noppu-labs/opencode-cache-manager/issues"
   },
