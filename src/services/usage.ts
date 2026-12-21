@@ -13,7 +13,7 @@ function hasCacheActivity(usage: CacheUsage): boolean {
 }
 
 /** Write fields in ascending TTL order, across both provider families. */
-const WRITE_TTLS: readonly (readonly [Ttl, keyof CacheUsage])[] = [
+const WRITE_TTLS: readonly (readonly [Ttl, Extract<keyof CacheUsage, `write${string}Tokens`>])[] = [
   ['5m', 'write5mTokens'],
   ['30m', 'write30mTokens'],
   ['1h', 'write1hTokens'],
