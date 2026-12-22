@@ -1487,6 +1487,52 @@ describe('keepalive engine: review fixes', () => {
     expect(h.pings).toHaveLength(0);
   });
 
+  test('a failed first turn after a switch from GPT to Claude arms no ping', async () => {
+    const h = harness();
+    const gpt: ModelRef = { providerID: 'openai', id: 'gpt-6' };
+    await h.request('s1', write12h, '12h', { model: gpt });
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '12h', ttlSource: 'detected' });
+    await h.advance(MIN);
+    await h.request('s1', undefined, '5m', { model: MODEL });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      nextPingAt: null,
+      skipReason: 'no-cache-seen',
+    });
+    await h.advance(10 * MIN);
+    expect(h.pings).toHaveLength(0);
+
+    await h.request('s1', writeNoBreakdown, '5m', { model: MODEL });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '5m',
+      skipReason: null,
+      nextPingAt: 11 * MIN + PING_OFFSET_MS['5m'],
+    });
+  });
+
+  test('a failed first turn on another model with the same requested TTL arms no ping', async () => {
+    const h = harness();
+    const other: ModelRef = { providerID: 'openrouter', id: 'anthropic/claude-sonnet-5-5' };
+    await h.request('s1', writeNoBreakdown, '5m');
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '5m', ttlSource: 'requested' });
+    await h.advance(MIN);
+    await h.request('s1', undefined, '5m', { model: other });
+    expect(h.engine.snapshot('s1')).toMatchObject({ nextPingAt: null });
+    await h.advance(10 * MIN);
+    expect(h.pings).toHaveLength(0);
+  });
+
+  test('a failed turn on the same model falls back to the confirmed turn and keeps its ping', async () => {
+    const h = harness();
+    await h.request('s1', write5m, '5m');
+    await h.advance(MIN);
+    await h.request('s1', undefined, '5m');
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      lastRequestAt: 0,
+      skipReason: null,
+      nextPingAt: PING_OFFSET_MS['5m'],
+    });
+  });
+
   test('a failed first request leaves nothing confirmed and an ok one confirms its send time', async () => {
     const h = harness();
     h.engine.requestSent('s1', { requestedTtl: '5m', isPing: false });

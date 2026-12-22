@@ -201,6 +201,7 @@ Keepalive skips:
 - sessions whose context is below `minContextTokens` (default 50,000)
 - sessions with keepalive turned off
 - sessions where no cache activity has been seen, such as sessions on models without prompt caching
+- sessions whose first request after switching model failed, since the new model has nothing cached yet; keepalive resumes once a request on it succeeds
 
 All eligible top-level sessions are kept warm at once, not only the one in view. A schedule survives OpenCode reloading the plugin (a config save, for example) and restarting, as long as the cache has not expired in the meantime: the next ping goes out at its original time, and pings already used still count. The conversation bytes a ping reuses are never stored, so pings after a reload use the session's context as OpenCode assembles it until the session's next request. That reads the cache just as well unless another plugin rewrites the history, in which case the first such ping can miss and keepalive stops for the session (`stopped · last ping missed`) until its next request.
 

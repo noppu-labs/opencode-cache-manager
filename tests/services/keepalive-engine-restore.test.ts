@@ -294,6 +294,35 @@ describe('keepalive engine: surviving a plugin reload', () => {
     });
   });
 
+  test('a failed first turn on another model after a reload arms no ping', async () => {
+    const w = world();
+    const first = w.boot();
+    await first.request('s1');
+    const second = await first.reload();
+    await second.advance(60_000);
+    const other: ModelRef = { id: 'anthropic/claude-sonnet-5-5', providerID: 'openrouter' };
+    second.engine.requestSent('s1', {
+      isPing: false,
+      kind: 'primary',
+      model: other,
+      requestedTtl: '5m',
+    });
+    await flush();
+    await second.engine.responseObserved('s1', {
+      isPing: false,
+      kind: 'primary',
+      model: other,
+      ok: false,
+      usage: undefined,
+    });
+    await flush();
+    expect(second.engine.snapshot('s1')).toMatchObject({
+      nextPingAt: null,
+      skipReason: 'no-cache-seen',
+    });
+    expect(w.records.has('s1')).toBe(false);
+  });
+
   test('a disposed engine restores nothing', async () => {
     const w = world();
     const first = w.boot();

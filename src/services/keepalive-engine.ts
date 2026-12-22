@@ -138,6 +138,8 @@ interface SessionState {
   firstPrimaryContext: number | null;
   pendingReturn: PendingReturn | null;
   model: ModelRef | null;
+  /** The model of the latest primary or compaction response the provider answered ok; null before one. */
+  confirmedModel: ModelRef | null;
   /** The record last handed to `persist`, serialized; null when none is stored. */
   lastPersisted: string | null;
 }
@@ -151,7 +153,20 @@ function switchesCache(
 ): boolean {
   if (before !== null && OPENAI_TTLS.has(requested) !== OPENAI_TTLS.has(before)) return true;
   if (model === undefined || previousModel === null) return false;
-  return model.providerID !== previousModel.providerID || model.id !== previousModel.id;
+  return !sameModel(model, previousModel);
+}
+
+function sameModel(left: ModelRef, right: ModelRef): boolean {
+  return left.providerID === right.providerID && left.id === right.id;
+}
+
+/** The session moved to another model since its latest confirmed turn, so the current model has no confirmed cache. */
+function unconfirmedModel(state: SessionState): boolean {
+  return (
+    state.model !== null &&
+    state.confirmedModel !== null &&
+    !sameModel(state.model, state.confirmedModel)
+  );
 }
 
 /**
@@ -251,6 +266,8 @@ class KeepaliveEngine {
       // The request did not reach the cache, so the expiry goes back to the last confirmed request.
       state.lastRequestAt = state.confirmedAt;
       state.pendingReturn = null;
+      // The confirmed turn was on another model, whose cache a ping to this one would miss; an ok response here sets `cacheSeen` again.
+      if (unconfirmedModel(state)) state.cacheSeen = false;
     }
     this.commit(sessionID, state);
     await this.schedule(sessionID);
@@ -286,6 +303,7 @@ class KeepaliveEngine {
     Object.assign(state, record, {
       cacheSeen: true,
       confirmedAt: record.lastRequestAt,
+      confirmedModel: record.model,
       lastPersisted: JSON.stringify(record),
       requestSentAt: record.lastRequestAt,
     });
@@ -445,6 +463,7 @@ class KeepaliveEngine {
       if (pending) this.resolveReturn(sessionID, state, pending, info);
     }
     if (sessionTurn) {
+      state.confirmedModel = info.model ?? state.model;
       state.originalExpiry =
         state.ttl === null || state.confirmedAt === null
           ? null
@@ -591,6 +610,7 @@ class KeepaliveEngine {
       child: undefined,
       childResult: null,
       confirmedAt: null,
+      confirmedModel: null,
       contextTokens: null,
       deferred: false,
       firstPrimaryContext: null,
