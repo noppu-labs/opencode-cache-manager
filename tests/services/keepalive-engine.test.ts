@@ -675,6 +675,29 @@ describe('keepalive engine: scheduling', () => {
     });
   });
 
+  test('GPT 1h mode keeps a detected 12h when the 30m tail is exactly a tenth of the context', async () => {
+    const h = harness();
+    await h.request('s1', write12h, '12h');
+    await h.advance(MIN);
+    await h.request(
+      's1',
+      {
+        ...write12h,
+        inputTokens: 0,
+        cacheReadTokens: 90_000,
+        cacheWriteTokens: 10_000,
+        write30mTokens: 10_000,
+        write12hTokens: 0,
+      },
+      '12h'
+    );
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '12h',
+      ttlSource: 'detected',
+      nextPingAt: MIN + 600 * MIN,
+    });
+  });
+
   test('GPT 1h mode detects 30m when the 30m tail is most of the write', async () => {
     const h = harness();
     await h.request(
@@ -1517,6 +1540,53 @@ describe('keepalive engine: review fixes', () => {
     await h.advance(MIN);
     await h.request('s1', undefined, '5m', { model: other });
     expect(h.engine.snapshot('s1')).toMatchObject({ nextPingAt: null });
+    await h.advance(10 * MIN);
+    expect(h.pings).toHaveLength(0);
+  });
+
+  test('a failed turn back on the confirmed model pings again after a failed turn on another model', async () => {
+    const h = harness();
+    const routeA: ModelRef = { providerID: 'openai', id: 'gpt-6' };
+    const routeB: ModelRef = { providerID: 'omniroute', id: 'gpt-6' };
+    await h.request('s1', write12h, '12h', { model: routeA });
+    await h.advance(MIN);
+    await h.request('s1', undefined, '12h', { model: routeB });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      nextPingAt: null,
+      skipReason: 'no-cache-seen',
+    });
+    await h.advance(MIN);
+    await h.request('s1', undefined, '12h', { model: routeA });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      lastRequestAt: 0,
+      skipReason: null,
+      nextPingAt: PING_OFFSET_MS['12h'],
+    });
+  });
+
+  test('an ok one-off call after a failed turn on another model does not arm a ping', async () => {
+    const h = harness();
+    const gpt: ModelRef = { providerID: 'openai', id: 'gpt-6' };
+    await h.request('s1', write12h, '12h', { model: gpt });
+    await h.advance(MIN);
+    await h.request('s1', undefined, '5m', { model: MODEL });
+    await h.advance(MIN);
+    await h.request('s1', pureRead, '5m', { kind: 'generate', model: MODEL });
+    expect(h.engine.snapshot('s1')).toMatchObject({ nextPingAt: null });
+    await h.advance(10 * MIN);
+    expect(h.pings).toHaveLength(0);
+  });
+
+  test('a first ok response on another model with no cache activity arms no ping', async () => {
+    const h = harness();
+    const gpt: ModelRef = { providerID: 'openai', id: 'gpt-6' };
+    await h.request('s1', write12h, '12h', { model: gpt });
+    await h.advance(MIN);
+    await h.request('s1', noCache, '5m', { model: MODEL });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      nextPingAt: null,
+      skipReason: 'no-cache-seen',
+    });
     await h.advance(10 * MIN);
     expect(h.pings).toHaveLength(0);
   });

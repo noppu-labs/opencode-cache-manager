@@ -140,6 +140,8 @@ interface SessionState {
   model: ModelRef | null;
   /** The model of the latest primary or compaction response the provider answered ok; null before one. */
   confirmedModel: ModelRef | null;
+  /** The latest non-ping request failed; cleared by the next session turn sent or answered ok. */
+  lastTurnFailed: boolean;
   /** The record last handed to `persist`, serialized; null when none is stored. */
   lastPersisted: string | null;
 }
@@ -170,13 +172,37 @@ function unconfirmedModel(state: SessionState): boolean {
 }
 
 /**
+ * Nothing to ping: no cache activity seen, no TTL or no anchor. Nor after a failed turn on a model other than the
+ * confirmed one, since the fallback to the confirmed turn would send the ping to the new model's cold cache.
+ */
+function noCacheSeen(state: SessionState): boolean {
+  if (!state.cacheSeen || state.ttl === null || state.lastRequestAt === null) return true;
+  return state.lastTurnFailed && unconfirmedModel(state);
+}
+
+/** Records the model an ok session turn was answered on; a first answer on another model sets `cacheSeen` on its own. */
+function confirmTurn(
+  state: SessionState,
+  model: ModelRef | null,
+  usage: CacheUsage | undefined
+): void {
+  if (model !== null && state.confirmedModel !== null && !sameModel(model, state.confirmedModel)) {
+    state.cacheSeen = usage !== undefined && hasCacheActivity(usage);
+  }
+  state.confirmedModel = model;
+  state.lastTurnFailed = false;
+}
+
+/**
  * In `1h` mode on GPT the 30m write is the tail after the last 12h breakpoint. A 10h ping still scores a hit while that
- * tail is at most the rest of the context (read >= HIT_RATIO), so a small tail keeps 12h and a large one schedules on 30m.
+ * tail leaves at least HIT_RATIO of the context, so a small tail keeps 12h and a large one schedules on 30m.
  */
 function keeps12h(state: SessionState, usage: CacheUsage): boolean {
   const holds12h =
     (usage.write12hTokens ?? 0) > 0 || (state.ttlSource === 'detected' && state.ttl === '12h');
-  return holds12h && (usage.write30mTokens ?? 0) <= (1 - HIT_RATIO) * contextTokens(usage);
+  const context = contextTokens(usage);
+  // The same test `judgePing` applies to the 10h ping: what the 30m tail leaves must still be a hit.
+  return holds12h && context - (usage.write30mTokens ?? 0) >= HIT_RATIO * context;
 }
 
 class KeepaliveEngine {
@@ -215,6 +241,7 @@ class KeepaliveEngine {
       state.pendingReturn = this.returnCheck(state, state.lastRequestAt, info.split === true);
       this.startStretch(sessionID, state);
       state.split = info.split === true;
+      state.lastTurnFailed = false;
       const previousTtl = state.requestedTtl;
       const previousModel = state.model;
       if (info.model) state.model = info.model;
@@ -266,8 +293,7 @@ class KeepaliveEngine {
       // The request did not reach the cache, so the expiry goes back to the last confirmed request.
       state.lastRequestAt = state.confirmedAt;
       state.pendingReturn = null;
-      // The confirmed turn was on another model, whose cache a ping to this one would miss; an ok response here sets `cacheSeen` again.
-      if (unconfirmedModel(state)) state.cacheSeen = false;
+      state.lastTurnFailed = true;
     }
     this.commit(sessionID, state);
     await this.schedule(sessionID);
@@ -463,7 +489,7 @@ class KeepaliveEngine {
       if (pending) this.resolveReturn(sessionID, state, pending, info);
     }
     if (sessionTurn) {
-      state.confirmedModel = info.model ?? state.model;
+      confirmTurn(state, info.model ?? state.model, info.usage);
       state.originalExpiry =
         state.ttl === null || state.confirmedAt === null
           ? null
@@ -622,6 +648,7 @@ class KeepaliveEngine {
       lastPersisted: null,
       lastPing: null,
       lastRequestAt: null,
+      lastTurnFailed: false,
       maxPings: BUILTIN_DEFAULTS.maxPings,
       minContextTokens: BUILTIN_DEFAULTS.minContextTokens,
       missed: false,
@@ -825,9 +852,7 @@ class KeepaliveEngine {
     if (state.requestedTtl === null) return 'implicit';
     if (state.busy) return 'busy';
     if (!settings.keepalive) return 'disabled';
-    if (!state.cacheSeen || state.ttl === null || state.lastRequestAt === null) {
-      return 'no-cache-seen';
-    }
+    if (noCacheSeen(state)) return 'no-cache-seen';
     if ((state.contextTokens ?? 0) < settings.minContextTokens) return 'small-context';
     if (state.missed) return 'missed';
     if (state.pingsUsed >= settings.maxPings) return 'exhausted';
