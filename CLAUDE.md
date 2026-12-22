@@ -98,7 +98,7 @@ src/
 │   ├── socket-turns.ts        # SocketTurns: per-session socket state (handshake mode, turn in flight, alignment record) and the back-off flag
 │   ├── transport.ts           # providersToForceHttp: WebSocket providers with a model the openai profile manages, for the websocket-off transform
 │   ├── response-observer.ts   # observeResponseUsage: response tee that feeds a ResponseParsers set
-│   ├── usage.ts               # Anthropic usage/SSE parsing and response model identity (ANTHROPIC_PARSERS), shared helpers: contextTokens, hasCacheActivity, grantedTtl
+│   ├── usage.ts               # Anthropic usage/SSE parsing and response model identity (ANTHROPIC_PARSERS), shared helpers: contextTokens, hasCacheActivity, grantedTtl, readEphemeralBreakdown
 │   ├── usage-openai.ts        # openai-chat usage, finish reason and model identity parsing (OPENAI_PARSERS)
 │   └── usage-responses.ts     # openai-responses usage, status and model parsing (RESPONSES_PARSERS), and of one socket event (observeResponsesEvent)
 ├── ui/
