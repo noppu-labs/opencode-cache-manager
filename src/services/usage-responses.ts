@@ -7,7 +7,7 @@ import type {
 } from '../models/cache.ts';
 import { isRecord } from '../utils/is-record.ts';
 import { num } from '../utils/num.ts';
-import { sseEvents } from './usage-openai.ts';
+import { readWriteBreakdown, sseEvents } from './usage-openai.ts';
 
 const TERMINAL_EVENTS = new Set([RESPONSE_COMPLETED_EVENT, RESPONSE_INCOMPLETE_EVENT]);
 const TOOL_CALL_ITEMS = new Set(['function_call', 'custom_tool_call']);
@@ -30,6 +30,7 @@ function readResponsesUsage(raw: unknown): CacheUsage | undefined {
     outputTokens: num(raw.output_tokens) ?? 0,
     write1hTokens: undefined,
     write5mTokens: undefined,
+    ...readWriteBreakdown(details.cache_write_tokens_details),
   };
 }
 

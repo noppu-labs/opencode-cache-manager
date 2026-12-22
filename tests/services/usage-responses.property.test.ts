@@ -8,7 +8,17 @@ import { expectFiniteUsage } from '../helpers/properties.ts';
 
 const junkDetails = fc.oneof(
   fc.jsonValue(),
-  fc.record({ cache_write_tokens: tokenish, cached_tokens: tokenish }, { requiredKeys: [] })
+  fc.record(
+    {
+      cache_write_tokens: tokenish,
+      cache_write_tokens_details: fc.oneof(
+        fc.jsonValue(),
+        fc.record({ ttl_12h_tokens: tokenish, ttl_30m_tokens: tokenish }, { requiredKeys: [] })
+      ),
+      cached_tokens: tokenish,
+    },
+    { requiredKeys: [] }
+  )
 );
 
 const junkResponse = fc.record(
@@ -52,6 +62,8 @@ const known = fc
       inputTokens: extra,
       outputTokens: 0,
       write1hTokens: undefined,
+      write30mTokens: undefined,
+      write12hTokens: undefined,
       write5mTokens: undefined,
     },
     response: {
@@ -88,6 +100,25 @@ describe('RESPONSES_PARSERS properties', () => {
         expect(RESPONSES_PARSERS.fromJson(response).usage).toEqual(expected);
         const text = `event: response.completed\ndata: ${JSON.stringify({ response, type: 'response.completed' })}\n\n`;
         expect(RESPONSES_PARSERS.fromSse(text).usage).toEqual(expected);
+      })
+    );
+  });
+
+  test('reads back a per-TTL write breakdown', async () => {
+    await fc.assert(
+      fc.property(fc.nat(), fc.nat(), (m30, h12) => {
+        const response = {
+          usage: {
+            input_tokens: m30 + h12,
+            input_tokens_details: {
+              cache_write_tokens: m30 + h12,
+              cache_write_tokens_details: { ttl_12h_tokens: h12, ttl_30m_tokens: m30 },
+            },
+          },
+        };
+        const { usage } = RESPONSES_PARSERS.fromJson(response);
+        expect(usage?.write30mTokens).toBe(m30);
+        expect(usage?.write12hTokens).toBe(h12);
       })
     );
   });

@@ -171,3 +171,21 @@ describe('ANTHROPIC_PARSERS identity', () => {
     expect(ANTHROPIC_PARSERS.fromSse(start({ model: '' })).identity).toBeUndefined();
   });
 });
+
+describe('grantedTtl on OpenAI', () => {
+  const base = parseUsageFromJson({ usage: { input_tokens: 1 } })!;
+  const usage = (write30mTokens: number, write12hTokens: number) => ({
+    ...base,
+    write5mTokens: undefined,
+    write1hTokens: undefined,
+    write30mTokens,
+    write12hTokens,
+  });
+
+  test('grantedTtl picks the shortest TTL written on OpenAI', () => {
+    expect(grantedTtl(usage(7, 27_903))).toBe('30m');
+    expect(grantedTtl(usage(0, 27_903))).toBe('12h');
+    expect(grantedTtl(usage(500, 0))).toBe('30m');
+    expect(grantedTtl(usage(0, 0))).toBeUndefined();
+  });
+});

@@ -2,8 +2,10 @@ import { describe, expect, test } from 'bun:test';
 
 import * as fc from 'fast-check';
 
-import { ANTHROPIC_PARSERS } from '../../src/services/usage.ts';
-import { numberish, sseText } from '../helpers/arbitraries.ts';
+import { TTL_MS } from '../../src/constants/keepalive.ts';
+import type { Ttl } from '../../src/models/cache.ts';
+import { ANTHROPIC_PARSERS, grantedTtl } from '../../src/services/usage.ts';
+import { cacheUsage, numberish, sseText } from '../helpers/arbitraries.ts';
 import { expectFiniteUsage } from '../helpers/properties.ts';
 
 const junkUsage = fc.record(
@@ -81,6 +83,8 @@ describe('ANTHROPIC_PARSERS properties', () => {
           outputTokens: c.output,
           write1hTokens: c.w1h,
           write5mTokens: c.w5m,
+          write30mTokens: undefined,
+          write12hTokens: undefined,
         });
       })
     );
@@ -105,9 +109,29 @@ describe('ANTHROPIC_PARSERS properties', () => {
             outputTokens: delta.output_tokens ?? c.output,
             write1hTokens: c.w1h,
             write5mTokens: c.w5m,
+            write30mTokens: undefined,
+            write12hTokens: undefined,
           });
         }
       )
+    );
+  });
+});
+
+describe('grantedTtl properties', () => {
+  test('grantedTtl is the shortest TTL with a positive write', async () => {
+    await fc.assert(
+      fc.property(cacheUsage, (usage) => {
+        const writes: [Ttl, number | undefined][] = [
+          ['5m', usage.write5mTokens],
+          ['30m', usage.write30mTokens],
+          ['1h', usage.write1hTokens],
+          ['12h', usage.write12hTokens],
+        ];
+        const positive = writes.filter(([, tokens]) => (tokens ?? 0) > 0).map(([ttl]) => ttl);
+        const shortest = positive.toSorted((a, b) => TTL_MS[a] - TTL_MS[b])[0];
+        expect(grantedTtl(usage)).toBe(shortest);
+      })
     );
   });
 });

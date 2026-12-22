@@ -12,8 +12,6 @@ const PING_OFFSET_MS: Record<Ttl, number> = {
   '12h': 36_000_000,
   '30m': 1_500_000,
 };
-/** TTLs a response's usage can report (Anthropic write breakdown); the others are only ever requested. */
-const DETECTABLE_TTLS: ReadonlySet<Ttl> = new Set(['5m', '1h']);
 const HIT_RATIO = 0.9;
 /** A socket turn with no terminal event (aborted, socket dropped) is swept once in flight this long. */
 const STALE_TURN_MS = TTL_MS['1h'];
@@ -33,7 +31,6 @@ const SKIPPED_PING_HEADER = 'x-cache-manager-skipped-ping';
 export {
   TTL_MS,
   PING_OFFSET_MS,
-  DETECTABLE_TTLS,
   HIT_RATIO,
   STALE_TURN_MS,
   RETRY_DELAY_MS,

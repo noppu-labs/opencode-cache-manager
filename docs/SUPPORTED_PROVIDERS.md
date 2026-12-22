@@ -27,7 +27,7 @@ The Claude column applies on the Anthropic Messages and Chat Completions wires, 
 
 The plugin never sends a request-level `prompt_cache_options.ttl`. It is ignored on Chat Completions and OpenRouter rejects it with a 400 on Responses unless `mode` is `"explicit"`, and explicit mode on a normal turn would disable the automatic cache for the message tail. The 12h lifetime is always a `ttl` on the breakpoint itself. Pings are never changed beyond aligning their messages with the session's last request.
 
-OpenAI's usage reports how many tokens were read and written but not the lifetime, so the sidebar shows `ttl 30m (requested)` or `ttl 12h (requested)`.
+OpenAI's usage reports how many tokens were read and written, and on the Responses API and on Chat Completions through a proxy that passes it on, how many were written at each TTL. The sidebar shows `ttl 30m (detected)` or `ttl 12h (detected)` from that breakdown, and `(requested)` when the response has none.
 
 Older models such as `gpt-5` answer 400 to `prompt_cache_options` and `prompt_cache_breakpoint`, so the plugin never sends them. A model counts as GPT-5.6+ only when its name matches (`gpt-5.6` and up, `gpt-6` and up) or when you map it yourself with `"openai"` in `cacheProfiles`.
 
@@ -47,7 +47,7 @@ A model counts as Claude or GPT-5.6+, in this order:
 
 Anything else is treated as implicit. A `-1h` variant on an implicit model has its `x-cache-ttl` header stripped and nothing else changed.
 
-On Chat Completions, Claude requests in `1h` and `hybrid` carry the same `anthropic-beta: extended-cache-ttl-2025-04-11` header as on the Anthropic wire. OpenRouter adds it itself, but some proxies need it before they honour the 1h TTL. GPT requests never get that header. The OpenAI usage format doesn't say which TTL the provider granted, so the sidebar shows `ttl 1h (requested)` for Claude there, and `30m` or `12h` for GPT.
+On Chat Completions, Claude requests in `1h` and `hybrid` carry the same `anthropic-beta: extended-cache-ttl-2025-04-11` header as on the Anthropic wire. OpenRouter adds it itself, but some proxies need it before they honour the 1h TTL. GPT requests never get that header. For Claude the sidebar shows `ttl 1h (detected)` when the proxy passes Claude's `cache_creation` breakdown through (OmniRoute does), and `(requested)` otherwise (OpenRouter sends none). For GPT it shows `(detected)` when the proxy passes the TTL breakdown through (OmniRoute and OpenRouter do), and `(requested)` otherwise.
 
 ### Native `openai` provider and the WebSocket
 
@@ -76,7 +76,7 @@ Known limitations:
 
 ### OmniRoute and other proxies
 
-OmniRoute forwards `prompt_cache_options` but currently drops `prompt_cache_breakpoint`. Through it, caching turned off on one-off calls works, while the 12h lifetime (`1h` and `hybrid` modes) does not reach OpenAI yet: the request is expected to be billed as the automatic 30m cache (observed in the probe, not measured for every route). This is fixed upstream in OmniRoute PR #18255 (issue #18254, merged 2026-10-27) but not yet in a release (the latest is v3.8.52); until a release includes it, reach GPT-5.6+ through OpenRouter or OpenAI directly if you want 12h. In `1h` keepalive still pings on the 12h schedule, so on OmniRoute those pings are expected to arrive after the 30m cache is gone and miss (expected, not measured). Use `5m` for GPT sessions on such a proxy until a release includes the fix.
+OmniRoute forwards `prompt_cache_options` and, in its newer builds, `prompt_cache_breakpoint`. In a 2026-12-21 probe the 12h breakpoint reached OpenAI through OmniRoute's Chat Completions endpoint: the response reported its writes at `ttl_12h_tokens`. Older builds drop the breakpoint; the fix is OmniRoute PR #18255 (issue #18254). The `/v1/responses` endpoint ignored the breakpoint in the same probe and cached everything at 30m. Either way keepalive follows the TTL the response reports, so a route that ignores the breakpoint shows `ttl 30m (detected)` and pings every 25 minutes, and no `5m` workaround is needed as long as the response reports the breakdown. A build that drops the breakpoint and reports no breakdown shows `ttl 12h (requested)` in `1h`, and its 10-hour pings miss the 30m cache, so use `5m` for GPT there. Caching turned off on one-off calls works through `prompt_cache_options`.
 
 Example provider configs with `-1h` variants:
 

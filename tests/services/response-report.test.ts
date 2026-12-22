@@ -11,6 +11,8 @@ const USAGE = {
   outputTokens: 4,
   write1hTokens: undefined,
   write5mTokens: undefined,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
 };
 
 function fakeEngine() {
@@ -67,7 +69,33 @@ describe('reportResponse debug trace', () => {
         sessionID: 'ses_a',
         stopReason: 'stop',
         unmanaged: false,
+        write5m: null,
+        write1h: null,
+        write30m: null,
+        write12h: null,
       }),
     ]);
+  });
+
+  test('logs the per-TTL cache writes in response.parsed', async () => {
+    const { engine } = fakeEngine();
+    await reportResponse(engine, 'ses_a', {
+      ...base,
+      usage: {
+        ...USAGE,
+        write5mTokens: 0,
+        write1hTokens: 0,
+        write30mTokens: 39,
+        write12hTokens: 31_516,
+      },
+    });
+    expect(trace.events().find((e) => e.ev === 'response.parsed')).toMatchObject({
+      cacheRead: 10,
+      cacheWrite: 20,
+      write5m: 0,
+      write1h: 0,
+      write30m: 39,
+      write12h: 31_516,
+    });
   });
 });

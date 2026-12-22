@@ -3,6 +3,18 @@ import { SSE_DATA_PREFIX } from '../constants/sse.ts';
 import type { CacheUsage, ResponseIdentity, ResponseParsers } from '../models/cache.ts';
 import { isRecord } from '../utils/is-record.ts';
 import { num } from '../utils/num.ts';
+import { readEphemeralBreakdown } from './usage.ts';
+
+/** OpenAI's per-TTL cache write split; `undefined` when `details` carries no breakdown record. */
+function readWriteBreakdown(
+  details: unknown
+): Pick<CacheUsage, 'write12hTokens' | 'write30mTokens'> {
+  if (!isRecord(details)) return { write12hTokens: undefined, write30mTokens: undefined };
+  return {
+    write12hTokens: num(details.ttl_12h_tokens) ?? 0,
+    write30mTokens: num(details.ttl_30m_tokens) ?? 0,
+  };
+}
 
 /**
  * Maps a Chat Completions `usage` block into `CacheUsage`. Cache writes are
@@ -26,8 +38,10 @@ function readOpenAiUsage(raw: unknown): CacheUsage | undefined {
     cacheWriteTokens: write,
     inputTokens: Math.max(0, promptTokens - read - writeInPrompt),
     outputTokens: num(raw.completion_tokens) ?? 0,
-    write1hTokens: undefined,
-    write5mTokens: undefined,
+    ...readEphemeralBreakdown(
+      isRecord(details.cache_creation) ? details.cache_creation : raw.cache_creation
+    ),
+    ...readWriteBreakdown(details.cache_write_tokens_details),
   };
 }
 
@@ -124,6 +138,7 @@ const OPENAI_PARSERS: ResponseParsers = {
 };
 
 export {
+  readWriteBreakdown,
   sseEvents,
   parseOpenAiUsageFromJson,
   parseOpenAiUsageFromSse,

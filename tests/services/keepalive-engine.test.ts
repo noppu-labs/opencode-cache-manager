@@ -26,6 +26,8 @@ const write1h: CacheUsage = {
   cacheWriteTokens: 80_000,
   outputTokens: 0,
   write5mTokens: 0,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
   write1hTokens: 80_000,
 };
 const write5m: CacheUsage = { ...write1h, write5mTokens: 80_000, write1hTokens: 0 };
@@ -33,6 +35,8 @@ const writeNoBreakdown: CacheUsage = {
   ...write1h,
   outputTokens: 0,
   write5mTokens: undefined,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
   write1hTokens: undefined,
 };
 const pureRead: CacheUsage = {
@@ -41,14 +45,28 @@ const pureRead: CacheUsage = {
   cacheWriteTokens: 0,
   outputTokens: 0,
   write5mTokens: 0,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
   write1hTokens: 0,
 };
+const write12h: CacheUsage = {
+  ...pureRead,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 80_000,
+  write5mTokens: undefined,
+  write1hTokens: undefined,
+  write30mTokens: 0,
+  write12hTokens: 80_000,
+};
+const writeGptSplit: CacheUsage = { ...write12h, write30mTokens: 33, write12hTokens: 79_967 };
 const noCache: CacheUsage = {
   inputTokens: 80_100,
   cacheReadTokens: 0,
   cacheWriteTokens: 0,
   outputTokens: 0,
   write5mTokens: 0,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
   write1hTokens: 0,
 };
 const smallWrite: CacheUsage = {
@@ -57,6 +75,8 @@ const smallWrite: CacheUsage = {
   cacheWriteTokens: 30_000,
   outputTokens: 0,
   write5mTokens: 0,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
   write1hTokens: 30_000,
 };
 const hit: CacheUsage = { ...pureRead, cacheReadTokens: 80_100 };
@@ -66,6 +86,8 @@ const miss: CacheUsage = {
   cacheWriteTokens: 79_000,
   outputTokens: 0,
   write5mTokens: 0,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
   write1hTokens: 79_000,
 };
 
@@ -473,6 +495,80 @@ describe('keepalive engine: scheduling', () => {
     });
     await h.advance(25 * MIN);
     expect(h.pings).toEqual([{ sessionID: 's1', at: 35 * MIN }]);
+  });
+
+  test('a detected GPT 12h gives way to a requested 5m after a switch to Claude', async () => {
+    const h = harness();
+    await h.request('s1', write12h, '12h');
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '12h', ttlSource: 'detected' });
+    await h.advance(MIN);
+    await h.request('s1', writeNoBreakdown, '5m');
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '5m',
+      ttlSource: 'requested',
+      nextPingAt: MIN + PING_OFFSET_MS['5m'],
+    });
+  });
+
+  test('GPT hybrid split detects 30m', async () => {
+    const h = harness();
+    await h.request('s1', writeGptSplit, '30m', { split: true });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '30m',
+      ttlSource: 'detected',
+      nextPingAt: PING_OFFSET_MS['30m'],
+    });
+  });
+
+  test('GPT 1h mode detects 12h and pings at 10h', async () => {
+    const h = harness();
+    await h.request('s1', write12h, '12h');
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '12h',
+      ttlSource: 'detected',
+      nextPingAt: 600 * MIN,
+    });
+  });
+
+  test('GPT 1h mode keeps 12h when a 30m tail is also written', async () => {
+    const h = harness();
+    await h.request('s1', { ...write12h, write30mTokens: 39, write12hTokens: 31_516 }, '12h');
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '12h',
+      ttlSource: 'detected',
+      nextPingAt: 600 * MIN,
+    });
+  });
+
+  test('GPT 1h mode on a route that ignores the breakpoint detects 30m', async () => {
+    const h = harness();
+    await h.request('s1', { ...write12h, write30mTokens: 27_913, write12hTokens: 0 }, '12h');
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '30m',
+      ttlSource: 'detected',
+      nextPingAt: PING_OFFSET_MS['30m'],
+    });
+  });
+
+  test('a detected GPT 12h gives way to a requested 5m on a compaction turn', async () => {
+    const h = harness();
+    await h.request('s1', write12h, '12h');
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '12h', ttlSource: 'detected' });
+    await h.advance(MIN);
+    await h.request('s1', writeNoBreakdown, '5m', { kind: 'compaction' });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '5m',
+      ttlSource: 'requested',
+      nextPingAt: MIN + PING_OFFSET_MS['5m'],
+    });
+  });
+
+  test('a detected 12h survives a pure read on the same family', async () => {
+    const h = harness();
+    await h.request('s1', write12h, '12h');
+    await h.advance(MIN);
+    await h.request('s1', pureRead, '12h');
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '12h', ttlSource: 'detected' });
   });
 
   test('12h requested pings at 10h and stays requested without a breakdown', async () => {
@@ -1689,6 +1785,8 @@ describe('keepalive engine: requested TTL without a write breakdown', () => {
     cacheWriteTokens: 500,
     outputTokens: 0,
     write5mTokens: undefined,
+    write30mTokens: undefined,
+    write12hTokens: undefined,
     write1hTokens: undefined,
   };
 
@@ -1741,6 +1839,8 @@ describe('keepalive engine: savings', () => {
     cacheWriteTokens: 80_000,
     outputTokens: 0,
     write5mTokens: 60_000,
+    write30mTokens: undefined,
+    write12hTokens: undefined,
     write1hTokens: 20_000,
   };
 
@@ -1934,6 +2034,8 @@ describe('keepalive engine: savings', () => {
         cacheWriteTokens: 62_000,
         write1hTokens: 2000,
         write5mTokens: 60_000,
+        write30mTokens: undefined,
+        write12hTokens: undefined,
       };
       await splitPingAndReturn(h, partial);
       expect(rescues(h)).toEqual([['stretchRescued', 's1', priced(), 60_000, '5m', 80_100]]);
@@ -1967,6 +2069,8 @@ describe('keepalive engine: savings', () => {
         ...hybridWrite,
         cacheWriteTokens: 80_000,
         write5mTokens: 0,
+        write30mTokens: undefined,
+        write12hTokens: undefined,
         write1hTokens: 80_000,
       };
       await h.request('s1', full, '1h');
@@ -2202,6 +2306,7 @@ describe('debug log', () => {
       sessionID: 's1',
       skipReason: null,
       ttl: '1h',
+      ttlSource: 'detected',
     });
     expect(
       events.slice(fired + 1).find((event) => event.ev === 'engine.pingObserved')

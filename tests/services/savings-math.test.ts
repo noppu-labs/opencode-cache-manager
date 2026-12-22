@@ -20,6 +20,8 @@ const usage: CacheUsage = {
   outputTokens: 2,
   write1hTokens: undefined,
   write5mTokens: undefined,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
 };
 const price: ModelPrice = { cacheRead: 0.3, cacheWrite: 3.75, input: 3, output: 15 };
 

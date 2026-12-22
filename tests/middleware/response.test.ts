@@ -31,6 +31,8 @@ const WRITE_1H_PARSED = {
   cacheWriteTokens: 60_000,
   outputTokens: 0,
   write5mTokens: 0,
+  write30mTokens: undefined,
+  write12hTokens: undefined,
   write1hTokens: 60_000,
 };
 

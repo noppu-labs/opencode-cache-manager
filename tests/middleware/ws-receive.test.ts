@@ -131,6 +131,8 @@ describe('createWsReceiveHook on a completed turn', () => {
           outputTokens: 5,
           write1hTokens: undefined,
           write5mTokens: undefined,
+          write30mTokens: undefined,
+          write12hTokens: undefined,
         },
       },
       sessionID: 'ses_a',

@@ -12,18 +12,29 @@ function hasCacheActivity(usage: CacheUsage): boolean {
   return usage.cacheReadTokens + usage.cacheWriteTokens > 0;
 }
 
-/**
- * The TTL the response was actually billed at. Any 5m write wins because a
- * request with a 5m breakpoint expires its tail at 5m; `undefined` when there
- * was no write or no breakdown.
- */
+/** Write fields in ascending TTL order, across both provider families. */
+const WRITE_TTLS: readonly (readonly [Ttl, Extract<keyof CacheUsage, `write${string}Tokens`>])[] = [
+  ['5m', 'write5mTokens'],
+  ['30m', 'write30mTokens'],
+  ['1h', 'write1hTokens'],
+  ['12h', 'write12hTokens'],
+];
+
+/** The shortest TTL with a write, since the cache expires at its earliest breakpoint; `undefined` when there was no write or no breakdown. */
 function grantedTtl(usage: CacheUsage): Ttl | undefined {
-  if ((usage.write5mTokens ?? 0) > 0) return '5m';
-  if ((usage.write1hTokens ?? 0) > 0) return '1h';
-  return undefined;
+  return WRITE_TTLS.find(([, field]) => (usage[field] ?? 0) > 0)?.[0];
 }
 
 type PartialUsage = Partial<CacheUsage>;
+
+/** Claude's 5m/1h write split from a `cache_creation` record; both `undefined` when `raw` is not a record. */
+function readEphemeralBreakdown(raw: unknown): Pick<CacheUsage, 'write1hTokens' | 'write5mTokens'> {
+  if (!isRecord(raw)) return { write1hTokens: undefined, write5mTokens: undefined };
+  return {
+    write1hTokens: num(raw.ephemeral_1h_input_tokens) ?? 0,
+    write5mTokens: num(raw.ephemeral_5m_input_tokens) ?? 0,
+  };
+}
 
 /** Reads only the fields actually present so later events can override selectively. */
 function readUsage(raw: unknown): PartialUsage | undefined {
@@ -34,10 +45,7 @@ function readUsage(raw: unknown): PartialUsage | undefined {
     inputTokens: num(raw.input_tokens),
     outputTokens: num(raw.output_tokens),
   };
-  if (isRecord(raw.cache_creation)) {
-    out.write5mTokens = num(raw.cache_creation.ephemeral_5m_input_tokens) ?? 0;
-    out.write1hTokens = num(raw.cache_creation.ephemeral_1h_input_tokens) ?? 0;
-  }
+  if (isRecord(raw.cache_creation)) Object.assign(out, readEphemeralBreakdown(raw.cache_creation));
   return out;
 }
 
@@ -49,6 +57,8 @@ function finalize(partial: PartialUsage): CacheUsage {
     outputTokens: partial.outputTokens ?? 0,
     write1hTokens: partial.write1hTokens,
     write5mTokens: partial.write5mTokens,
+    write12hTokens: undefined,
+    write30mTokens: undefined,
   };
 }
 
@@ -167,6 +177,7 @@ export {
   contextTokens,
   hasCacheActivity,
   grantedTtl,
+  readEphemeralBreakdown,
   parseUsageFromJson,
   parseUsageFromSse,
   parseStopReasonFromJson,
