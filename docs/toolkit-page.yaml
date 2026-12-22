@@ -118,12 +118,12 @@ security:
   bestPractices: 16186
   verify:
     commands:
-      - gh attestation verify noppu-labs-opencode-cache-manager-0.12.1.tgz --repo noppu-labs/opencode-cache-manager
-    note: Download the tarball from the v0.12.1 GitHub release first.
+      - gh attestation verify noppu-labs-opencode-cache-manager-*.tgz --repo noppu-labs/opencode-cache-manager
+    note: Download the tarball from the latest GitHub release first.
   onYourMachine:
     - >-
       It runs inside OpenCode, reads model requests and responses, and rewrites cache fields and
-      cache headers. The request's URL and API key stay as OpenCode built them.
+      headers. Pings reuse your last request's messages. URLs and API keys are left unchanged.
     - >-
       Keepalive is on by default. It has OpenCode send paid pings to an idle session's model, at
       most 5 per idle stretch unless you change `maxPings`.
