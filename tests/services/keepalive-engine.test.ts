@@ -571,6 +571,80 @@ describe('keepalive engine: scheduling', () => {
     expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '12h', ttlSource: 'detected' });
   });
 
+  test('a GPT 30m detected on a Claude-pinned alias survives the next 5m turn', async () => {
+    const h = harness();
+    await h.request('s1', { ...write12h, write30mTokens: 80_000, write12hTokens: 0 }, '5m');
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'detected' });
+    await h.advance(MIN);
+    h.engine.requestSent('s1', { requestedTtl: '5m', isPing: false, model: MODEL });
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'detected' });
+    await h.engine.responseObserved('s1', {
+      usage: pureRead,
+      ok: true,
+      isPing: false,
+      kind: 'primary',
+      model: MODEL,
+    });
+    await h.flush();
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '30m',
+      ttlSource: 'detected',
+      nextPingAt: MIN + 25 * MIN,
+    });
+  });
+
+  test('a GPT 30m detected on a Claude-pinned alias survives the next 1h turn', async () => {
+    const h = harness();
+    await h.request('s1', { ...write12h, write30mTokens: 80_000, write12hTokens: 0 }, '1h');
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'detected' });
+    await h.advance(MIN);
+    await h.request('s1', pureRead, '1h');
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '30m',
+      ttlSource: 'detected',
+      nextPingAt: MIN + 25 * MIN,
+    });
+  });
+
+  test('a detected GPT 12h gives way to a requested 30m after a route switch', async () => {
+    const h = harness();
+    const routeA: ModelRef = { providerID: 'openai', id: 'gpt-6' };
+    const routeB: ModelRef = { providerID: 'omniroute', id: 'gpt-6' };
+    await h.request('s1', write12h, '12h', { model: routeA });
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '12h', ttlSource: 'detected' });
+    await h.advance(MIN);
+    await h.request('s1', writeNoBreakdown, '30m', { model: routeB });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '30m',
+      ttlSource: 'requested',
+      nextPingAt: MIN + 25 * MIN,
+    });
+  });
+
+  test('a detected Claude 1h gives way to a requested 5m after a route switch', async () => {
+    const h = harness();
+    const routeA: ModelRef = { providerID: 'omniroute', id: 'claude-sonnet-5-5' };
+    const routeB: ModelRef = { providerID: 'openrouter', id: 'anthropic/claude-sonnet-5-5' };
+    await h.request('s1', write1h, '1h', { model: routeA });
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '1h', ttlSource: 'detected' });
+    await h.advance(MIN);
+    await h.request('s1', writeNoBreakdown, '5m', { model: routeB });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '5m',
+      ttlSource: 'requested',
+      nextPingAt: MIN + 4 * MIN,
+    });
+  });
+
+  test('a family switch shows the requested TTL while the turn is in flight', async () => {
+    const h = harness();
+    await h.request('s1', write12h, '12h');
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '12h', ttlSource: 'detected' });
+    await h.advance(MIN);
+    h.engine.requestSent('s1', { requestedTtl: '5m', isPing: false, model: MODEL });
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '5m', ttlSource: 'requested' });
+  });
+
   test('12h requested pings at 10h and stays requested without a breakdown', async () => {
     const h = harness();
     await h.request('s1', writeNoBreakdown, '12h');

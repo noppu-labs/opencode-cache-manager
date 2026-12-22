@@ -142,6 +142,18 @@ interface SessionState {
   lastPersisted: string | null;
 }
 
+/** The turn moves to another model, or its requested TTL to the other family (5m/1h vs 30m/12h). */
+function switchesCache(
+  requested: Ttl,
+  before: Ttl | null,
+  model: ModelRef | undefined,
+  previousModel: ModelRef | null
+): boolean {
+  if (before !== null && OPENAI_TTLS.has(requested) !== OPENAI_TTLS.has(before)) return true;
+  if (model === undefined || previousModel === null) return false;
+  return model.providerID !== previousModel.providerID || model.id !== previousModel.id;
+}
+
 class KeepaliveEngine {
   private readonly sessions = new Map<string, SessionState>();
   private disposed = false;
@@ -178,18 +190,19 @@ class KeepaliveEngine {
       state.pendingReturn = this.returnCheck(state, state.lastRequestAt, info.split === true);
       this.startStretch(sessionID, state);
       state.split = info.split === true;
+      const previousTtl = state.requestedTtl;
+      const previousModel = state.model;
       if (info.model) state.model = info.model;
       state.requestedTtl = info.requestedTtl;
-      // A detected TTL describes one provider's cache, so a switch to the other family (5m/1h vs 30m/12h) drops it.
+      // A detected TTL describes one model's cache: a model switch, or a requested TTL moving to the other family (5m/1h vs 30m/12h), drops it.
       const requested = info.requestedTtl;
       if (
         state.ttlSource === 'detected' &&
         requested !== null &&
-        state.ttl !== null &&
-        OPENAI_TTLS.has(requested) !== OPENAI_TTLS.has(state.ttl)
+        switchesCache(requested, previousTtl ?? state.ttl, info.model, previousModel)
       ) {
-        state.ttl = null;
-        state.ttlSource = null;
+        state.ttl = requested;
+        state.ttlSource = 'requested';
       }
     }
     state.pingsUsed = 0;
