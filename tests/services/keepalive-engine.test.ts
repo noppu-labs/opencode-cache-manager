@@ -571,6 +571,147 @@ describe('keepalive engine: scheduling', () => {
     expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '12h', ttlSource: 'detected' });
   });
 
+  test('a GPT 30m detected on a Claude-pinned alias survives the next 5m turn', async () => {
+    const h = harness();
+    await h.request('s1', { ...write12h, write30mTokens: 80_000, write12hTokens: 0 }, '5m');
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'detected' });
+    await h.advance(MIN);
+    h.engine.requestSent('s1', { requestedTtl: '5m', isPing: false, model: MODEL });
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'detected' });
+    await h.engine.responseObserved('s1', {
+      usage: pureRead,
+      ok: true,
+      isPing: false,
+      kind: 'primary',
+      model: MODEL,
+    });
+    await h.flush();
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '30m',
+      ttlSource: 'detected',
+      nextPingAt: MIN + 25 * MIN,
+    });
+  });
+
+  test('a GPT 30m detected on a Claude-pinned alias survives the next 1h turn', async () => {
+    const h = harness();
+    await h.request('s1', { ...write12h, write30mTokens: 80_000, write12hTokens: 0 }, '1h');
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'detected' });
+    await h.advance(MIN);
+    await h.request('s1', pureRead, '1h');
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '30m',
+      ttlSource: 'detected',
+      nextPingAt: MIN + 25 * MIN,
+    });
+  });
+
+  test('a detected GPT 12h gives way to a requested 30m after a route switch', async () => {
+    const h = harness();
+    const routeA: ModelRef = { providerID: 'openai', id: 'gpt-6' };
+    const routeB: ModelRef = { providerID: 'omniroute', id: 'gpt-6' };
+    await h.request('s1', write12h, '12h', { model: routeA });
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '12h', ttlSource: 'detected' });
+    await h.advance(MIN);
+    await h.request('s1', writeNoBreakdown, '30m', { model: routeB });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '30m',
+      ttlSource: 'requested',
+      nextPingAt: MIN + 25 * MIN,
+    });
+  });
+
+  test('a detected Claude 1h gives way to a requested 5m after a route switch', async () => {
+    const h = harness();
+    const routeA: ModelRef = { providerID: 'omniroute', id: 'claude-sonnet-5-5' };
+    const routeB: ModelRef = { providerID: 'openrouter', id: 'anthropic/claude-sonnet-5-5' };
+    await h.request('s1', write1h, '1h', { model: routeA });
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '1h', ttlSource: 'detected' });
+    await h.advance(MIN);
+    await h.request('s1', writeNoBreakdown, '5m', { model: routeB });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '5m',
+      ttlSource: 'requested',
+      nextPingAt: MIN + 4 * MIN,
+    });
+  });
+
+  test('a family switch shows the requested TTL while the turn is in flight', async () => {
+    const h = harness();
+    await h.request('s1', write12h, '12h');
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '12h', ttlSource: 'detected' });
+    await h.advance(MIN);
+    h.engine.requestSent('s1', { requestedTtl: '5m', isPing: false, model: MODEL });
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '5m', ttlSource: 'requested' });
+  });
+
+  test('GPT 1h mode keeps a detected 12h when the next turn writes only a small 30m tail', async () => {
+    // Probe 2026-12-21, OpenRouter, openai/gpt-6-luna: turn 2 ends in an image-only user message.
+    const h = harness({ settings: { minContextTokens: 10_000 } });
+    const turn1: CacheUsage = {
+      ...write12h,
+      inputTokens: 3,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 30_610,
+      write12hTokens: 30_610,
+      write30mTokens: 0,
+    };
+    const turn2: CacheUsage = {
+      ...write12h,
+      inputTokens: 3,
+      cacheReadTokens: 30_610,
+      cacheWriteTokens: 52,
+      write12hTokens: 0,
+      write30mTokens: 52,
+    };
+    await h.request('s1', turn1, '12h');
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '12h', ttlSource: 'detected' });
+    await h.advance(MIN);
+    await h.request('s1', turn2, '12h');
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '12h',
+      ttlSource: 'detected',
+      nextPingAt: MIN + 600 * MIN,
+    });
+  });
+
+  test('GPT 1h mode keeps a detected 12h when the 30m tail is exactly a tenth of the context', async () => {
+    const h = harness();
+    await h.request('s1', write12h, '12h');
+    await h.advance(MIN);
+    await h.request(
+      's1',
+      {
+        ...write12h,
+        inputTokens: 0,
+        cacheReadTokens: 90_000,
+        cacheWriteTokens: 10_000,
+        write30mTokens: 10_000,
+        write12hTokens: 0,
+      },
+      '12h'
+    );
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '12h',
+      ttlSource: 'detected',
+      nextPingAt: MIN + 600 * MIN,
+    });
+  });
+
+  test('GPT 1h mode detects 30m when the 30m tail is most of the write', async () => {
+    const h = harness();
+    await h.request(
+      's1',
+      { ...write12h, cacheWriteTokens: 71_000, write30mTokens: 70_000, write12hTokens: 1000 },
+      '12h'
+    );
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '30m',
+      ttlSource: 'detected',
+      nextPingAt: PING_OFFSET_MS['30m'],
+    });
+  });
+
   test('12h requested pings at 10h and stays requested without a breakdown', async () => {
     const h = harness();
     await h.request('s1', writeNoBreakdown, '12h');
@@ -1367,6 +1508,99 @@ describe('keepalive engine: review fixes', () => {
     expect(h.engine.snapshot('s1')).toMatchObject({ lastRequestAt: 0, nextPingAt: null });
     await h.advance(30 * MIN);
     expect(h.pings).toHaveLength(0);
+  });
+
+  test('a failed first turn after a switch from GPT to Claude arms no ping', async () => {
+    const h = harness();
+    const gpt: ModelRef = { providerID: 'openai', id: 'gpt-6' };
+    await h.request('s1', write12h, '12h', { model: gpt });
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '12h', ttlSource: 'detected' });
+    await h.advance(MIN);
+    await h.request('s1', undefined, '5m', { model: MODEL });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      nextPingAt: null,
+      skipReason: 'no-cache-seen',
+    });
+    await h.advance(10 * MIN);
+    expect(h.pings).toHaveLength(0);
+
+    await h.request('s1', writeNoBreakdown, '5m', { model: MODEL });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '5m',
+      skipReason: null,
+      nextPingAt: 11 * MIN + PING_OFFSET_MS['5m'],
+    });
+  });
+
+  test('a failed first turn on another model with the same requested TTL arms no ping', async () => {
+    const h = harness();
+    const other: ModelRef = { providerID: 'openrouter', id: 'anthropic/claude-sonnet-5-5' };
+    await h.request('s1', writeNoBreakdown, '5m');
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '5m', ttlSource: 'requested' });
+    await h.advance(MIN);
+    await h.request('s1', undefined, '5m', { model: other });
+    expect(h.engine.snapshot('s1')).toMatchObject({ nextPingAt: null });
+    await h.advance(10 * MIN);
+    expect(h.pings).toHaveLength(0);
+  });
+
+  test('a failed turn back on the confirmed model pings again after a failed turn on another model', async () => {
+    const h = harness();
+    const routeA: ModelRef = { providerID: 'openai', id: 'gpt-6' };
+    const routeB: ModelRef = { providerID: 'omniroute', id: 'gpt-6' };
+    await h.request('s1', write12h, '12h', { model: routeA });
+    await h.advance(MIN);
+    await h.request('s1', undefined, '12h', { model: routeB });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      nextPingAt: null,
+      skipReason: 'no-cache-seen',
+    });
+    await h.advance(MIN);
+    await h.request('s1', undefined, '12h', { model: routeA });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      lastRequestAt: 0,
+      skipReason: null,
+      nextPingAt: PING_OFFSET_MS['12h'],
+    });
+  });
+
+  test('an ok one-off call after a failed turn on another model does not arm a ping', async () => {
+    const h = harness();
+    const gpt: ModelRef = { providerID: 'openai', id: 'gpt-6' };
+    await h.request('s1', write12h, '12h', { model: gpt });
+    await h.advance(MIN);
+    await h.request('s1', undefined, '5m', { model: MODEL });
+    await h.advance(MIN);
+    await h.request('s1', pureRead, '5m', { kind: 'generate', model: MODEL });
+    expect(h.engine.snapshot('s1')).toMatchObject({ nextPingAt: null });
+    await h.advance(10 * MIN);
+    expect(h.pings).toHaveLength(0);
+  });
+
+  test('a first ok response on another model with no cache activity arms no ping', async () => {
+    const h = harness();
+    const gpt: ModelRef = { providerID: 'openai', id: 'gpt-6' };
+    await h.request('s1', write12h, '12h', { model: gpt });
+    await h.advance(MIN);
+    await h.request('s1', noCache, '5m', { model: MODEL });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      nextPingAt: null,
+      skipReason: 'no-cache-seen',
+    });
+    await h.advance(10 * MIN);
+    expect(h.pings).toHaveLength(0);
+  });
+
+  test('a failed turn on the same model falls back to the confirmed turn and keeps its ping', async () => {
+    const h = harness();
+    await h.request('s1', write5m, '5m');
+    await h.advance(MIN);
+    await h.request('s1', undefined, '5m');
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      lastRequestAt: 0,
+      skipReason: null,
+      nextPingAt: PING_OFFSET_MS['5m'],
+    });
   });
 
   test('a failed first request leaves nothing confirmed and an ok one confirms its send time', async () => {

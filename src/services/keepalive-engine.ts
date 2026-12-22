@@ -138,8 +138,71 @@ interface SessionState {
   firstPrimaryContext: number | null;
   pendingReturn: PendingReturn | null;
   model: ModelRef | null;
+  /** The model of the latest primary or compaction response the provider answered ok; null before one. */
+  confirmedModel: ModelRef | null;
+  /** The latest non-ping request failed; cleared by the next session turn sent or answered ok. */
+  lastTurnFailed: boolean;
   /** The record last handed to `persist`, serialized; null when none is stored. */
   lastPersisted: string | null;
+}
+
+/** The turn moves to another model, or its requested TTL to the other family (5m/1h vs 30m/12h). */
+function switchesCache(
+  requested: Ttl,
+  before: Ttl | null,
+  model: ModelRef | undefined,
+  previousModel: ModelRef | null
+): boolean {
+  if (before !== null && OPENAI_TTLS.has(requested) !== OPENAI_TTLS.has(before)) return true;
+  if (model === undefined || previousModel === null) return false;
+  return !sameModel(model, previousModel);
+}
+
+function sameModel(left: ModelRef, right: ModelRef): boolean {
+  return left.providerID === right.providerID && left.id === right.id;
+}
+
+/** The session moved to another model since its latest confirmed turn, so the current model has no confirmed cache. */
+function unconfirmedModel(state: SessionState): boolean {
+  return (
+    state.model !== null &&
+    state.confirmedModel !== null &&
+    !sameModel(state.model, state.confirmedModel)
+  );
+}
+
+/**
+ * Nothing to ping: no cache activity seen, no TTL or no anchor. Nor after a failed turn on a model other than the
+ * confirmed one, since the fallback to the confirmed turn would send the ping to the new model's cold cache.
+ */
+function noCacheSeen(state: SessionState): boolean {
+  if (!state.cacheSeen || state.ttl === null || state.lastRequestAt === null) return true;
+  return state.lastTurnFailed && unconfirmedModel(state);
+}
+
+/** Records the model an ok session turn was answered on; a first answer on another model sets `cacheSeen` on its own. */
+function confirmTurn(
+  state: SessionState,
+  model: ModelRef | null,
+  usage: CacheUsage | undefined
+): void {
+  if (model !== null && state.confirmedModel !== null && !sameModel(model, state.confirmedModel)) {
+    state.cacheSeen = usage !== undefined && hasCacheActivity(usage);
+  }
+  state.confirmedModel = model;
+  state.lastTurnFailed = false;
+}
+
+/**
+ * In `1h` mode on GPT the 30m write is the tail after the last 12h breakpoint. A 10h ping still scores a hit while that
+ * tail leaves at least HIT_RATIO of the context, so a small tail keeps 12h and a large one schedules on 30m.
+ */
+function keeps12h(state: SessionState, usage: CacheUsage): boolean {
+  const holds12h =
+    (usage.write12hTokens ?? 0) > 0 || (state.ttlSource === 'detected' && state.ttl === '12h');
+  const context = contextTokens(usage);
+  // The same test `judgePing` applies to the 10h ping: what the 30m tail leaves must still be a hit.
+  return holds12h && context - (usage.write30mTokens ?? 0) >= HIT_RATIO * context;
 }
 
 class KeepaliveEngine {
@@ -178,18 +241,20 @@ class KeepaliveEngine {
       state.pendingReturn = this.returnCheck(state, state.lastRequestAt, info.split === true);
       this.startStretch(sessionID, state);
       state.split = info.split === true;
+      state.lastTurnFailed = false;
+      const previousTtl = state.requestedTtl;
+      const previousModel = state.model;
       if (info.model) state.model = info.model;
       state.requestedTtl = info.requestedTtl;
-      // A detected TTL describes one provider's cache, so a switch to the other family (5m/1h vs 30m/12h) drops it.
+      // A detected TTL describes one model's cache: a model switch, or a requested TTL moving to the other family (5m/1h vs 30m/12h), drops it.
       const requested = info.requestedTtl;
       if (
         state.ttlSource === 'detected' &&
         requested !== null &&
-        state.ttl !== null &&
-        OPENAI_TTLS.has(requested) !== OPENAI_TTLS.has(state.ttl)
+        switchesCache(requested, previousTtl ?? state.ttl, info.model, previousModel)
       ) {
-        state.ttl = null;
-        state.ttlSource = null;
+        state.ttl = requested;
+        state.ttlSource = 'requested';
       }
     }
     state.pingsUsed = 0;
@@ -228,6 +293,7 @@ class KeepaliveEngine {
       // The request did not reach the cache, so the expiry goes back to the last confirmed request.
       state.lastRequestAt = state.confirmedAt;
       state.pendingReturn = null;
+      state.lastTurnFailed = true;
     }
     this.commit(sessionID, state);
     await this.schedule(sessionID);
@@ -263,6 +329,7 @@ class KeepaliveEngine {
     Object.assign(state, record, {
       cacheSeen: true,
       confirmedAt: record.lastRequestAt,
+      confirmedModel: record.model,
       lastPersisted: JSON.stringify(record),
       requestSentAt: record.lastRequestAt,
     });
@@ -422,6 +489,7 @@ class KeepaliveEngine {
       if (pending) this.resolveReturn(sessionID, state, pending, info);
     }
     if (sessionTurn) {
+      confirmTurn(state, info.model ?? state.model, info.usage);
       state.originalExpiry =
         state.ttl === null || state.confirmedAt === null
           ? null
@@ -568,6 +636,7 @@ class KeepaliveEngine {
       child: undefined,
       childResult: null,
       confirmedAt: null,
+      confirmedModel: null,
       contextTokens: null,
       deferred: false,
       firstPrimaryContext: null,
@@ -579,6 +648,7 @@ class KeepaliveEngine {
       lastPersisted: null,
       lastPing: null,
       lastRequestAt: null,
+      lastTurnFailed: false,
       maxPings: BUILTIN_DEFAULTS.maxPings,
       minContextTokens: BUILTIN_DEFAULTS.minContextTokens,
       missed: false,
@@ -687,9 +757,11 @@ class KeepaliveEngine {
   private learn(state: SessionState, usage: CacheUsage): void {
     const active = hasCacheActivity(usage);
     if (active) state.cacheSeen = true;
-    // In `1h` mode on GPT the 30m write is only the tail after the last 12h breakpoint, so a 12h write wins.
+    const detected = grantedTtl(usage);
     const granted =
-      state.requestedTtl === '12h' && (usage.write12hTokens ?? 0) > 0 ? '12h' : grantedTtl(usage);
+      state.requestedTtl === '12h' && detected === '30m' && keeps12h(state, usage)
+        ? '12h'
+        : detected;
     if (granted) {
       state.ttl = granted;
       state.ttlSource = 'detected';
@@ -780,9 +852,7 @@ class KeepaliveEngine {
     if (state.requestedTtl === null) return 'implicit';
     if (state.busy) return 'busy';
     if (!settings.keepalive) return 'disabled';
-    if (!state.cacheSeen || state.ttl === null || state.lastRequestAt === null) {
-      return 'no-cache-seen';
-    }
+    if (noCacheSeen(state)) return 'no-cache-seen';
     if ((state.contextTokens ?? 0) < settings.minContextTokens) return 'small-context';
     if (state.missed) return 'missed';
     if (state.pingsUsed >= settings.maxPings) return 'exhausted';

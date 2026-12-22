@@ -1,3 +1,4 @@
+import { WRITE_TTLS } from '../constants/keepalive.ts';
 import { SSE_DATA_PREFIX } from '../constants/sse.ts';
 import type { CacheUsage, ResponseParsers, Ttl } from '../models/cache.ts';
 import { isRecord } from '../utils/is-record.ts';
@@ -12,15 +13,7 @@ function hasCacheActivity(usage: CacheUsage): boolean {
   return usage.cacheReadTokens + usage.cacheWriteTokens > 0;
 }
 
-/** Write fields in ascending TTL order, across both provider families. */
-const WRITE_TTLS: readonly (readonly [Ttl, Extract<keyof CacheUsage, `write${string}Tokens`>])[] = [
-  ['5m', 'write5mTokens'],
-  ['30m', 'write30mTokens'],
-  ['1h', 'write1hTokens'],
-  ['12h', 'write12hTokens'],
-];
-
-/** The shortest TTL with a write, since the cache expires at its earliest breakpoint; `undefined` when there was no write or no breakdown. */
+/** The shortest TTL with a write, since that part of the cache expires first; `undefined` when there was no write or no breakdown. */
 function grantedTtl(usage: CacheUsage): Ttl | undefined {
   return WRITE_TTLS.find(([, field]) => (usage[field] ?? 0) > 0)?.[0];
 }

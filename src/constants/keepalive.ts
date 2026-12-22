@@ -1,4 +1,4 @@
-import type { Ttl } from '../models/cache.ts';
+import type { CacheUsage, Ttl } from '../models/cache.ts';
 
 const TTL_MS: Record<Ttl, number> = {
   '1h': 3_600_000,
@@ -13,6 +13,13 @@ const PING_OFFSET_MS: Record<Ttl, number> = {
   '30m': 1_500_000,
 };
 const HIT_RATIO = 0.9;
+/** Write fields in ascending TTL order, across both provider families. */
+const WRITE_TTLS: readonly (readonly [Ttl, Extract<keyof CacheUsage, `write${string}Tokens`>])[] = [
+  ['5m', 'write5mTokens'],
+  ['30m', 'write30mTokens'],
+  ['1h', 'write1hTokens'],
+  ['12h', 'write12hTokens'],
+];
 /** A socket turn with no terminal event (aborted, socket dropped) is swept once in flight this long. */
 const STALE_TURN_MS = TTL_MS['1h'];
 const RETRY_DELAY_MS = 30_000;
@@ -32,6 +39,7 @@ export {
   TTL_MS,
   PING_OFFSET_MS,
   HIT_RATIO,
+  WRITE_TTLS,
   STALE_TURN_MS,
   RETRY_DELAY_MS,
   EXPIRY_MARGIN_MS,
