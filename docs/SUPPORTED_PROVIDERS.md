@@ -27,7 +27,7 @@ The Claude column applies on the Anthropic Messages and Chat Completions wires, 
 
 The plugin never sends a request-level `prompt_cache_options.ttl`. It is ignored on Chat Completions and OpenRouter rejects it with a 400 on Responses unless `mode` is `"explicit"`, and explicit mode on a normal turn would disable the automatic cache for the message tail. The 12h lifetime is always a `ttl` on the breakpoint itself. Pings are never changed beyond aligning their messages with the session's last request.
 
-OpenAI's usage reports how many tokens were read and written, and on the Responses API and on Chat Completions through a proxy that passes it on, how many were written at each TTL. The sidebar shows `ttl 30m (detected)` or `ttl 12h (detected)` from that breakdown, and `(requested)` when the response has none.
+OpenAI's usage reports how many tokens were read and written, and on the Responses API and on Chat Completions through a proxy that passes it on, how many were written at each TTL. The sidebar shows `ttl 30m (detected)` or `ttl 12h (detected)` once a response has carried that breakdown, and `(requested)` until then.
 
 Older models such as `gpt-5` answer 400 to `prompt_cache_options` and `prompt_cache_breakpoint`, so the plugin never sends them. A model counts as GPT-5.6+ only when its name matches (`gpt-5.6` and up, `gpt-6` and up) or when you map it yourself with `"openai"` in `cacheProfiles`.
 
@@ -47,7 +47,7 @@ A model counts as Claude or GPT-5.6+, in this order:
 
 Anything else is treated as implicit. A `-1h` variant on an implicit model has its `x-cache-ttl` header stripped and nothing else changed.
 
-On Chat Completions, Claude requests in `1h` and `hybrid` carry the same `anthropic-beta: extended-cache-ttl-2025-04-11` header as on the Anthropic wire. OpenRouter adds it itself, but some proxies need it before they honour the 1h TTL. GPT requests never get that header. For Claude the sidebar shows `ttl 1h (detected)` when the proxy passes Claude's `cache_creation` breakdown through (OmniRoute does), and `(requested)` otherwise (OpenRouter sends none). For GPT it shows `(detected)` when the proxy passes the TTL breakdown through (OmniRoute and OpenRouter do), and `(requested)` otherwise.
+On Chat Completions, Claude requests in `1h` and `hybrid` carry the same `anthropic-beta: extended-cache-ttl-2025-04-11` header as on the Anthropic wire. OpenRouter adds it itself, but some proxies need it before they honour the 1h TTL. GPT requests never get that header. For Claude the sidebar labels the TTL `(detected)` when the proxy passes Claude's `cache_creation` breakdown through (OmniRoute does), and `(requested)` otherwise (OpenRouter sends none). For GPT it shows `(detected)` when the proxy passes the TTL breakdown through (OmniRoute and OpenRouter do), and `(requested)` otherwise.
 
 ### Native `openai` provider and the WebSocket
 
