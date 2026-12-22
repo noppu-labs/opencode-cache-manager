@@ -9,12 +9,22 @@ effectiveUntil = 2027-03-03
 reason = "tar < 8 via @opencode/util, dev only and never run; no tar 7 fix, and pacote and node-gyp need tar 7"
 
 [[IgnoredVulns]]
+id = "GHSA-343g-5v7x-x325"
+effectiveUntil = 2027-03-03
+reason = "tar < 8 via @opencode/util, dev only and never run; no tar 7 fix, and pacote and node-gyp need tar 7"
+
+[[IgnoredVulns]]
 id = "GHSA-3wwj-8j6r-q339"
 effectiveUntil = 2027-03-03
 reason = "tar < 8 via @opencode/util, dev only and never run; no tar 7 fix, and pacote and node-gyp need tar 7"
 
 [[IgnoredVulns]]
 id = "GHSA-4pf9-5fpx-xmr6"
+effectiveUntil = 2027-03-03
+reason = "tar < 8 via @opencode/util, dev only and never run; no tar 7 fix, and pacote and node-gyp need tar 7"
+
+[[IgnoredVulns]]
+id = "GHSA-5qxq-cgm8-6j7r"
 effectiveUntil = 2027-03-03
 reason = "tar < 8 via @opencode/util, dev only and never run; no tar 7 fix, and pacote and node-gyp need tar 7"
 
@@ -30,6 +40,11 @@ reason = "tar < 8 via @opencode/util, dev only and never run; no tar 7 fix, and 
 
 [[IgnoredVulns]]
 id = "GHSA-7c32-79xj-j3jp"
+effectiveUntil = 2027-03-03
+reason = "tar < 8 via @opencode/util, dev only and never run; no tar 7 fix, and pacote and node-gyp need tar 7"
+
+[[IgnoredVulns]]
+id = "GHSA-9239-v992-p74f"
 effectiveUntil = 2027-03-03
 reason = "tar < 8 via @opencode/util, dev only and never run; no tar 7 fix, and pacote and node-gyp need tar 7"
 
