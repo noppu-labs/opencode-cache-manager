@@ -154,6 +154,16 @@ function switchesCache(
   return model.providerID !== previousModel.providerID || model.id !== previousModel.id;
 }
 
+/**
+ * In `1h` mode on GPT the 30m write is the tail after the last 12h breakpoint. A 10h ping still scores a hit while that
+ * tail is at most the rest of the context (read >= HIT_RATIO), so a small tail keeps 12h and a large one schedules on 30m.
+ */
+function keeps12h(state: SessionState, usage: CacheUsage): boolean {
+  const holds12h =
+    (usage.write12hTokens ?? 0) > 0 || (state.ttlSource === 'detected' && state.ttl === '12h');
+  return holds12h && (usage.write30mTokens ?? 0) <= (1 - HIT_RATIO) * contextTokens(usage);
+}
+
 class KeepaliveEngine {
   private readonly sessions = new Map<string, SessionState>();
   private disposed = false;
@@ -700,9 +710,11 @@ class KeepaliveEngine {
   private learn(state: SessionState, usage: CacheUsage): void {
     const active = hasCacheActivity(usage);
     if (active) state.cacheSeen = true;
-    // In `1h` mode on GPT the 30m write is only the tail after the last 12h breakpoint, so a 12h write wins.
+    const detected = grantedTtl(usage);
     const granted =
-      state.requestedTtl === '12h' && (usage.write12hTokens ?? 0) > 0 ? '12h' : grantedTtl(usage);
+      state.requestedTtl === '12h' && detected === '30m' && keeps12h(state, usage)
+        ? '12h'
+        : detected;
     if (granted) {
       state.ttl = granted;
       state.ttlSource = 'detected';

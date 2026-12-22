@@ -645,6 +645,50 @@ describe('keepalive engine: scheduling', () => {
     expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '5m', ttlSource: 'requested' });
   });
 
+  test('GPT 1h mode keeps a detected 12h when the next turn writes only a small 30m tail', async () => {
+    // Probe 2026-12-21, OpenRouter, openai/gpt-6-luna: turn 2 ends in an image-only user message.
+    const h = harness({ settings: { minContextTokens: 10_000 } });
+    const turn1: CacheUsage = {
+      ...write12h,
+      inputTokens: 3,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 30_610,
+      write12hTokens: 30_610,
+      write30mTokens: 0,
+    };
+    const turn2: CacheUsage = {
+      ...write12h,
+      inputTokens: 3,
+      cacheReadTokens: 30_610,
+      cacheWriteTokens: 52,
+      write12hTokens: 0,
+      write30mTokens: 52,
+    };
+    await h.request('s1', turn1, '12h');
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '12h', ttlSource: 'detected' });
+    await h.advance(MIN);
+    await h.request('s1', turn2, '12h');
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '12h',
+      ttlSource: 'detected',
+      nextPingAt: MIN + 600 * MIN,
+    });
+  });
+
+  test('GPT 1h mode detects 30m when the 30m tail is most of the write', async () => {
+    const h = harness();
+    await h.request(
+      's1',
+      { ...write12h, cacheWriteTokens: 71_000, write30mTokens: 70_000, write12hTokens: 1000 },
+      '12h'
+    );
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '30m',
+      ttlSource: 'detected',
+      nextPingAt: PING_OFFSET_MS['30m'],
+    });
+  });
+
   test('12h requested pings at 10h and stays requested without a breakdown', async () => {
     const h = harness();
     await h.request('s1', writeNoBreakdown, '12h');
