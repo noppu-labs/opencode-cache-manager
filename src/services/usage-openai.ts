@@ -5,7 +5,7 @@ import { isRecord } from '../utils/is-record.ts';
 import { num } from '../utils/num.ts';
 import { readEphemeralBreakdown } from './usage.ts';
 
-/** OpenAI's per-TTL cache write split; `undefined` when `details` carries no breakdown record. */
+/** OpenAI's per-TTL cache write split; both fields are `undefined` when `details` is not a record. */
 function readWriteBreakdown(
   details: unknown
 ): Pick<CacheUsage, 'write12hTokens' | 'write30mTokens'> {
