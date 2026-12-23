@@ -73,6 +73,8 @@ bun test            # all suites in tests/
 
 `bun test` includes a package smoke test: it runs `npm pack`, replays the entrypoint resolution OpenCode performs for an npm plugin (`Bun.resolveSync("<name>/server" | "<name>/tui" | "<name>/rpc")` against the extracted tarball) and checks the shipped files are byte-identical to the tested sources, including the compiled sidebar matching a fresh build.
 
+The `codeql` workflow (`.github/workflows/codeql.yml`) also scans the TypeScript sources and the workflows themselves with CodeQL on every pull request, every push to `main` and once a week. Findings show up on the pull request and under the repository's Security tab.
+
 ## Property tests and fuzzing
 
 The request rewrites, response parsers and user-input parsing also have [fast-check](https://fast-check.dev) property tests, in `*.property.test.ts` files next to each module's tests. Shared generators are in `tests/helpers/arbitraries.ts` and shared walkers and assertions in `tests/helpers/properties.ts`. Import fast-check as `import * as fc from 'fast-check'`. `fc.assert` returns a Promise even for a synchronous property, so make the test `async` and `await` it; `bun run lint` flags a missing `await` (`no-floating-promises`).
