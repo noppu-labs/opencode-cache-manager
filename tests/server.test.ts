@@ -1623,6 +1623,20 @@ describe('keepalive wiring', () => {
       expect(host.generate).not.toHaveBeenCalled();
     });
 
+    test('a stored Savant session returns to 30 minutes once its entry is removed', async () => {
+      const host = await restartAfter(savantTurn(), {
+        after: {},
+        before: { cacheProfiles: { 'subq-savant': { keepWarm: '1h' } } },
+      });
+
+      expect(host.store.get('keepalive/ses_a')).toMatchObject({
+        keptWarm: { by: 'savant', wire: 'openai-chat' },
+      });
+      await advance(TWENTY_FIVE_MIN);
+      expect(host.generate).toHaveBeenCalledTimes(1);
+      expect(lastSnapshot(host)).toMatchObject({ lastPing: 'hit', ttl: '30m' });
+    });
+
     describe('with keepWarm shortened from 1h to 5m', () => {
       const shortened = {
         after: { cacheProfiles: { kimi: { keepWarm: '5m' } } },

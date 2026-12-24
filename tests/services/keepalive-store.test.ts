@@ -307,7 +307,7 @@ describe('KeepaliveStore', () => {
     store.save('s1', { ...record, pingsUsed: 3 });
     await settle();
 
-    const [entry] = await store.restorable(NOW);
+    const [entry] = await new KeepaliveStore(kv, owner()).restorable(NOW);
     expect(entry?.record.pingsUsed).toBe(3);
   });
 });
@@ -368,6 +368,78 @@ describe('KeepaliveStore.restorable under the current config', () => {
 
     expect(restored).toEqual([{ record: adjusted, sessionID: 'mine' }]);
     expect(kv.data.get(KEY)).toEqual(stored('/repo', MY_PID, adjusted));
+  });
+
+  test('a failed write of an adjusted record costs neither it nor the records after it', async () => {
+    const kv = storage();
+    for (const id of ['a', 'b', 'c']) {
+      kv.data.set(`${KEEPALIVE_KEY_PREFIX}${id}`, stored('/repo', MY_PID));
+    }
+    const { set } = kv;
+    kv.set = async (key, value) => {
+      if (key.endsWith('/b')) throw new Error('disk full');
+      await set(key, value);
+    };
+    const adjusted: KeepaliveRecord = { ...record, ttl: '1h' };
+
+    const restored = await new KeepaliveStore(kv, owner()).restorable(NOW, () => adjusted);
+
+    expect(restored).toEqual(['a', 'b', 'c'].map((sessionID) => ({ record: adjusted, sessionID })));
+  });
+
+  test("a gone process's record that cannot be claimed is not restored", async () => {
+    const kv = storage();
+    kv.data.set(KEY, stored('/repo', OTHER_PID));
+    kv.set = async () => {
+      throw new Error('disk full');
+    };
+
+    expect(await new KeepaliveStore(kv, owner()).restorable(NOW)).toEqual([]);
+    expect(kv.data.get(KEY)).toMatchObject({ pid: OTHER_PID });
+  });
+
+  test.each([
+    ['adjusted', { ...record, ttl: '1h' }],
+    ['dropped', null],
+  ] as const)(
+    'a save made during the scan survives the older record being %s',
+    async (_name, to) => {
+      const kv = storage();
+      kv.data.set(KEY, stored('/repo', MY_PID));
+      const store = new KeepaliveStore(kv, owner());
+      const newer: KeepaliveRecord = { ...record, lastRequestAt: NOW };
+      const { scan } = kv;
+      kv.scan = async (input) => {
+        const page = await scan(input);
+        store.save('mine', newer);
+        await settle();
+        return page;
+      };
+
+      await store.restorable(NOW, () => to);
+      await settle();
+
+      expect(kv.data.get(KEY)).toEqual(stored('/repo', MY_PID, newer));
+    }
+  );
+
+  test('a save made while an adjusted record is being written lands after it', async () => {
+    const kv = storage();
+    kv.data.set(KEY, stored('/repo', MY_PID));
+    const store = new KeepaliveStore(kv, owner());
+    const newer: KeepaliveRecord = { ...record, lastRequestAt: NOW };
+    const { set } = kv;
+    kv.set = async (key, value) => {
+      kv.set = set;
+      store.save('mine', newer);
+      await settle();
+      await set(key, value);
+    };
+
+    await store.restorable(NOW, (candidate) => ({ ...candidate, ttl: '1h' }));
+    await settle();
+
+    expect(kv.data.get(KEY)).toEqual(stored('/repo', MY_PID, newer));
   });
 
   test('a session on a longer lifetime outlasts its first one across a second restart', async () => {

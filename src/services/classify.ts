@@ -11,18 +11,19 @@ import { SAVANT_KEEP_WARM, SAVANT_MODEL } from '../constants/subq.ts';
 import type {
   CacheProfileId,
   KeepWarm,
-  KeepWarmReason,
   ModelRef,
   ProfileMatch,
   ProfilePattern,
-  Ttl,
   Wire,
 } from '../models/cache.ts';
-import type { KeepaliveRecord, RequestKind } from '../models/keepalive.ts';
+import type { KeepaliveRecord, KeptWarm, RequestKind } from '../models/keepalive.ts';
 import { isRecord } from '../utils/is-record.ts';
 import { isPostToPathSuffix } from '../utils/request-path.ts';
 import { matchProfilePatterns } from './model-patterns.ts';
 import { profileFor } from './profiles/index.ts';
+
+/** The built-in rule for SubQ Savant on chat completions. */
+const SAVANT_RULE: KeepWarm = { by: 'savant', ttl: SAVANT_KEEP_WARM };
 
 /** True for the provider IDs whose requests are always rewritten and observed. */
 function isAnthropicProvider(providerID: string): boolean {
@@ -100,7 +101,7 @@ function modelProfile(
   if (matches(CLAUDE_MODEL)) return { profile: 'anthropic' };
   if (isOpenAiWire(wire) && matches(OPENAI_CACHE_MODEL)) return { profile: 'openai' };
   if (wire === 'openai-chat' && matches(SAVANT_MODEL)) {
-    return { keepWarm: { by: 'savant', ttl: SAVANT_KEEP_WARM }, profile: 'implicit' };
+    return { keepWarm: SAVANT_RULE, profile: 'implicit' };
   }
   return { profile: learnedProfile(deps, ref, matches) ?? 'implicit' };
 }
@@ -233,15 +234,17 @@ async function keepsWarm(request: Request, ref: ModelRef, deps: ClassifyDeps): P
   return profile.pings && profile.wires.includes(cls.wire);
 }
 
-/** The lifetime today's config keeps a stored session's model warm on, or `undefined` when it no longer does. */
-function currentLifetime(
+/** What keeps a stored session's model warm today, or `undefined` when nothing does any more. */
+function currentKeepWarm(
   model: ModelRef,
-  by: KeepWarmReason,
+  { by, wire }: KeptWarm,
   patterns: readonly ProfilePattern[]
-): Ttl | undefined {
+): KeepWarm | undefined {
   const user = matchProfilePatterns(patterns, model);
-  if (user !== undefined) return user.keepWarm?.ttl;
-  return by === 'savant' ? SAVANT_KEEP_WARM : undefined;
+  if (user !== undefined) return user.keepWarm;
+  // A record holds no body model, so a Savant session under another model key is known only by its reason.
+  const savant = by === 'savant' || (wire === 'openai-chat' && SAVANT_MODEL.test(model.id));
+  return savant ? SAVANT_RULE : undefined;
 }
 
 /**
@@ -258,16 +261,17 @@ function resumeUnderConfig(
   const estimated = ttlSource === 'estimated';
   if (keptWarm === undefined) return estimated ? null : record;
   if (model === null || (isOpenAiWire(keptWarm.wire) && !openaiWires)) return null;
-  const lifetime = currentLifetime(model, keptWarm.by, patterns);
-  if (lifetime === undefined) return null;
-  if (lifetime === record.requestedTtl) return record;
-  if (!estimated) return { ...record, requestedTtl: lifetime };
-  const shift = ESTIMATED_RESCUE_FACTOR * (TTL_MS[lifetime] - TTL_MS[record.ttl]);
+  const today = currentKeepWarm(model, keptWarm, patterns);
+  if (today === undefined) return null;
+  const { by, ttl } = today;
+  if (by === keptWarm.by && ttl === record.requestedTtl) return record;
+  const resumed = { ...record, keptWarm: { ...keptWarm, by }, requestedTtl: ttl };
+  if (!estimated) return resumed;
+  const shift = ESTIMATED_RESCUE_FACTOR * (TTL_MS[ttl] - TTL_MS[record.ttl]);
   return {
-    ...record,
+    ...resumed,
     originalExpiry: originalExpiry === null ? null : originalExpiry + shift,
-    requestedTtl: lifetime,
-    ttl: lifetime,
+    ttl,
   };
 }
 

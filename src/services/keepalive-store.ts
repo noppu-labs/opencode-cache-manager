@@ -103,18 +103,21 @@ class KeepaliveStore {
   ) {}
 
   public save(sessionID: string, record: KeepaliveRecord): void {
-    this.enqueue(sessionID, async () =>
+    void this.enqueue(sessionID, async () =>
       this.kv.set(`${KEEPALIVE_KEY_PREFIX}${sessionID}`, this.stored(record))
-    );
+    ).catch(() => {});
   }
 
   public remove(sessionID: string): void {
-    this.enqueue(sessionID, async () => this.kv.remove(`${KEEPALIVE_KEY_PREFIX}${sessionID}`));
+    void this.enqueue(sessionID, async () =>
+      this.kv.remove(`${KEEPALIVE_KEY_PREFIX}${sessionID}`)
+    ).catch(() => {});
   }
 
   /**
    * This directory's records whose cache may still be alive, each as `resume` returns it; an adjusted one is stored
-   * again. Drops malformed and expired ones, and its own for which `resume` gives null or an expired one. Never rejects.
+   * again. Drops malformed and expired ones, and its own for which `resume` gives null or an expired one. Leaves out a
+   * session this store has already saved or removed, whose live state is newer. Never rejects.
    */
   public async restorable(
     now: number,
@@ -129,10 +132,11 @@ class KeepaliveStore {
           ...(isNonEmptyString(after) ? { after } : {}),
         });
         for (const { key, value } of page.entries) {
-          const record = await this.claim(key, value, now, resume);
-          if (record) {
-            restorable.push({ record, sessionID: key.slice(KEEPALIVE_KEY_PREFIX.length) });
-          }
+          const sessionID = key.slice(KEEPALIVE_KEY_PREFIX.length);
+          const record = this.queues.has(sessionID)
+            ? null
+            : await this.claim({ key, sessionID, value }, now, resume);
+          if (record) restorable.push({ record, sessionID });
         }
         after = page.next;
       } while (isNonEmptyString(after));
@@ -154,8 +158,7 @@ class KeepaliveStore {
 
   /** The record to resume from one stored entry, stored under this process if that changes it; null when there is none. */
   private async claim(
-    key: string,
-    value: unknown,
+    { key, sessionID, value }: { key: string; sessionID: string; value: unknown },
     now: number,
     resume: (record: KeepaliveRecord) => KeepaliveRecord | null
   ): Promise<KeepaliveRecord | null> {
@@ -170,8 +173,13 @@ class KeepaliveStore {
       await this.kv.remove(key);
       return null;
     }
-    if (parsed.pid !== this.owner.pid || record !== parsed.record) {
-      await this.kv.set(key, this.stored(record));
+    const isOwn = parsed.pid === this.owner.pid;
+    if (isOwn && record === parsed.record) return record;
+    try {
+      await this.enqueue(sessionID, async () => this.kv.set(key, this.stored(record)));
+    } catch (error) {
+      // Resuming a gone process's record unclaimed could have another process ping the session too.
+      if (!isOwn) throw error;
     }
     return record;
   }
@@ -185,13 +193,17 @@ class KeepaliveStore {
     };
   }
 
-  /** Writes for one session run in order, so a slow save cannot land after the remove that followed it. */
-  private enqueue(sessionID: string, write: () => Promise<void>): void {
-    const previous = this.queues.get(sessionID) ?? Promise.resolve();
+  /**
+   * Writes for one session run in order, so a slow save cannot land after the remove that followed it. Rejects when the
+   * write fails, without holding up the next one.
+   */
+  private async enqueue(sessionID: string, write: () => Promise<void>): Promise<void> {
+    const written = (this.queues.get(sessionID) ?? Promise.resolve()).then(write);
     this.queues.set(
       sessionID,
-      previous.then(write).catch(() => {})
+      written.catch(() => {})
     );
+    return written;
   }
 }
 

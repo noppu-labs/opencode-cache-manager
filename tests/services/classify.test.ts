@@ -897,14 +897,34 @@ describe('resumeUnderConfig', () => {
 
   test("a user's entry decides over the Savant rule", () => {
     expect(resume(bySavant, { 'subq-savant': 'implicit' })).toBeNull();
-    expect(resume(bySavant, { 'subq-savant': { keepWarm: '1h' } })).toMatchObject({ ttl: '1h' });
+    const byEntry = { keptWarm: { by: 'entry', wire: 'openai-chat' } } as const;
+    expect(resume(bySavant, { 'subq-savant': { keepWarm: '1h' } })).toMatchObject({
+      ...byEntry,
+      ttl: '1h',
+    });
+    expect(resume(bySavant, { 'subq-savant': { keepWarm: '30m' } })).toEqual({
+      ...bySavant,
+      ...byEntry,
+    });
   });
 
   test('a session kept warm by an entry is dropped once no entry keeps it warm', () => {
     expect(resume(estimated)).toBeNull();
     expect(resume(estimated, { kimi: 'implicit' })).toBeNull();
-    expect(resume({ ...estimated, model: savant })).toBeNull();
   });
+
+  test('Savant falls back to its built-in lifetime once its entry is removed', () => {
+    expect(resume({ ...estimated, model: savant })).toEqual({ ...bySavant });
+  });
+
+  test.each(['anthropic-messages', 'openai-responses'] as const)(
+    'Savant on %s has no built-in lifetime to fall back to',
+    (wire) => {
+      const record = { ...estimated, keptWarm: { by: 'entry', wire }, model: savant } as const;
+      expect(resume(record, { 'subq-savant': { keepWarm: '1h' } })).toBe(record);
+      expect(resume(record)).toBeNull();
+    }
+  );
 
   test('a kept-warm session with no model is dropped', () => {
     expect(resume({ ...bySavant, model: null })).toBeNull();

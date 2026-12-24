@@ -205,14 +205,14 @@ function createRequestHook({
       profileId === 'anthropic' && rewrites
     );
     const isPing = observed && pings.isPing(evt.kind, sessionID);
-    const keptWarm = observed && profile.pings;
+    const pinged = observed && profile.pings;
 
     /*
      * Alignment runs before the TTL rewrite so the copied primary messages
      * take the ping's own mode and beta header, keeping 1h ahead of 5m.
      */
     let request = original;
-    if (isPing && keptWarm) {
+    if (isPing && pinged) {
       const prepared = await preparePing(
         evt,
         { engine, pings },
@@ -261,7 +261,7 @@ function createRequestHook({
 
     try {
       if (evt.kind === 'compaction') primaryMessages.delete(sessionID);
-      if (keptWarm && keepsMessages(evt.kind, engine.snapshot(sessionID))) {
+      if (pinged && keepsMessages(evt.kind, engine.snapshot(sessionID))) {
         const parsed = await readMessages(request);
         if (parsed) primaryMessages.set(sessionID, parsed.messages);
       }
