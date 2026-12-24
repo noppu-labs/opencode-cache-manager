@@ -79,6 +79,8 @@ interface PendingReturn {
   contextBefore: number;
   /** What the rescued stretch's cache writes are priced as. */
   basis: WriteBasis;
+  /** The model the stretch's pings kept warm; null when unknown. */
+  model: ModelRef | null;
   /** Tokens of the long-lived prefix on a split cache; null when unknown. */
   prefix: number | null;
   split: boolean;
@@ -194,7 +196,8 @@ function switchesCache(
 /**
  * Takes the model and requested TTL of a session turn, and drops a TTL in use that no longer describes its cache. A
  * detected one goes on a model switch, or when the requested TTL moves to the other family (5m/1h vs 30m/12h). An
- * estimate is the turn's own lifetime, so it goes on any turn, and a requested TTL gives way to it.
+ * estimate is the turn's own lifetime, so it goes on the next turn that asks for a TTL, and a requested TTL gives way
+ * to it. An unmanaged turn (`requestedTtl: null`) asks for none and leaves the TTL in use as it is.
  */
 function followRequest(state: SessionState, info: RequestInfo): void {
   const { model, requestedTtl: requested } = info;
@@ -577,6 +580,7 @@ class KeepaliveEngine {
     return {
       basis,
       contextBefore: state.contextTokens,
+      model: state.model,
       // Claude prefers the measured 1h write and falls back to the estimate when its wire reports no split.
       prefix: openai
         ? state.firstPrimaryContext
@@ -586,7 +590,10 @@ class KeepaliveEngine {
     };
   }
 
-  /** Reports the rescue when the return read the cache warm; a split cache counts only the part past the prefix. */
+  /**
+   * Reports the rescue when the return read the cache warm; a split cache counts only the part past the prefix. After
+   * pings on an estimate, a return to another model read a cache those pings did not keep warm, so it counts nothing.
+   */
   private resolveReturn(
     sessionID: string,
     state: SessionState,
@@ -596,6 +603,8 @@ class KeepaliveEngine {
     const { usage } = info;
     const ref = info.model ?? state.model;
     if (!usage || !ref || usage.cacheReadTokens < HIT_RATIO * pending.contextBefore) return;
+    const switched = pending.model !== null && !sameModel(ref, pending.model);
+    if (pending.basis === 'estimated' && switched) return;
     let avoided = usage.cacheReadTokens;
     if (pending.split) avoided = pending.prefix === null ? 0 : avoided - pending.prefix;
     if (avoided <= 0) return;

@@ -15,7 +15,10 @@ function isCacheTtlMode(value: unknown): value is CacheTtlMode {
   return value === '5m' || value === '1h' || value === 'hybrid';
 }
 
-/** Cache TTL a provider grants for a cache write: Anthropic `5m` / `1h`, OpenAI `30m` / `12h`. */
+/**
+ * Cache TTL: one a provider grants for a cache write (Anthropic `5m` / `1h`, OpenAI `30m` / `12h`), or a lifetime the
+ * user (`keepWarm`) or the plugin (SubQ Savant) assumes for a model that caches automatically.
+ */
 type Ttl = '5m' | '1h' | '30m' | '12h';
 
 /** Returns true when `value` is a cache TTL. */

@@ -127,20 +127,21 @@ function world(settings: Partial<Settings> = {}) {
         sessionID: string,
         usage: CacheUsage = write,
         requestedTtl: Ttl = '5m',
-        estimated?: boolean
+        estimated?: boolean,
+        model: ModelRef = MODEL
       ) {
         engine.requestSent(sessionID, {
           estimated,
           isPing: false,
           kind: 'primary',
-          model: MODEL,
+          model,
           requestedTtl,
         });
         await flush();
         await engine.responseObserved(sessionID, {
           isPing: false,
           kind: 'primary',
-          model: MODEL,
+          model,
           ok: true,
           usage,
         });
@@ -370,6 +371,14 @@ describe('keepalive engine: surviving a plugin reload', () => {
       expect(w.rescues.map((args) => args[3])).toEqual(
         Array.from({ length: count }, () => 'estimated')
       );
+    });
+
+    test('a warm return to another model after 91 minutes is no rescue', async () => {
+      const { second, w } = await reloaded();
+      await second.advance(90 * 60_000);
+      expect(second.engine.snapshot('s1').lastPing).toBe('hit');
+      await second.request('s1', warm, '12h', false, { id: 'gpt-5.6', providerID: 'omniroute' });
+      expect(w.rescues).toEqual([]);
     });
 
     test('a turn answered after the reload, but sent before it, stays estimated', async () => {
