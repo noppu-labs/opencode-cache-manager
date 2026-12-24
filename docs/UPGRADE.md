@@ -1,5 +1,17 @@
 # Upgrading
 
+## From 0.12.x
+
+**SubQ Savant sessions are now pinged.** Savant on Chat Completions is kept warm by default, with nothing to configure. A session of 50,000 tokens or more gets up to 5 paid pings per idle stretch (your `maxPings`), 25 minutes apart. To turn it off:
+
+```jsonc
+"cacheProfiles": { "subq-savant": "implicit" }
+```
+
+The pattern matches your own `<providerID>/<modelID>`, so if you configured Savant under another key, such as `fast`, use a pattern for that key.
+
+`cacheProfiles` also takes `{ "keepWarm": "30m" }` to keep another automatically cached model warm. Claude and GPT-5.6+ behave as before. See [Keeping automatically cached models warm](../README.md#keeping-automatically-cached-models-warm).
+
 ## From 0.6.x
 
 Update the version range in your `plugins` entry to `^0.7.0`: on 0.x, `^0.6.0` does not pick up 0.7.

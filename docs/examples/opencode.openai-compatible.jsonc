@@ -18,7 +18,11 @@
 // the ID doesn't reveal, map them in cacheProfiles (GPT-5.6+ aliases always need it). Entries are matched against
 // "<providerID>/<modelID>": plain text is a case-insensitive substring and
 // /regex/flags is a regex. The value is "anthropic" (manage as Claude), "openai"
-// (manage as GPT-5.6+) or "implicit" (observe only, never rewrite or ping).
+// (manage as GPT-5.6+), "implicit" (observe only, never rewrite or ping) or
+// { "keepWarm": "30m" } (never rewrite, ping on an estimated lifetime: "5m",
+// "30m", "1h" or "12h"), for models that cache on their own. SubQ Savant on
+// .../chat/completions is kept warm without an entry; "subq-savant": "implicit"
+// turns that off.
 //
 // Older OmniRoute builds drop prompt_cache_breakpoint, so the 12h cache of
 // GPT-5.6+ doesn't reach OpenAI through them. Keepalive follows the TTL the
@@ -32,7 +36,11 @@
 //       "package": "@noppu-labs/opencode-cache-manager",
 //       "options": {
 //         "openaiCompatible": true,
-//         "cacheProfiles": { "opus": "anthropic", "gpt": "implicit" }
+//         "cacheProfiles": {
+//           "opus": "anthropic",
+//           "gpt": "implicit",
+//           "my-proxy/some-model": { "keepWarm": "30m" }
+//         }
 //       }
 //     }
 //   ]

@@ -14,7 +14,7 @@ tagline: >-
   caches warm with pings so they don't expire while you're away.
 summary: >-
   Pick a 5m, 1h or hybrid prompt-cache TTL per session, and keep idle caches warm with keepalive
-  pings. Tuned for Claude and GPT-5.6+.
+  pings. Tuned for Claude and GPT-5.6+, and keeps SubQ Savant warm.
 chips:
   - OpenCode V2
   - Claude + GPT-5.6+
@@ -64,6 +64,11 @@ highlights:
         On GPT-5.6+, `1h` asks for OpenAI's 12-hour cache, and one-off requests such as titles
         stop paying for cache writes. The native `openai` provider's WebSocket turns are managed
         too.
+    - label: automatic
+      title: SubQ Savant stays warm
+      body: >-
+        Savant on Chat Completions is pinged by default on an estimated 30-minute lifetime. Other
+        automatically cached models can be added with `keepWarm` in `cacheProfiles`.
     - label: proxies
       title: Works through proxies
       body: >-
@@ -95,9 +100,9 @@ requirements:
   items:
     - OpenCode V2 2.0.22 or later (tested with 2.6.4)
     - >-
-      A Claude or GPT-5.6+ model, through its official API or a proxy such as OpenRouter. Other
-      models get only the cache readout unless `cacheProfiles` maps them to the `anthropic` or
-      `openai` profile.
+      A Claude, GPT-5.6+ or SubQ Savant model, through its official API or a proxy such as
+      OpenRouter. Other models get only the cache readout unless `cacheProfiles` maps them to the
+      `anthropic` or `openai` profile, or gives them a `keepWarm` lifetime.
   config:
     path: ~/.config/opencode/opencode.jsonc
     language: jsonc
@@ -126,7 +131,7 @@ security:
       headers. Pings reuse your last request's messages. URLs and API keys are left unchanged.
     - >-
       Keepalive is on by default. It has OpenCode send paid pings to an idle session's model, at
-      most 5 per idle stretch unless you change `maxPings`.
+      most 5 per idle stretch unless you change `maxPings`. This includes SubQ Savant sessions.
     - >-
       The one network request it sends itself is a GET to `models.dev` for model prices, made only
       if you set `modelsDevPrices`. It carries no user data.
@@ -147,8 +152,9 @@ faq:
     a: >-
       Claude and OpenAI GPT-5.6+, through their official APIs or proxies such as OpenRouter.
       Another model that takes Claude- or OpenAI-style cache breakpoints can be managed the same
-      way through the `cacheProfiles` option. For the rest it only shows how much of each prompt
-      was cached, and never pings.
+      way through the `cacheProfiles` option. SubQ Savant, and models you give a `keepWarm`
+      lifetime, are pinged but their requests are not rewritten. For the rest it only shows how
+      much of each prompt was cached, and never pings.
   - q: Does it work with the built-in `openai` provider's WebSocket?
     a: >-
       Yes. Socket turns get the same 12-hour breakpoints, sidebar readout and keepalive as HTTP

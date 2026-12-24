@@ -103,7 +103,7 @@ src/
 ├── tui.ts         # TUI entry: palette + slash command, sidebar
 ├── rpc.ts         # the RPC contract (settings, keepalive snapshot, events)
 ├── config/        # settings shape, defaults, option parsing, layer merging
-├── constants/     # Anthropic and OpenAI wire values, keepalive timings
+├── constants/     # Anthropic and OpenAI wire values, keepalive timings, SubQ Savant defaults
 ├── models/        # shared types (TTL modes, usage, keepalive snapshot)
 ├── controllers/   # /cache-manager command and RPC handlers
 ├── middleware/    # http.request / http.response / experimental.ws.handshake / ws.send / ws.receive hooks

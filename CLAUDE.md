@@ -1,6 +1,6 @@
 # opencode-cache-manager
 
-OpenCode V2 plugin that manages the prompt cache of Claude and OpenAI GPT-5.6+: it rewrites outgoing requests to control the TTL (`5m` default, `1h`, or `hybrid`), per session, and keeps idle sessions' caches warm with hidden keepalive pings. A cache profile (`anthropic`, `openai` or `implicit`) decides how a model is managed; on Claude, `hybrid` is 1h on tools + system and 5m on messages, on GPT-5.6+ it is a 12h breakpoint at the end of the system prompt. It works on three wires: the Anthropic Messages wire, OpenAI Chat Completions (`POST …/chat/completions`: OpenRouter, proxies such as OmniRoute) and the OpenAI Responses API (`POST …/responses`: OpenCode's native `openai` provider). Claude and GPT-5.6+ models get managed; every other model is only observed (sidebar `cached` row, never pinged). Published to npm as both `@noppu-labs/opencode-cache-manager` and `opencode-cache-manager`.
+OpenCode V2 plugin that manages the prompt cache of Claude and OpenAI GPT-5.6+: it rewrites outgoing requests to control the TTL (`5m` default, `1h`, or `hybrid`), per session, and keeps idle sessions' caches warm with hidden keepalive pings. A cache profile (`anthropic`, `openai` or `implicit`) decides how a model is managed; on Claude, `hybrid` is 1h on tools + system and 5m on messages, on GPT-5.6+ it is a 12h breakpoint at the end of the system prompt. It works on three wires: the Anthropic Messages wire, OpenAI Chat Completions (`POST …/chat/completions`: OpenRouter, proxies such as OmniRoute) and the OpenAI Responses API (`POST …/responses`: OpenCode's native `openai` provider). Claude and GPT-5.6+ models get managed. SubQ Savant, and models with a `keepWarm` entry, are `implicit` but kept warm: never rewritten, pinged on an estimated lifetime. Every other model is only observed (sidebar `cached` row, never pinged). Published to npm as both `@noppu-labs/opencode-cache-manager` and `opencode-cache-manager`.
 
 ## Commands
 
@@ -44,7 +44,7 @@ src/
 ├── rpc.ts                     # RPC contract and client type (public export, so it stays a top-level entry)
 ├── config/
 │   ├── settings.ts            # Settings type, defaults, option parsing, layer merging
-│   └── model-patterns.ts      # parseCacheProfiles: cacheProfiles option (pattern -> anthropic/openai/implicit; substring or /regex/flags) -> ProfilePattern[]
+│   └── model-patterns.ts      # parseCacheProfiles: cacheProfiles option (pattern -> anthropic/openai/implicit or { keepWarm: ttl }; substring or /regex/flags) -> ProfilePattern[]
 ├── constants/
 │   ├── anthropic.ts           # beta header name and value, x-cache-ttl header name, /messages suffix, Anthropic provider IDs
 │   ├── debug.ts               # debug option: default filename, ~/ prefix, excerpt and field caps, file mode, instance ID length
@@ -52,11 +52,12 @@ src/
 │   ├── savings.ts             # savings ledger: price multipliers per token kind and TTL, models.dev and catalog timeouts
 │   ├── openai.ts              # /chat/completions and /responses suffixes, Claude-model and GPT-5.6+ regexes, OpenAI TTL per mode, finish-reason map, WebSocket event names, compaction trigger item, cache-field rejection pattern
 │   ├── sse.ts                 # SSE_DATA_PREFIX
+│   ├── subq.ts                # SubQ Savant: model-name regex and assumed cache lifetime
 │   └── units.ts               # time units, THOUSAND, MILLION, PERCENT
 ├── models/
-│   ├── cache.ts               # CacheTtlMode, Ttl, CacheUsage, Wire, CacheProfileId, ModelRef, ResponseIdentity, ObservedResponse, ResponseParsers, ProfilePattern
+│   ├── cache.ts               # CacheTtlMode, Ttl, CacheUsage, Wire, CacheProfileId, ModelRef, ResponseIdentity, ObservedResponse, ResponseParsers, ProfileMatch, ProfilePattern
 │   ├── profile.ts             # CacheProfile interface and RewriteContext
-│   ├── savings.ts             # ModelPrice, LedgerTotals, SavingsReadout
+│   ├── savings.ts             # WriteBasis, ModelPrice, LedgerTotals, SavingsReadout
 │   ├── keepalive.ts           # KeepaliveSnapshot, KeepaliveRecord, CacheReadout, SkipReason, PingSkip, RequestKind
 │   ├── socket.ts              # WsHandshakeEvent, WsSendEvent, WsReceiveEvent: the socket hook events' fields the plugin uses
 │   └── storage.ts             # KV and ScannableKV plugin storage interfaces
@@ -160,7 +161,7 @@ Where new code goes:
 - `1h` / `hybrid` requests must carry `anthropic-beta: extended-cache-ttl-2025-04-11`, merged with any existing beta values. This applies to Claude on all wires; some OpenAI-compatible proxies (OmniRoute) need it for 1h to take effect. GPT requests never get it.
 - The `x-cache-ttl` header is a per-model override sentinel: read it, apply it, strip it before the request leaves. On the OpenAI wires this holds for `implicit` models too (strip it, rewrite nothing else).
 - `prompt_cache_options` and `prompt_cache_breakpoint` are only ever sent to a model the `openai` profile matched (name regex on the model ID or `body.model`, or a `cacheProfiles` entry): older GPT models answer 400. A learned `openai` entry never widens the regex, since a router alias can pick an older model on its next turn. Never send `prompt_cache_options` on primary, compaction or ping requests (explicit mode disables the automatic tail cache); 12h is always a `ttl` on a breakpoint, only one-off calls get `{ mode: "explicit" }`.
-- On the Messages wire only `ANTHROPIC_PROVIDER_IDS` are trusted as Claude; any other provider is classified by model, and a non-Claude model is never rewritten or pinged.
+- On the Messages wire only `ANTHROPIC_PROVIDER_IDS` are trusted as Claude; any other provider is classified by model, and a non-Claude model is never rewritten, and pinged only with a `keepWarm` entry.
 - `learnFromResponse` keeps learning `implicit` for a model whose response names a non-matching identity, so a stale `openai` entry cannot survive (a wrong `openai` classification is a 400 on the user's turn).
 - `files` ships `src/` and `tsconfig.json` includes `src/`, so new files under `src/` need no packaging changes. A new public entry point needs an `exports` entry pointing into `src/`; the smoke test checks the tarball resolves it.
 - Releases go through `.github/workflows/release.yml` with npm OIDC trusted publishing. A push to `main` whose `package.json` version has no `v*` tag yet is pre-checked, tagged, and published from a run dispatched at the tag. Do not tag or publish by hand.
