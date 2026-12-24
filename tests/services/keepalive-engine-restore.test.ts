@@ -470,6 +470,51 @@ describe('keepalive engine: surviving a plugin reload', () => {
 
     expect(w.rescues).toHaveLength(1);
   });
+
+  describe('a warm return past the original expiry, when the stretch crossed a reload', () => {
+    const GPT: ModelRef = { id: 'gpt-5.6', providerID: 'omniroute' };
+
+    /** Pings on `pinged` before a reload that rewrites the record with `change`, then a return on `model`. */
+    async function returnAfterReload(
+      ttl: '5m' | '30m',
+      pinged: ModelRef,
+      model: ModelRef,
+      change: Partial<KeepaliveRecord> = {}
+    ) {
+      const w = world();
+      const first = w.boot();
+      await first.request('s1', writeNoBreakdown, ttl, undefined, pinged);
+      await first.advance(PING_OFFSET_MS[ttl]);
+      expect(first.engine.snapshot('s1').lastPing).toBe('hit');
+      w.records.set('s1', { ...w.records.get('s1')!, ...change });
+      const second = await first.reload();
+      await second.advance(TTL_MS[ttl] + SAVINGS_EXPIRY_MARGIN_MS + 1000 - PING_OFFSET_MS[ttl]);
+      await second.request('s1', hit, ttl, undefined, model);
+      return w.rescues.map((args) => args[1]);
+    }
+
+    test.each([
+      ['Claude', '5m' as const, MODEL],
+      ['GPT', '30m' as const, GPT],
+    ])('to the pinged %s model is a rescue', async (_name, ttl, model) => {
+      expect(await returnAfterReload(ttl, model, model)).toEqual([
+        { ref: model, reportedModel: undefined },
+      ]);
+    });
+
+    test.each([
+      ['Claude to another Claude model', '5m' as const, MODEL, { ...MODEL, id: 'claude-opus-5-5' }],
+      ['GPT to Claude', '30m' as const, GPT, MODEL],
+    ])('from %s is no rescue', async (_name, ttl, pinged, model) => {
+      expect(await returnAfterReload(ttl, pinged, model)).toEqual([]);
+    });
+
+    test('is a rescue when the record does not name the pinged model', async () => {
+      expect(await returnAfterReload('5m', MODEL, GPT, { model: null })).toEqual([
+        { ref: GPT, reportedModel: undefined },
+      ]);
+    });
+  });
 });
 
 describe('keepalive engine: what it stores', () => {

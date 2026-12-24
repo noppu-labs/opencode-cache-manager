@@ -933,7 +933,7 @@ describe('keepalive wiring', () => {
   });
 
   test('the keepalive snapshot schema accepts every TTL source', () => {
-    const schema = CacheTtlRpc.methods.getKeepalive.output as any;
+    const schema = CacheTtlRpc.methods.getKeepalive.output;
     expect(schema.properties.ttlSource.enum).toEqual(['detected', 'requested', 'estimated', null]);
   });
 
@@ -1416,7 +1416,7 @@ describe('keepalive wiring', () => {
       ...turn,
     });
     const pingSavant = (host: MockCtx) => {
-      host.generate.mockImplementation(async (input: any) => {
+      host.generate.mockImplementation(async (input: { sessionID: string }) => {
         await roundTrip(
           host,
           savantTurn({
@@ -1477,7 +1477,7 @@ describe('keepalive wiring', () => {
         body: { ...sampleBody(), model: 'kimi-k3' },
         responseText: JSON.stringify({ model: 'kimi-k3', usage: { input_tokens: 60_000 } }),
       };
-      host.generate.mockImplementation(async (input: any) => {
+      host.generate.mockImplementation(async (input: { sessionID: string }) => {
         await roundTrip(host, { ...turn, sessionID: input.sessionID, kind: 'generate' });
         return {};
       });

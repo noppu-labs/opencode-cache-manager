@@ -81,7 +81,7 @@ interface PendingReturn {
   contextBefore: number;
   /** What the rescued stretch's cache writes are priced as. */
   basis: WriteBasis;
-  /** The model the stretch's pings kept warm; null when unknown. */
+  /** The model the stretch's pings kept warm; null when unknown, which counts a return to any model. */
   model: ModelRef | null;
   /** Tokens of the long-lived prefix on a split cache; null when unknown. */
   prefix: number | null;
@@ -159,12 +159,12 @@ interface SessionState {
 }
 
 /** The TTL in use is an assumed lifetime, not one asked for or reported. */
-function onEstimate(state: SessionState): boolean {
+function isOnEstimate(state: SessionState): boolean {
   return state.ttlSource === 'estimated';
 }
 
 function writeBasis(state: SessionState): WriteBasis | null {
-  return onEstimate(state) ? 'estimated' : state.ttl;
+  return isOnEstimate(state) ? 'estimated' : state.ttl;
 }
 
 /** The `ttlSource` of a TTL taken from the session's latest turn rather than from a response. */
@@ -179,7 +179,7 @@ function countsAsCached(state: SessionState, usage: CacheUsage): boolean {
 
 function expiryWithoutPings(state: SessionState): number | null {
   if (state.ttl === null || state.confirmedAt === null) return null;
-  const lifetimes = onEstimate(state) ? ESTIMATED_RESCUE_FACTOR : 1;
+  const lifetimes = isOnEstimate(state) ? ESTIMATED_RESCUE_FACTOR : 1;
   return state.confirmedAt + lifetimes * TTL_MS[state.ttl];
 }
 
@@ -212,7 +212,7 @@ function followRequest(state: SessionState, info: RequestInfo): void {
   const outdated =
     state.ttlSource === 'detected'
       ? switchesCache(requested, previousTtl ?? state.ttl, model, previousModel)
-      : onEstimate(state) || (state.keptWarm !== undefined && state.ttlSource === 'requested');
+      : isOnEstimate(state) || (state.keptWarm !== undefined && state.ttlSource === 'requested');
   if (!outdated) return;
   state.ttl = requested;
   state.ttlSource = requestedSource(state);
@@ -592,8 +592,8 @@ class KeepaliveEngine {
   }
 
   /**
-   * Reports the rescue when the return read the cache warm; a split cache counts only the part past the prefix. After
-   * pings on an estimate, a return to another model read a cache those pings did not keep warm, so it counts nothing.
+   * Reports the rescue when the return read the cache warm; a split cache counts only the part past the prefix. A
+   * return to a model other than the pinged one read a cache the pings did not keep warm, so it counts nothing.
    */
   private resolveReturn(
     sessionID: string,
@@ -604,8 +604,7 @@ class KeepaliveEngine {
     const { usage } = info;
     const ref = info.model ?? state.model;
     if (!usage || !ref || usage.cacheReadTokens < HIT_RATIO * pending.contextBefore) return;
-    const switched = pending.model !== null && !sameModel(ref, pending.model);
-    if (pending.basis === 'estimated' && switched) return;
+    if (pending.model !== null && !sameModel(ref, pending.model)) return;
     let avoided = usage.cacheReadTokens;
     if (pending.split) avoided = pending.prefix === null ? 0 : avoided - pending.prefix;
     if (avoided <= 0) return;

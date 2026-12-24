@@ -2170,12 +2170,12 @@ describe('keepalive engine: savings', () => {
       ]);
     });
 
-    test('a warm return to another model is still a rescue on a TTL that is no estimate', async () => {
+    test('a warm return to another Claude model is no rescue', async () => {
       const other: ModelRef = { ...MODEL, id: 'claude-opus-5-5' };
       const h = await pingedStretch();
       await h.advance(3 * MIN);
       await h.request('s1', pureRead, '5m', { model: other });
-      expect(rescues(h)).toEqual([['stretchRescued', 's1', priced(other), 80_000, '5m', 80_100]]);
+      expect(rescues(h)).toEqual([]);
     });
 
     test('a stretch whose only ping missed is no rescue', async () => {
@@ -2781,6 +2781,39 @@ describe('keepalive engine: estimated lifetimes', () => {
         );
       }
     );
+
+    test.each([
+      ['Savant', '30m' as const, SAVANT, KEPT_WARM],
+      ['an unmanaged model', null, IMPLICIT, undefined],
+      ['GPT', '30m' as const, GPT, undefined],
+    ])(
+      'a warm return to %s after pings on Claude is no rescue',
+      async (_name, ttl, model, keptWarm) => {
+        const h = harness({ requestedTtl: '5m' });
+        await h.request('s1', uncached, ttl, { keptWarm, model });
+        await h.advance(MIN);
+        await h.request('s1', write5m, '5m', { model: MODEL });
+        await h.advance(20 * MIN);
+        expect(h.engine.snapshot('s1')).toMatchObject({ lastPing: 'hit', pingsUsed: 5 });
+        await h.request('s1', warm, ttl, { keptWarm, model });
+        expect(callsOf(h, 'stretchRescued')).toEqual([]);
+      }
+    );
+
+    test.each([
+      ['Claude is no rescue', '5m' as const, MODEL, false],
+      ['GPT is a rescue', '30m' as const, GPT, true],
+    ])('a warm return after pings on GPT to %s', async (_name, ttl, model, rescued) => {
+      const h = harness({ requestedTtl: '30m' });
+      await h.request('s1', writeNoBreakdown, '30m', { model: GPT });
+      await h.advance(31 * MIN);
+      expect(h.engine.snapshot('s1')).toMatchObject({ lastPing: 'hit', pingsUsed: 1 });
+      await h.request('s1', warm, ttl, { model });
+      const gpt = { ref: GPT, reportedModel: undefined };
+      expect(callsOf(h, 'stretchRescued')).toEqual(
+        rescued ? [['stretchRescued', 's1', gpt, 80_000, '30m', 80_100]] : []
+      );
+    });
 
     test('a second turn that reads the cache is still estimated and keeps the 90-minute rule', async () => {
       const h = harness({ requestedTtl: '30m' });
