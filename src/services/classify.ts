@@ -230,19 +230,20 @@ async function keepsWarm(request: Request, ref: ModelRef, deps: ClassifyDeps): P
 }
 
 /**
- * Whether a stored session may resume under today's config. One on an estimated lifetime needs its model to be kept
- * warm still: by a user's `keepWarm` entry, or, when no entry matches it, as a Savant ID with the OpenAI wires on.
- * Any other session resumes as stored.
+ * Whether a stored session may resume under today's config. One on an estimated lifetime needs the OpenAI wires on and
+ * its model kept warm still: by a user's `keepWarm` entry, or, when no entry matches it, as a Savant ID. The option
+ * gates every wire here, the Messages wire included: a record names no wire, and resuming an OpenAI-wire one with the
+ * option off would pay for pings the hooks no longer observe. Any other session resumes as stored.
  */
 function resumesUnderConfig(
   { model, ttlSource }: Pick<KeepaliveRecord, 'model' | 'ttlSource'>,
   { patterns, openaiWires }: { patterns: readonly ProfilePattern[]; openaiWires: boolean }
 ): boolean {
   if (ttlSource !== 'estimated') return true;
-  if (model === null) return false;
+  if (!openaiWires || model === null) return false;
   const user = matchProfilePatterns(patterns, model);
   if (user !== undefined) return user.keepWarm !== undefined;
-  return openaiWires && SAVANT_MODEL.test(model.id);
+  return SAVANT_MODEL.test(model.id);
 }
 
 /** True when breakpoints are injected into the request: a managed Claude-profile `openai-chat` primary or compaction request that is not a ping. */

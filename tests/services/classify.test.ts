@@ -834,6 +834,11 @@ describe('resumesUnderConfig', () => {
     expect(resumes(kimi)).toBe(false);
   });
 
+  test("not even on a user's keepWarm entry once the OpenAI wires are off", () => {
+    const config = { cacheProfiles: { kimi: { keepWarm: '1h' } }, openaiWires: false };
+    expect(resumes(kimi, config)).toBe(false);
+  });
+
   test('an estimated session with no model does not resume', () => {
     expect(resumes(null)).toBe(false);
   });

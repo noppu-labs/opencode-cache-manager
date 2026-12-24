@@ -1500,6 +1500,28 @@ describe('keepalive wiring', () => {
       expect(host.generate).not.toHaveBeenCalled();
     });
 
+    test('a stored keepWarm session is dropped once openaiCompatible is off', async () => {
+      const cacheProfiles = { kimi: { keepWarm: '30m' } };
+      const first = await start({ cacheProfiles });
+      await roundTrip(
+        first,
+        savantTurn({ modelID: 'kimi-k3', body: { model: 'kimi-k3', messages: [] } })
+      );
+      await flush();
+      await shutDown(first);
+      expect(first.store.has('keepalive/ses_a')).toBe(true);
+
+      const second = await start(
+        { cacheProfiles, openaiCompatible: false },
+        { store: first.store }
+      );
+      await flush();
+      await advance(FIFTY_MIN);
+
+      expect(second.generate).not.toHaveBeenCalled();
+      expect(first.store.has('keepalive/ses_a')).toBe(false);
+    });
+
     test('a stored Savant session resumes and pings after a restart', async () => {
       const first = await start();
       await roundTrip(first, savantTurn());
