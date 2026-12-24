@@ -14,7 +14,7 @@ import type {
   Ttl,
   Wire,
 } from '../models/cache.ts';
-import type { RequestKind } from '../models/keepalive.ts';
+import type { KeepaliveRecord, RequestKind } from '../models/keepalive.ts';
 import { isRecord } from '../utils/is-record.ts';
 import { isPostToPathSuffix } from '../utils/request-path.ts';
 import { matchProfilePatterns } from './model-patterns.ts';
@@ -159,7 +159,7 @@ interface Route {
   observedWire: Wire | undefined;
   /** The profile the request classified to, or `undefined` when it is not a known wire. */
   profile: CacheProfileId | undefined;
-  /** The lifetime a kept-warm model was classified with. */
+  /** The lifetime a kept-warm model was classified with; never on an OpenAI wire with `openaiCompatible` off. */
   keepWarm?: Ttl;
   /** A Claude Messages-wire request, or an OpenAI-wire one whose profile is not `implicit` (only with the option on). */
   managed: boolean;
@@ -189,7 +189,9 @@ function routeRequest({
     (openaiWire !== undefined && openaiCompatible && cls?.profile !== 'implicit') ||
     (cls?.wire === 'anthropic-messages' && cls.profile === 'anthropic');
   return {
-    ...(cls?.keepWarm === undefined ? {} : { keepWarm: cls.keepWarm }),
+    ...(cls?.keepWarm === undefined || (openaiWire !== undefined && !openaiCompatible)
+      ? {}
+      : { keepWarm: cls.keepWarm }),
     managed,
     observedWire: observedWireFor(cls?.wire, anthropicProvider, openaiCompatible),
     profile: cls?.profile,
@@ -227,6 +229,22 @@ async function keepsWarm(request: Request, ref: ModelRef, deps: ClassifyDeps): P
   return profile.pings && profile.wires.includes(cls.wire);
 }
 
+/**
+ * Whether a stored session may resume under today's config. One on an estimated lifetime needs its model to be kept
+ * warm still: by a user's `keepWarm` entry, or, when no entry matches it, as a Savant ID with the OpenAI wires on.
+ * Any other session resumes as stored.
+ */
+function resumesUnderConfig(
+  { model, ttlSource }: Pick<KeepaliveRecord, 'model' | 'ttlSource'>,
+  { patterns, openaiWires }: { patterns: readonly ProfilePattern[]; openaiWires: boolean }
+): boolean {
+  if (ttlSource !== 'estimated') return true;
+  if (model === null) return false;
+  const user = matchProfilePatterns(patterns, model);
+  if (user !== undefined) return user.keepWarm !== undefined;
+  return openaiWires && SAVANT_MODEL.test(model.id);
+}
+
 /** True when breakpoints are injected into the request: a managed Claude-profile `openai-chat` primary or compaction request that is not a ping. */
 function shouldInject(route: Route, kind: RequestKind, isPing: boolean): boolean {
   return (
@@ -250,5 +268,6 @@ export {
   routeRequest,
   profileForRoute,
   keepsWarm,
+  resumesUnderConfig,
   shouldInject,
 };

@@ -186,7 +186,7 @@ function createRequestHook({
       logUnhandled(evt, cls, { anthropicProvider, hasSentinel });
       return;
     }
-    const profile = profileFor(profileId);
+    const profile = profileFor(profileId, route.keepWarm);
     const { rewrites } = route;
     const observed = route.observedWire !== undefined;
 

@@ -2038,3 +2038,129 @@ describe('createRequestHook with respectOpenCodeTtl', () => {
     );
   });
 });
+
+describe('createRequestHook on kept-warm models', () => {
+  const CHAT_URL = 'https://omni.example/v1/chat/completions';
+  const savant = { providerID: 'omniroute', modelID: 'subq-savant-1.5' };
+  const SAVANT_REF = { providerID: 'omniroute', id: 'subq-savant-1.5' };
+  const chat = (model: string, last = 'again') => ({
+    model,
+    tools: [{ type: 'function', function: { name: 'tool_a' } }],
+    messages: [
+      { role: 'system', content: 'You are helpful.' },
+      { role: 'user', content: 'hello' },
+      { role: 'assistant', content: 'hi' },
+      { role: 'user', content: last },
+    ],
+  });
+  const post = (raw: string, headers: Record<string, string> = {}, url = CHAT_URL) =>
+    new Request(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: raw,
+    });
+  const keptWarmInfo = {
+    requestedTtl: '30m',
+    estimated: true,
+    isPing: false,
+    kind: 'primary',
+    split: false,
+    model: SAVANT_REF,
+  };
+
+  test('a Savant chat turn leaves with a byte-identical body and no added headers', async () => {
+    const h = harness();
+    await h.store.setSession('ses_a', { mode: 'hybrid' });
+    const raw = JSON.stringify(chat('subq-savant-1.5'), null, 1);
+    const request = post(raw);
+    const headers = [...request.headers];
+
+    const evt = await h.dispatch(request, savant);
+
+    expect(await evt.request.text()).toBe(raw);
+    expect([...evt.request.headers]).toEqual(headers);
+  });
+
+  test('a Savant turn is reported on an estimated 30m, not split in hybrid', async () => {
+    const h = harness();
+    await h.store.setSession('ses_a', { mode: 'hybrid' });
+
+    await h.dispatch(post(JSON.stringify(chat('subq-savant-1.5'))), savant);
+
+    expect(h.sent).toEqual([{ sessionID: 'ses_a', info: keptWarmInfo }]);
+  });
+
+  test('x-cache-ttl is the only thing removed, and the TTL stays 30m', async () => {
+    const h = harness();
+    const raw = JSON.stringify(chat('subq-savant-1.5'), null, 1);
+    const request = post(raw, { [SENTINEL_HEADER]: '1h' });
+    const headers = [...request.headers].filter(([name]) => name !== SENTINEL_HEADER);
+
+    const evt = await h.dispatch(request, savant);
+
+    expect(await evt.request.text()).toBe(raw);
+    expect([...evt.request.headers]).toEqual(headers);
+    expect(h.sent).toEqual([{ sessionID: 'ses_a', info: keptWarmInfo }]);
+  });
+
+  test("a Savant ping is aligned with the last turn's messages", async () => {
+    const h = harness();
+    await h.dispatch(post(JSON.stringify(chat('subq-savant-1.5'))), savant);
+    const drifted = chat('subq-savant-1.5', PING_PROMPT);
+    drifted.messages[1] = { role: 'user', content: 'rewritten by another plugin' };
+
+    const evt = await h.duringPing('ses_a', () =>
+      h.dispatch(post(JSON.stringify(drifted)), { ...savant, kind: 'generate' })
+    );
+
+    expect(await messagesOf(evt.request)).toEqual(chat('subq-savant-1.5', PING_PROMPT).messages);
+    expect(h.sent[1]?.info.isPing).toBe(true);
+  });
+
+  test('a keepWarm entry on a Claude-named model injects no cache_control and no beta header', async () => {
+    const h = harness({
+      options: { cacheProfiles: parseCacheProfiles({ claude: { keepWarm: '30m' } }) },
+    });
+    await h.store.setSession('ses_a', { mode: '1h' });
+    const raw = JSON.stringify(chat('claude-opus-5-5'));
+
+    const evt = await h.dispatch(post(raw), {
+      providerID: 'omniroute',
+      modelID: 'claude-opus-5-5',
+    });
+
+    expect(await evt.request.text()).toBe(raw);
+    expect(evt.request.headers.get('anthropic-beta')).toBeNull();
+  });
+
+  test("an implicit entry on an alias beats the body's Savant model", async () => {
+    const h = harness({ options: { cacheProfiles: parseCacheProfiles({ fast: 'implicit' }) } });
+    const raw = JSON.stringify(chat('subq-savant-1.5'));
+
+    const evt = await h.dispatch(post(raw), { providerID: 'omniroute', modelID: 'fast' });
+
+    expect(await evt.request.text()).toBe(raw);
+    expect(h.sent[0]?.info.requestedTtl).toBeNull();
+    expect(h.primaryMessages.size).toBe(0);
+  });
+
+  test.each(['anthropic', 'omniroute'])(
+    'with openaiCompatible off, a keepWarm /responses request from %s is not kept warm',
+    async (providerID) => {
+      const h = harness({
+        options: {
+          openaiCompatible: false,
+          cacheProfiles: parseCacheProfiles({ kimi: { keepWarm: '30m' } }),
+        },
+      });
+      const raw = JSON.stringify({ model: 'kimi-k3', input: [] });
+      const request = post(raw, { [SENTINEL_HEADER]: '1h' }, 'https://omni.example/v1/responses');
+
+      const evt = await h.dispatch(request, { providerID, modelID: 'kimi-k3' });
+
+      expect(await evt.request.text()).toBe(raw);
+      expect(h.sent.filter(({ info }) => info.requestedTtl !== null)).toEqual([]);
+      expect(h.primaryMessages.size).toBe(0);
+    }
+  );
+});

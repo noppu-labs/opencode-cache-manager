@@ -101,8 +101,14 @@ class KeepaliveStore {
     this.enqueue(sessionID, async () => this.kv.remove(`${KEEPALIVE_KEY_PREFIX}${sessionID}`));
   }
 
-  /** This directory's records whose cache may still be alive; drops malformed and expired ones. Never rejects. */
-  public async restorable(now: number): Promise<RestorableSession[]> {
+  /**
+   * This directory's records whose cache may still be alive and that `resumes` accepts; drops malformed and expired
+   * ones, and its own that `resumes` rejects. Never rejects.
+   */
+  public async restorable(
+    now: number,
+    resumes: (record: KeepaliveRecord) => boolean = () => true
+  ): Promise<RestorableSession[]> {
     const restorable: RestorableSession[] = [];
     try {
       let after: string | undefined;
@@ -115,7 +121,7 @@ class KeepaliveStore {
           const parsed = parseStored(value);
           if (!parsed || parsed.record.lastRequestAt + TTL_MS[parsed.record.ttl] <= now) {
             await this.kv.remove(key);
-          } else if (await this.takeOwnership(key, parsed)) {
+          } else if (await this.claim(key, parsed, resumes)) {
             restorable.push({
               record: parsed.record,
               sessionID: key.slice(KEEPALIVE_KEY_PREFIX.length),
@@ -128,6 +134,21 @@ class KeepaliveStore {
       // Whatever was read still restores; the rest waits for the session's next request.
     }
     return restorable;
+  }
+
+  /**
+   * True when the record is this process's and `resumes` accepts it; an owned record it rejects is removed. Only owned
+   * records are asked: another directory or process may be configured differently.
+   */
+  private async claim(
+    key: string,
+    stored: StoredRecord,
+    resumes: (record: KeepaliveRecord) => boolean
+  ): Promise<boolean> {
+    if (!(await this.takeOwnership(key, stored))) return false;
+    if (resumes(stored.record)) return true;
+    await this.kv.remove(key);
+    return false;
   }
 
   /** True when the record is this process's to resume, claiming it first if its owner has gone. */

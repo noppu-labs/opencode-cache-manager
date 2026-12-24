@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 
 import { parseCacheProfiles } from '../../src/config/model-patterns.ts';
-import type { Wire } from '../../src/models/cache.ts';
+import type { ModelRef, Wire } from '../../src/models/cache.ts';
 import {
   classifyRequest,
   classifyRequestWithBody,
@@ -11,6 +11,7 @@ import {
   observedWireFor,
   profileForRoute,
   requestWire,
+  resumesUnderConfig,
   routeRequest,
   shouldInject,
   type Route,
@@ -780,6 +781,70 @@ describe('keep-warm lifetime', () => {
     });
     expect(route).toMatchObject({ keepWarm: '30m', managed: false, rewrites: false });
   });
+});
+
+describe('openaiCompatible: false and the keep-warm lifetime', () => {
+  const route = (wire: Wire, openaiCompatible: boolean, anthropicProvider = false) =>
+    routeRequest({
+      anthropicProvider,
+      cls: { keepWarm: '30m', profile: 'implicit', wire },
+      hasSentinel: true,
+      openaiCompatible,
+    });
+
+  test.each(['openai-chat', 'openai-responses'] as const)('is dropped on %s', (wire) => {
+    for (const anthropicProvider of [false, true]) {
+      expect(route(wire, false, anthropicProvider).keepWarm).toBeUndefined();
+      expect(route(wire, true, anthropicProvider).keepWarm).toBe('30m');
+    }
+  });
+
+  test('stays on the Messages wire', () => {
+    expect(route('anthropic-messages', false).keepWarm).toBe('30m');
+  });
+});
+
+describe('resumesUnderConfig', () => {
+  const savant = { providerID: 'omniroute', id: 'subq-savant-1.5' };
+  const kimi = { providerID: 'omniroute', id: 'kimi-k3' };
+  const resumes = (
+    model: ModelRef | null,
+    config: { cacheProfiles?: Record<string, unknown>; openaiWires?: boolean } = {},
+    ttlSource: 'estimated' | 'detected' | 'requested' | null = 'estimated'
+  ) =>
+    resumesUnderConfig(
+      { model, ttlSource },
+      {
+        openaiWires: config.openaiWires ?? true,
+        patterns: parseCacheProfiles(config.cacheProfiles ?? {}),
+      }
+    );
+
+  test('an estimated Savant session resumes by default', () => {
+    expect(resumes(savant)).toBe(true);
+  });
+
+  test('not once the user opts it out or turns the OpenAI wires off', () => {
+    expect(resumes(savant, { cacheProfiles: { 'subq-savant': 'implicit' } })).toBe(false);
+    expect(resumes(savant, { openaiWires: false })).toBe(false);
+  });
+
+  test("a user's keepWarm entry resumes; without one the model does not", () => {
+    expect(resumes(kimi, { cacheProfiles: { kimi: { keepWarm: '1h' } } })).toBe(true);
+    expect(resumes(kimi)).toBe(false);
+  });
+
+  test('an estimated session with no model does not resume', () => {
+    expect(resumes(null)).toBe(false);
+  });
+
+  test.each(['detected', 'requested', null] as const)(
+    'a session with TTL source %p resumes whatever the config',
+    (ttlSource) => {
+      const optedOut = { cacheProfiles: { 'subq-savant': 'implicit' }, openaiWires: false };
+      expect(resumes(savant, optedOut, ttlSource)).toBe(true);
+    }
+  );
 });
 
 describe('shouldInject', () => {

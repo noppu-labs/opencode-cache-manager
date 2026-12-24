@@ -291,3 +291,35 @@ describe('KeepaliveStore', () => {
     expect(entry?.record.pingsUsed).toBe(3);
   });
 });
+
+describe('KeepaliveStore.restorable with a predicate', () => {
+  const stored = (directory: string, pid: number) => ({ ...record, directory, pid, version: 1 });
+
+  test("drops and removes its own record the predicate rejects, leaving others' alone", async () => {
+    const kv = storage();
+    kv.data.set(`${KEEPALIVE_KEY_PREFIX}mine`, stored('/repo', MY_PID));
+    kv.data.set(`${KEEPALIVE_KEY_PREFIX}elsewhere`, stored('/elsewhere', MY_PID));
+    kv.data.set(`${KEEPALIVE_KEY_PREFIX}running`, stored('/repo', OTHER_PID));
+    const store = new KeepaliveStore(kv, owner('/repo', MY_PID, [MY_PID, OTHER_PID]));
+
+    expect(await store.restorable(NOW, () => false)).toEqual([]);
+    expect([...kv.data.keys()].toSorted()).toEqual([
+      `${KEEPALIVE_KEY_PREFIX}elsewhere`,
+      `${KEEPALIVE_KEY_PREFIX}running`,
+    ]);
+  });
+
+  test('hands the predicate the stored record and keeps what it accepts', async () => {
+    const kv = storage();
+    kv.data.set(`${KEEPALIVE_KEY_PREFIX}mine`, stored('/repo', MY_PID));
+    const seen: KeepaliveRecord[] = [];
+
+    const restored = await new KeepaliveStore(kv, owner()).restorable(NOW, (candidate) => {
+      seen.push(candidate);
+      return true;
+    });
+
+    expect(seen).toEqual([record]);
+    expect(restored).toEqual([{ record, sessionID: 'mine' }]);
+  });
+});

@@ -1,5 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 
+import { parseCacheProfiles } from '../../src/config/model-patterns.ts';
 import type { PluginOptions } from '../../src/config/settings.ts';
 import { createWsSendHook } from '../../src/middleware/ws-send.ts';
 import type { CacheProfileId, CacheTtlMode, ModelRef } from '../../src/models/cache.ts';
@@ -399,5 +400,26 @@ describe('createWsSendHook debug trace', () => {
         sessionID: 'ses_a',
       }),
     ]);
+  });
+});
+
+describe('createWsSendHook on a kept-warm model', () => {
+  test('a turn of a keepWarm model is observed only', async () => {
+    const h = harness({
+      options: { cacheProfiles: parseCacheProfiles({ kimi: { keepWarm: '30m' } }) },
+    });
+    const model = { id: 'kimi-k3', providerID: 'openai' };
+    const { evt, writes } = watched(fullFrame('kimi-k3'), { model });
+
+    await h.hook(evt);
+
+    expect(writes).toEqual([]);
+    expect(h.sent).toEqual([
+      {
+        info: { isPing: false, kind: 'primary', model, requestedTtl: null, split: false },
+        sessionID: 'ses_a',
+      },
+    ]);
+    expect(h.primaryMessages.size).toBe(0);
   });
 });
