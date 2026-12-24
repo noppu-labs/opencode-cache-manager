@@ -57,7 +57,8 @@ const FIELD_CHECKS: Record<keyof KeepaliveRecord, (value: unknown) => boolean> =
   stretchCharged: isBoolean,
   stretchHits: isCount,
   ttl: isTtl,
-  ttlSource: (value) => value === null || value === 'detected' || value === 'requested',
+  ttlSource: (value) =>
+    value === null || value === 'detected' || value === 'requested' || value === 'estimated',
 };
 const isRecordField = (key: string): key is keyof KeepaliveRecord => key in FIELD_CHECKS;
 const RECORD_FIELDS = Object.keys(FIELD_CHECKS).filter((key) => isRecordField(key));

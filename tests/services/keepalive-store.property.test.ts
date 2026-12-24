@@ -46,7 +46,7 @@ const validRecord: fc.Arbitrary<KeepaliveRecord> = fc.record({
   stretchCharged: fc.boolean(),
   stretchHits: count,
   ttl,
-  ttlSource: fc.constantFrom('detected' as const, 'requested' as const, null),
+  ttlSource: fc.constantFrom('detected' as const, 'requested' as const, 'estimated' as const, null),
 });
 
 describe('KeepaliveStore properties', () => {

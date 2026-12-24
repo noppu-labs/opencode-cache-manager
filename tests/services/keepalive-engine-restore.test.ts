@@ -123,8 +123,14 @@ function world(settings: Partial<Settings> = {}) {
       },
       engine,
       pings,
-      async request(sessionID: string, usage: CacheUsage = write, requestedTtl: Ttl = '5m') {
+      async request(
+        sessionID: string,
+        usage: CacheUsage = write,
+        requestedTtl: Ttl = '5m',
+        estimated?: boolean
+      ) {
         engine.requestSent(sessionID, {
+          estimated,
           isPing: false,
           kind: 'primary',
           model: MODEL,
@@ -321,6 +327,71 @@ describe('keepalive engine: surviving a plugin reload', () => {
       skipReason: 'no-cache-seen',
     });
     expect(w.records.has('s1')).toBe(false);
+  });
+
+  describe('on an estimated lifetime', () => {
+    const uncached: CacheUsage = {
+      ...writeNoBreakdown,
+      cacheWriteTokens: 0,
+      inputTokens: CONTEXT,
+    };
+    const warm: CacheUsage = { ...writeNoBreakdown, cacheReadTokens: CONTEXT, cacheWriteTokens: 0 };
+
+    /** Two turns, then a reload before the first ping. */
+    async function reloaded() {
+      const w = world();
+      const first = w.boot();
+      await first.request('s1', uncached, '30m', true);
+      await first.request('s1', warm, '30m', true);
+      const sentAt = w.clock;
+      await first.advance(60_000);
+      return { second: await first.reload(), sentAt, w };
+    }
+
+    test('the session resumes as estimated and pings on schedule', async () => {
+      const { second, sentAt } = await reloaded();
+      const nextPingAt = sentAt + PING_OFFSET_MS['30m'];
+      expect(second.engine.snapshot('s1')).toMatchObject({
+        nextPingAt,
+        ttl: '30m',
+        ttlSource: 'estimated',
+      });
+      await second.advance(PING_OFFSET_MS['30m'] - 60_000);
+      expect(second.pings).toEqual([nextPingAt]);
+    });
+
+    test.each([
+      [89, 0],
+      [91, 1],
+    ])('a warm return after %i minutes gives %i rescues', async (minutes, count) => {
+      const { second, w } = await reloaded();
+      await second.advance((minutes - 1) * 60_000);
+      await second.request('s1', warm, '30m', true);
+      expect(w.rescues.map((args) => args[3])).toEqual(
+        Array.from({ length: count }, () => 'estimated')
+      );
+    });
+
+    test('a turn answered after the reload, but sent before it, stays estimated', async () => {
+      const { second } = await reloaded();
+      await second.engine.responseObserved('s1', {
+        isPing: false,
+        kind: 'primary',
+        model: MODEL,
+        ok: true,
+        usage: warm,
+      });
+      expect(second.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'estimated' });
+    });
+
+    test('a reported TTL survives the reload and the next turn', async () => {
+      const w = world();
+      const first = w.boot();
+      await first.request('s1', write, '30m', true);
+      const second = await first.reload();
+      await second.request('s1', warm, '30m', true);
+      expect(second.engine.snapshot('s1')).toMatchObject({ ttl: '5m', ttlSource: 'detected' });
+    });
   });
 
   test('a disposed engine restores nothing', async () => {

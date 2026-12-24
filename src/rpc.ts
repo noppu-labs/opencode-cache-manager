@@ -77,7 +77,7 @@ const keepaliveSnapshotSchema = {
       'too-late',
     ]),
     ttl: nullableString(['5m', '1h', '30m', '12h']),
-    ttlSource: nullableString(['detected', 'requested']),
+    ttlSource: nullableString(['detected', 'requested', 'estimated']),
   },
   required: [
     'sessionID',

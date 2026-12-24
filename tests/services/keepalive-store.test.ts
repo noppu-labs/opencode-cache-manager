@@ -77,6 +77,55 @@ describe('KeepaliveStore', () => {
     expect(restored).toEqual([{ record, sessionID: 's1' }]);
   });
 
+  test('a record on an estimated lifetime comes back as estimated', async () => {
+    const kv = storage();
+    const estimated: KeepaliveRecord = {
+      ...record,
+      requestedTtl: '30m',
+      ttl: '30m',
+      ttlSource: 'estimated',
+    };
+    new KeepaliveStore(kv, owner()).save('s1', estimated);
+    await settle();
+
+    expect(await new KeepaliveStore(kv, owner()).restorable(NOW)).toEqual([
+      { record: estimated, sessionID: 's1' },
+    ]);
+  });
+
+  test('a record written by 0.12.2 still loads', async () => {
+    const kv = storage();
+    // Spelled out rather than built from `record`, so a field added to the type cannot slip in here.
+    const fields = {
+      contextTokens: 80_000,
+      firstPrimaryContext: 20_000,
+      lastCache: { read: 79_000, total: 80_000 },
+      lastPing: 'hit',
+      lastRequestAt: NOW - 60_000,
+      model: { id: 'gpt-5.6', providerID: 'openai' },
+      originalExpiry: NOW + 100_000,
+      pingsUsed: 2,
+      prefix1hTokens: null,
+      requestedTtl: '30m',
+      split: true,
+      stretchCharged: true,
+      stretchHits: 2,
+      ttl: '30m',
+      ttlSource: 'requested',
+    };
+    kv.data.set(`${KEEPALIVE_KEY_PREFIX}s1`, {
+      ...fields,
+      directory: '/repo',
+      pid: MY_PID,
+      version: 1,
+    });
+
+    const restored = await new KeepaliveStore(kv, owner()).restorable(NOW);
+
+    expect(restored).toHaveLength(1);
+    expect(restored[0]).toMatchObject({ record: fields, sessionID: 's1' });
+  });
+
   test('another directory does not restore it, and leaves it stored', async () => {
     const kv = storage();
     new KeepaliveStore(kv, owner()).save('s1', record);
@@ -167,6 +216,10 @@ describe('KeepaliveStore', () => {
     [
       'a TTL naming an inherited property',
       { ...record, directory: '/repo', pid: MY_PID, ttl: 'constructor', version: 1 },
+    ],
+    [
+      'an unknown TTL source',
+      { ...record, directory: '/repo', pid: MY_PID, ttlSource: 'guessed', version: 1 },
     ],
     ['an unknown TTL', { ...record, directory: '/repo', pid: MY_PID, ttl: '9h', version: 1 }],
     [

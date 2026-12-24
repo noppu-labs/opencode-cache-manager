@@ -11,11 +11,12 @@ function buildRequestInfo(
 ): RequestInfo {
   const requestedTtl = profile.ttlForMode(activeMode);
   return {
+    estimated: profile.estimated,
     isPing,
     kind,
     model: ref,
     requestedTtl,
-    split: activeMode === 'hybrid' && requestedTtl !== null,
+    split: activeMode === 'hybrid' && requestedTtl !== null && profile.estimated !== true,
   };
 }
 

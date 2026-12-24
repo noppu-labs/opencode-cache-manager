@@ -26,6 +26,12 @@ type SkipReason =
 const PING_SKIPS = ['overtaken', 'too-late'] as const;
 type PingSkip = (typeof PING_SKIPS)[number];
 
+/**
+ * Where a session's TTL comes from: reported by a response, asked for by the request, or assumed for a model that
+ * caches automatically.
+ */
+type TtlSource = 'detected' | 'requested' | 'estimated';
+
 /** OpenCode's request kind for a model call. */
 type RequestKind = 'primary' | 'compaction' | 'title' | 'generate';
 
@@ -33,7 +39,7 @@ type RequestKind = 'primary' | 'compaction' | 'title' | 'generate';
 type KeepaliveSnapshot = {
   sessionID: string;
   ttl: Ttl | null;
-  ttlSource: 'detected' | 'requested' | null;
+  ttlSource: TtlSource | null;
   lastRequestAt: number | null;
   expiresAt: number | null;
   nextPingAt: number | null;
@@ -66,7 +72,7 @@ interface KeepaliveRecord {
   stretchCharged: boolean;
   stretchHits: number;
   ttl: Ttl;
-  ttlSource: 'detected' | 'requested' | null;
+  ttlSource: KeepaliveSnapshot['ttlSource'];
 }
 
 export type { CacheReadout, SkipReason, PingSkip, RequestKind, KeepaliveSnapshot, KeepaliveRecord };

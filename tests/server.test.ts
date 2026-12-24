@@ -932,6 +932,11 @@ describe('keepalive wiring', () => {
     );
   });
 
+  test('the keepalive snapshot schema accepts every TTL source', () => {
+    const schema = CacheTtlRpc.methods.getKeepalive.output as any;
+    expect(schema.properties.ttlSource.enum).toEqual(['detected', 'requested', 'estimated', null]);
+  });
+
   test('the keepalive snapshot schema requires showSavings and a nullable savings readout', () => {
     const schema = CacheTtlRpc.methods.getKeepalive.output as any;
     expect(schema.required).toEqual(expect.arrayContaining(['showSavings', 'savings']));
