@@ -1,16 +1,21 @@
-import type { Ttl } from '../models/cache.ts';
-import type { LedgerTotals } from '../models/savings.ts';
+import type { LedgerTotals, WriteBasis } from '../models/savings.ts';
 
 /** Cache read price as a multiple of the base input price. */
 const READ_MULTIPLIER = 0.1;
 /** Output price as a multiple of the base input price. */
 const OUTPUT_MULTIPLIER = 5;
 
-/** Cache write price as a multiple of the base input price, per granted TTL. */
-const WRITE_MULTIPLIER: Record<Ttl, number> = { '1h': 2, '5m': 1.25, '12h': 2.5, '30m': 1.25 };
+/** Cache write price as a multiple of the base input price, per write basis. */
+const WRITE_MULTIPLIER: Record<WriteBasis, number> = {
+  '1h': 2,
+  '5m': 1.25,
+  '12h': 2.5,
+  '30m': 1.25,
+  'estimated': 1,
+};
 
-/** TTLs whose write price is the catalog `cacheWrite`; longer TTLs are derived from `input`. */
-const DEFAULT_WRITE_TTLS: ReadonlySet<Ttl> = new Set<Ttl>(['5m', '30m']);
+/** Write bases priced at the catalog `cacheWrite`; the others are derived from `input`. */
+const DEFAULT_WRITE_TTLS: ReadonlySet<WriteBasis> = new Set<WriteBasis>(['5m', '30m', 'estimated']);
 
 const EMPTY_TOTALS: LedgerTotals = Object.freeze({
   avoidedTokens: 0,
@@ -30,6 +35,9 @@ const EMPTY_TOTALS: LedgerTotals = Object.freeze({
  * have hit without pings.
  */
 const SAVINGS_EXPIRY_MARGIN_MS = 30_000;
+
+/** A warm return on an estimated lifetime counts as a rescue only after this many lifetimes. */
+const ESTIMATED_RESCUE_FACTOR = 3;
 
 const MODELS_DEV_URL = 'https://models.dev/api.json';
 const MODELS_DEV_MAX_AGE_MS = 86_400_000;
@@ -56,6 +64,7 @@ export {
   DEFAULT_WRITE_TTLS,
   EMPTY_TOTALS,
   SAVINGS_EXPIRY_MARGIN_MS,
+  ESTIMATED_RESCUE_FACTOR,
   MODELS_DEV_URL,
   MODELS_DEV_MAX_AGE_MS,
   MODELS_DEV_RETRY_MS,

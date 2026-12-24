@@ -11,7 +11,7 @@ import {
   toReadout,
   writePrice,
 } from '../../src/services/savings-math.ts';
-import { cacheUsage, ledgerTotals, modelPrice, ttl } from '../helpers/arbitraries.ts';
+import { cacheUsage, ledgerTotals, modelPrice, writeBasis } from '../helpers/arbitraries.ts';
 
 const tokens = fc.integer({ max: 1e9, min: 0 });
 
@@ -23,7 +23,7 @@ function expectNonNegativeFinite(value: number): void {
 describe('savings math properties', () => {
   test('every pricing function returns a finite number >= 0', async () => {
     await fc.assert(
-      fc.property(cacheUsage, ttl, modelPrice, tokens, (usage, t, price, count) => {
+      fc.property(cacheUsage, writeBasis, modelPrice, tokens, (usage, t, price, count) => {
         expectNonNegativeFinite(pingUnits(usage, t));
         expectNonNegativeFinite(pingUsd(usage, t, price));
         expectNonNegativeFinite(avoidedUnits(count, t));

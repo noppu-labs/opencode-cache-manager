@@ -40,6 +40,11 @@ describe('pingUnits / pingUsd', () => {
     expect(pingUsd(written, '5m', price)).toBeCloseTo(0.02433 + (1000 * 3.75) / 1e6);
     expect(pingUsd(written, '1h', price)).toBeCloseTo(0.02433 + (1000 * 6) / 1e6);
   });
+
+  test('an estimated lifetime counts cache writes at 1x input', () => {
+    const written = { ...usage, cacheWriteTokens: 1000 };
+    expect(pingUnits(written, 'estimated')).toBeCloseTo(8110 + 1000);
+  });
 });
 
 describe('writePrice / readPrice', () => {
@@ -54,6 +59,11 @@ describe('writePrice / readPrice', () => {
     expect(writePrice({ ...price, cacheWrite: 0 }, '5m')).toBeCloseTo(3.75);
   });
 
+  test('an estimated lifetime takes the catalog write price, else the input price', () => {
+    expect(writePrice(price, 'estimated')).toBe(3.75);
+    expect(writePrice({ ...price, cacheWrite: 0 }, 'estimated')).toBe(price.input);
+  });
+
   test('read price falls back to a tenth of input', () => {
     expect(readPrice(price)).toBe(0.3);
     expect(readPrice({ ...price, cacheRead: 0 })).toBeCloseTo(0.3);
@@ -63,6 +73,7 @@ describe('writePrice / readPrice', () => {
 describe('avoidedUnits / avoidedUsd', () => {
   test('units', () => {
     expect(avoidedUnits(100_000, '5m')).toBeCloseTo(115_000);
+    expect(avoidedUnits(100_000, 'estimated')).toBeCloseTo(90_000);
   });
 
   test('usd', () => {

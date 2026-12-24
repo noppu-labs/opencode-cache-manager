@@ -5,50 +5,50 @@ import {
   WRITE_MULTIPLIER,
 } from '../constants/savings.ts';
 import { MILLION } from '../constants/units.ts';
-import type { CacheUsage, Ttl } from '../models/cache.ts';
-import type { LedgerTotals, ModelPrice, SavingsReadout } from '../models/savings.ts';
+import type { CacheUsage } from '../models/cache.ts';
+import type { LedgerTotals, ModelPrice, SavingsReadout, WriteBasis } from '../models/savings.ts';
 
 /** Price per million tokens of a cache read. */
 function readPrice(price: ModelPrice): number {
   return price.cacheRead > 0 ? price.cacheRead : price.input * READ_MULTIPLIER;
 }
 
-/** Price per million tokens of a cache write at `ttl`; the catalog price only covers the default TTLs. */
-function writePrice(price: ModelPrice, ttl: Ttl): number {
-  return DEFAULT_WRITE_TTLS.has(ttl) && price.cacheWrite > 0
+/** Price per million tokens of a cache write; the catalog price only covers `DEFAULT_WRITE_TTLS`. */
+function writePrice(price: ModelPrice, basis: WriteBasis): number {
+  return DEFAULT_WRITE_TTLS.has(basis) && price.cacheWrite > 0
     ? price.cacheWrite
-    : price.input * WRITE_MULTIPLIER[ttl];
+    : price.input * WRITE_MULTIPLIER[basis];
 }
 
 /** Cost of one ping in input-token equivalents. */
-function pingUnits(usage: CacheUsage, ttl: Ttl): number {
+function pingUnits(usage: CacheUsage, basis: WriteBasis): number {
   return (
     usage.inputTokens +
     usage.cacheReadTokens * READ_MULTIPLIER +
-    usage.cacheWriteTokens * WRITE_MULTIPLIER[ttl] +
+    usage.cacheWriteTokens * WRITE_MULTIPLIER[basis] +
     usage.outputTokens * OUTPUT_MULTIPLIER
   );
 }
 
 /** Cost of one ping in USD. */
-function pingUsd(usage: CacheUsage, ttl: Ttl, price: ModelPrice): number {
+function pingUsd(usage: CacheUsage, basis: WriteBasis, price: ModelPrice): number {
   return (
     (usage.inputTokens * price.input +
       usage.cacheReadTokens * readPrice(price) +
-      usage.cacheWriteTokens * writePrice(price, ttl) +
+      usage.cacheWriteTokens * writePrice(price, basis) +
       usage.outputTokens * price.output) /
     MILLION
   );
 }
 
 /** Input-token equivalents saved by reading `tokens` from cache instead of rewriting them. */
-function avoidedUnits(tokens: number, ttl: Ttl): number {
-  return Math.max(0, tokens * (WRITE_MULTIPLIER[ttl] - READ_MULTIPLIER));
+function avoidedUnits(tokens: number, basis: WriteBasis): number {
+  return Math.max(0, tokens * (WRITE_MULTIPLIER[basis] - READ_MULTIPLIER));
 }
 
 /** USD saved by reading `tokens` from cache instead of rewriting them; never negative. */
-function avoidedUsd(tokens: number, ttl: Ttl, price: ModelPrice): number {
-  return Math.max(0, (tokens * (writePrice(price, ttl) - readPrice(price))) / MILLION);
+function avoidedUsd(tokens: number, basis: WriteBasis, price: ModelPrice): number {
+  return Math.max(0, (tokens * (writePrice(price, basis) - readPrice(price))) / MILLION);
 }
 
 /** Turns ledger totals into what the sidebar shows. */

@@ -1,3 +1,11 @@
+import type { Ttl } from './cache.ts';
+
+/**
+ * What a cache write is priced as: the granted TTL, or `estimated` for a model that caches
+ * automatically, whose lifetime is a guess and whose writes carry no surcharge.
+ */
+type WriteBasis = Ttl | 'estimated';
+
 /** USD per million tokens. */
 interface ModelPrice {
   input: number;
@@ -34,4 +42,4 @@ interface SavingsReadout {
   stretchUsd: number | null;
 }
 
-export type { ModelPrice, LedgerTotals, SavingsReadout };
+export type { WriteBasis, ModelPrice, LedgerTotals, SavingsReadout };

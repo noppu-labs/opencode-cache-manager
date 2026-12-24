@@ -2,21 +2,23 @@ import { describe, expect, test } from 'bun:test';
 
 import * as fc from 'fast-check';
 
-import type { CacheUsage, Ttl } from '../../src/models/cache.ts';
-import type { ModelPrice } from '../../src/models/savings.ts';
+import type { CacheUsage } from '../../src/models/cache.ts';
+import type { ModelPrice, WriteBasis } from '../../src/models/savings.ts';
 import { LedgerStore } from '../../src/services/ledger-store.ts';
 import { SavingsLedger } from '../../src/services/savings-ledger.ts';
 import { avoidedUnits, avoidedUsd, pingUnits, pingUsd } from '../../src/services/savings-math.ts';
-import { cacheUsage, modelPrice, ttl } from '../helpers/arbitraries.ts';
+import { cacheUsage, modelPrice, writeBasis } from '../helpers/arbitraries.ts';
 import { memoryKv } from '../helpers/memory-kv.ts';
 
-type Ev = { kind: 'ping'; t: Ttl; usage: CacheUsage } | { kind: 'rescue'; t: Ttl; tokens: number };
+type Ev =
+  | { kind: 'ping'; t: WriteBasis; usage: CacheUsage }
+  | { kind: 'rescue'; t: WriteBasis; tokens: number };
 const model = { ref: { id: 'm', providerID: 'p' } };
 const event = fc.oneof(
-  fc.record({ kind: fc.constant('ping' as const), t: ttl, usage: cacheUsage }),
+  fc.record({ kind: fc.constant('ping' as const), t: writeBasis, usage: cacheUsage }),
   fc.record({
     kind: fc.constant('rescue' as const),
-    t: ttl,
+    t: writeBasis,
     tokens: fc.integer({ max: 1e6, min: 0 }),
   })
 );
