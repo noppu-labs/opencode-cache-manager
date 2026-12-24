@@ -190,7 +190,7 @@ Keepalive sends a hidden request shortly before a session's cache expires. The r
 
 The ping is a transient request that uses the session's context. Nothing is added to the conversation history, and the model is told to reply `OK` without using tools. It reuses the exact conversation bytes of the session's last agent request, so it hits the cache even when other plugins rewrite the history. Those bytes stay in memory and are never written to disk.
 
-On a 5m cache the ping goes out 4 minutes after the last request; on a 1h cache, 50 minutes after it. `hybrid` follows the 5m schedule on Claude, because its message tail is cached for 5 minutes. On OpenAI it is 25 minutes in `5m` and `hybrid` (the automatic 30m cache, and in `hybrid` the 30m tail after the 12h prefix) and 10 hours in `1h`. [Automatically cached models](#keeping-automatically-cached-models-warm) follow their own estimated lifetime in every mode. A reported TTL breakdown can change the schedule, see Detected TTL below. A ping is itself a request, so it restarts the clock and the next ping is scheduled the same way. Any real request on the session (your prompt, a tool-loop request, compaction) cancels the pending ping and resets the ping count to 0.
+On a 5m cache the ping goes out 4 minutes after the last request; on a 1h cache, 50 minutes after it. `hybrid` follows the 5m schedule on Claude, because its message tail is cached for 5 minutes. On OpenAI it is 25 minutes in `5m` and `hybrid` (the automatic 30m cache, and in `hybrid` the 30m tail after the 12h prefix) and 10 hours in `1h`. [Kept-warm models](#keeping-automatically-cached-models-warm) follow their own estimated lifetime in every mode. A reported TTL breakdown can change the schedule, see Detected TTL below. A ping is itself a request, so it restarts the clock and the next ping is scheduled the same way. Any real request on the session (your prompt, a tool-loop request, compaction) cancels the pending ping and resets the ping count to 0.
 
 After `maxPings` pings (default 5) in one idle stretch, keepalive stops and the cache expires. Failed pings count towards the limit. A ping is never sent after the cache would have expired; a failed ping is retried after 30 seconds, but only if it can still land before the original expiry.
 
@@ -249,12 +249,14 @@ For a kept-warm model:
 - The other keepalive rules apply as above, including the 50,000-token minimum.
 - If a response reports a TTL, the session uses that one and is treated like any other with a detected TTL.
 
-A `keepWarm` entry works on all three HTTP wires, but not on WebSocket turns (set `"transport": "http"` on the provider). Use it only for models that cache on their own: it wins over the built-in Claude and GPT-5.6+ name checks, so such a model is no longer rewritten. Requests to the `anthropic` and `omniroute-anthropic` providers on `/messages` stay Claude whatever the entry says.
+A `keepWarm` entry works on all three HTTP wires. On WebSocket turns a model with an entry is only observed, so it isn't pinged and a GPT-5.6+ model loses its breakpoints there; set `"transport": "http"` on the provider to keep the model warm. Use an entry only for models that cache on their own: it wins over the built-in Claude and GPT-5.6+ name checks, so such a model is no longer rewritten. Requests to the `anthropic` and `omniroute-anthropic` providers on `/messages` stay Claude whatever the entry says.
+
+A wrong entry costs money. If the provider doesn't cache the prompt, the first ping of every idle stretch is billed at the full input price, and then the pings stop until your next turn. With a 100,000-token context at $3 per million tokens, that is about $0.30 each time.
 
 Two limits after a plugin reload or an OpenCode restart:
 
 - A stored session on an estimated lifetime resumes only if `openaiCompatible` is on and its model is still kept warm: a `cacheProfiles` pattern with `keepWarm` matches it, or no pattern matches it and its OpenCode model ID is a `subq-savant-…` name. Savant configured under another name is not resumed until its next turn.
-- With `openaiCompatible` off, no kept-warm session resumes, including one on `/messages`.
+- With `openaiCompatible` off, no session on an estimated lifetime resumes, including one on `/messages`.
 
 ## Settings
 
@@ -294,7 +296,7 @@ Plugin options set the defaults. They live in the plugin entry in `~/.config/ope
 | `savings`                    | `true`  | Show the `saved` and `return` rows and the ping cost in the sidebar. The ledger keeps counting while hidden. Also in the picker and as `/cache-manager savings on\|off`                                                                                                                                                                                                                                                                                                   |
 | `websocket`                  | `true`  | Keep the WebSocket of OpenCode's native `openai` provider and manage its turns. `false` switches providers with a model the `openai` profile manages to HTTP, from the next turn; no effect with `openaiCompatible` off. Global only: in the picker's Global section and as `/cache-manager websocket on\|off`                                                                                                                                                            |
 | `modelsDevPrices`            | `false` | Price models the OpenCode catalog has no price for from models.dev (see [Savings](#savings)). Off means no network calls of the plugin's own. Read at startup; not in the picker                                                                                                                                                                                                                                                                                          |
-| `openaiCompatible`           | `true`  | Handle OpenAI Chat Completions and Responses requests. `false` leaves them untouched, so no model is kept warm on them, except that a model variant's `x-cache-ttl` header is still applied and stripped                                                                                                                                                                                                                                                                  |
+| `openaiCompatible`           | `true`  | Handle OpenAI Chat Completions and Responses requests. `false` leaves them untouched, except that a model variant's `x-cache-ttl` header is still applied and stripped. With it off, no model is kept warm on them                                                                                                                                                                                                                                                        |
 | `respectOpenCodeTtl`         | `false` | On Claude, keep the `cache.ttl` OpenCode sets on a provider or model in place of `defaultMode` and the global mode, where OpenCode marks the breakpoints itself (the Anthropic provider, OpenRouter's `anthropic/*` models). A session's own mode and the `x-cache-ttl` header still win. Only `5m` and `1h` are kept. `/cache-manager status` and the picker show the plugin's own mode; the sidebar's `ttl` row shows what was sent. Read at startup; not in the picker |
 | `cacheProfiles`              | `{}`    | Which cache profile manages a model, or how long to keep it warm, by pattern (see below)                                                                                                                                                                                                                                                                                                                                                                                  |
 | `debug`                      | `false` | Write a debugging trace to a file (see [Debug log](docs/CONTRIBUTING.md#debug-log)). Not in the picker                                                                                                                                                                                                                                                                                                                                                                    |
@@ -311,7 +313,7 @@ The value is one of three profiles, or a `keepWarm` object:
 - `"implicit"`: observed only (sidebar `cached` row), never rewritten or pinged. `"gpt": "implicit"` keeps every model with `gpt` in its name out of management.
 - `{ "keepWarm": "30m" }` (or `"5m"`, `"1h"`, `"12h"`): never rewritten, pinged on that estimated lifetime. See [Keeping automatically cached models warm](#keeping-automatically-cached-models-warm).
 
-Entries that are empty, aren't valid regexes, name another profile or give another `keepWarm` value are ignored. Patterns win over the built-in name check and over what the plugin has learned from responses. They apply on all three HTTP wires, except that `"openai"` has no effect on the Messages wire. `cacheProfiles` and `openaiCompatible` aren't in the picker and have no typed command; they're read at startup.
+Entries that are empty, aren't valid regexes, name another profile or give another `keepWarm` value are ignored. Patterns win over the built-in name check and over what the plugin has learned from responses. They apply on all three wires, WebSocket turns included, with three limits: `"openai"` has no effect on the Messages wire, `"anthropic"` has none on the Responses wire, and `keepWarm` doesn't keep a WebSocket turn warm. `cacheProfiles` and `openaiCompatible` aren't in the picker and have no typed command; they're read at startup.
 
 The effective value of each setting is the first one set, in this order:
 
@@ -353,7 +355,7 @@ Cache
 - `saved` and `return` are the session's savings totals; see [Savings](#savings).
 - When keepalive isn't running, a `keepalive` row says why: `off · 31k < 50k` (context below the minimum), `off · disabled`, `waiting · session busy` (waiting on a tool call), or `stopped · last ping missed`.
 
-Every other state the section can show:
+Other states:
 
 <p align="center">
   <img src="docs/images/sidebar-states.svg" alt="Fifteen captioned Cache sections: before the first response; a 5m cache with the first ping pending; an OpenAI GPT-5.6+ 30m cache (ttl 30m (requested), cached 90% · 88k / 97k, next ping 14:21 (21m)); a ping that failed and retries in 30s; pings used up with next ping none; last ping missed with keepalive stopped; waiting on a tool call; context below the minimum (off · 31k < 50k); keepalive turned off; a provider-managed cache with cached 87% · 14k / 16k and keepalive n/a · implicit cache; an expired cache (expired 12m ago); savings in dollars; savings without a model price (saved 2 rewrites · 282k); nothing saved yet (saved nothing yet); and savings turned off (no saved or return rows)" width="520">
@@ -369,6 +371,7 @@ Cache
   ttl         30m (estimated)
   next ping   17:41 (19m)
   pings       2/5 ✓ hit ($0.01)
+  saved       nothing yet
 ```
 
 For an observed-only model (see [Supported providers and endpoints](docs/SUPPORTED_PROVIDERS.md)) there's no TTL or expiry to show, so the section is the `cached` row and a keepalive row:
@@ -397,7 +400,7 @@ Below `pings`, the sidebar shows what keepalive has saved in this session. The f
 A rewrite counts as saved when all three hold:
 
 - at least one ping in the idle stretch was a hit;
-- your next prompt (or a compaction) came more than 30 seconds after the cache would have expired without pings. On an estimated lifetime the cache may well outlive it, so the return must come later than three times the lifetime (90 minutes for Savant), plus those 30 seconds;
+- your next prompt (or a compaction) came more than 30 seconds after the cache would have expired without pings. On an estimated lifetime the cache may well outlive it, so the return must come later than three times the lifetime (90 minutes for Savant), plus those 30 seconds, and a return on another model isn't counted;
 - that request read at least 90% of the context from cache.
 
 Anything else is ping cost only: a session you never came back to, a return before the cache would have expired, a return after it expired anyway, a return on a different model, which usually doesn't read the old cache. The count errs low on purpose; when a case is unclear, it counts less. The avoided amount is what writing the cached tokens at the stretch's TTL would have cost, minus what reading them cost. On `hybrid`, only the message tail would have expired, so only the tokens past the long-lived prefix count. A stretch that crosses a restart still counts if its ping was armed at the time; otherwise its return isn't counted. Pings already paid stay paid, and after a restart a session's totals reappear after its next request.

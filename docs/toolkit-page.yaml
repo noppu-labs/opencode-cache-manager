@@ -81,8 +81,8 @@ howItWorks:
       OpenCode builds the request. On Claude it marks its own cache breakpoints, always with a
       5-minute TTL.
     - >-
-      The plugin rewrites the outgoing request to the session's mode, and adds the extended-TTL
-      header Claude needs for `1h` and `hybrid`.
+      On Claude and GPT-5.6+ only, the plugin rewrites the outgoing request to the session's mode.
+      On Claude it also adds the extended-TTL header that `1h` and `hybrid` need.
     - >-
       It reads the cache usage in each response. When the provider reports which TTL it granted,
       the sidebar and the ping schedule use that one.

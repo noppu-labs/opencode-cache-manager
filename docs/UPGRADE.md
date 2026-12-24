@@ -2,7 +2,7 @@
 
 ## From 0.12.x
 
-**SubQ Savant sessions are now pinged.** Savant on Chat Completions is kept warm by default, with nothing to configure. A session of 50,000 tokens or more gets up to 5 paid pings per idle stretch (your `maxPings`), 25 minutes apart. To turn it off:
+**SubQ Savant sessions are now pinged.** Savant on Chat Completions is kept warm by default, with nothing to configure. A session of 50,000 tokens or more gets up to 5 paid pings per idle stretch (your `maxPings`), 25 minutes apart. A ping costs about a tenth of the prompt's input price. To turn it off:
 
 ```jsonc
 "cacheProfiles": { "subq-savant": "implicit" }
