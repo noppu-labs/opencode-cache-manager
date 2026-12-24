@@ -1,11 +1,12 @@
 import type { PluginOptions } from '../config/settings.ts';
 import { BETA_HEADER, SENTINEL_HEADER } from '../constants/anthropic.ts';
 import type { CacheTtlMode, ModelRef, Wire } from '../models/cache.ts';
-import type { RequestKind } from '../models/keepalive.ts';
+import type { KeptWarm, RequestKind } from '../models/keepalive.ts';
 import type { CacheProfile } from '../models/profile.ts';
 import { resolveActiveMode, sentinelMode, transformHttpRequest } from '../services/cache-ttl.ts';
 import {
   type Classification,
+  type Route,
   classifyRequestWithBody,
   isAnthropicProvider,
   profileForRoute,
@@ -137,15 +138,20 @@ async function resolveMode(
   return { mode: await store.modeFor(sessionID), source: 'plugin' };
 }
 
+/** What keeps a routed request's model warm, or `undefined` when nothing does. */
+function keptWarmBy({ keepWarm, wire }: Route): KeptWarm | undefined {
+  return keepWarm === undefined || wire === undefined ? undefined : { by: keepWarm.by, wire };
+}
+
 /** What the engine is told of a request that went out; `original` is the request as the host built it. */
 async function sentInfo(
   original: Request,
   mode: CacheTtlMode,
   profile: CacheProfile,
-  { isPing, kind, ref }: { isPing: boolean; kind: RequestKind; ref: ModelRef }
+  turn: { isPing: boolean; keptWarm?: KeptWarm; kind: RequestKind; ref: ModelRef }
 ): Promise<RequestInfo> {
-  const info = buildRequestInfo(resolveActiveMode(original, mode), profile, { isPing, kind, ref });
-  if (isPing) info.pingPrompt = await carriesPingPrompt(original);
+  const info = buildRequestInfo(resolveActiveMode(original, mode), profile, turn);
+  if (turn.isPing) info.pingPrompt = await carriesPingPrompt(original);
   return info;
 }
 
@@ -186,7 +192,7 @@ function createRequestHook({
       logUnhandled(evt, cls, { anthropicProvider, hasSentinel });
       return;
     }
-    const profile = profileFor(profileId, route.keepWarm);
+    const profile = profileFor(profileId, route.keepWarm?.ttl);
     const { rewrites } = route;
     const observed = route.observedWire !== undefined;
 
@@ -261,7 +267,12 @@ function createRequestHook({
       }
       engine.requestSent(
         sessionID,
-        await sentInfo(original, mode, profile, { isPing, kind: evt.kind, ref })
+        await sentInfo(original, mode, profile, {
+          isPing,
+          keptWarm: keptWarmBy(route),
+          kind: evt.kind,
+          ref,
+        })
       );
     } catch {
       // Keepalive bookkeeping must never fail the host's request.

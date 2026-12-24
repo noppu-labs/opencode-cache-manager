@@ -26,8 +26,6 @@ interface CacheProfile {
   ) => Record<string, string>;
   /** Whether keepalive pings are allowed. */
   pings: boolean;
-  /** The TTL is an assumed lifetime, not one the provider grants. */
-  estimated?: boolean;
 }
 
 export type { RewriteContext, CacheProfile };

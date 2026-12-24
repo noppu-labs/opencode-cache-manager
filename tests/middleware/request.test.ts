@@ -7,7 +7,7 @@ import { EXTENDED_CACHE_BETA, SENTINEL_HEADER } from '../../src/constants/anthro
 import { PING_PROMPT, SKIPPED_PING_HEADER } from '../../src/constants/keepalive.ts';
 import { createRequestHook, type HttpRequestEvent } from '../../src/middleware/request.ts';
 import type { CacheProfileId, ModelRef, CacheUsage } from '../../src/models/cache.ts';
-import type { PingSkip, SkipReason } from '../../src/models/keepalive.ts';
+import type { KeptWarm, PingSkip, SkipReason } from '../../src/models/keepalive.ts';
 import { KeepaliveEngine } from '../../src/services/keepalive-engine.ts';
 import { PingTracker } from '../../src/services/ping-tracker.ts';
 import { openaiProfile } from '../../src/services/profiles/openai.ts';
@@ -44,6 +44,7 @@ function harness(
     info: {
       requestedTtl: string | null;
       isPing: boolean;
+      keptWarm?: KeptWarm;
       kind: string;
       split: boolean;
       model: ModelRef;
@@ -2061,7 +2062,7 @@ describe('createRequestHook on kept-warm models', () => {
     });
   const keptWarmInfo = {
     requestedTtl: '30m',
-    estimated: true,
+    keptWarm: { by: 'savant', wire: 'openai-chat' } as const,
     isPing: false,
     kind: 'primary',
     split: false,
@@ -2088,6 +2089,34 @@ describe('createRequestHook on kept-warm models', () => {
     await h.dispatch(post(JSON.stringify(chat('subq-savant-1.5'))), savant);
 
     expect(h.sent).toEqual([{ sessionID: 'ses_a', info: keptWarmInfo }]);
+  });
+
+  test.each([
+    ['anthropic-messages', 'https://omni.example/v1/messages'],
+    ['openai-chat', CHAT_URL],
+    ['openai-responses', 'https://omni.example/v1/responses'],
+  ])("a keepWarm entry's turn is reported with its wire, %s", async (wire, url) => {
+    const h = harness({
+      options: { cacheProfiles: parseCacheProfiles({ kimi: { keepWarm: '1h' } }) },
+    });
+
+    await h.dispatch(post(JSON.stringify({ model: 'kimi-k3' }), {}, url), {
+      providerID: 'omniroute',
+      modelID: 'kimi-k3',
+    });
+
+    expect(h.sent[0]?.info).toMatchObject({ keptWarm: { by: 'entry', wire }, requestedTtl: '1h' });
+  });
+
+  test('a Claude turn is not reported as kept warm', async () => {
+    const h = harness();
+
+    await h.dispatch(post(JSON.stringify(chat('claude-opus-5-5'))), {
+      providerID: 'omniroute',
+      modelID: 'claude-opus-5-5',
+    });
+
+    expect(h.sent[0]?.info.keptWarm).toBeUndefined();
   });
 
   test('x-cache-ttl is the only thing removed, and the TTL stays 30m', async () => {

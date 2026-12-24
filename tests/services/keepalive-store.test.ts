@@ -77,11 +77,12 @@ describe('KeepaliveStore', () => {
     expect(restored).toEqual([{ record, sessionID: 's1' }]);
   });
 
-  test('a record on an estimated lifetime comes back as estimated', async () => {
+  test('a kept-warm record comes back with why it is one', async () => {
     const kv = storage();
     const estimated: KeepaliveRecord = {
       ...record,
       requestedTtl: '30m',
+      keptWarm: { by: 'savant', wire: 'openai-chat' },
       ttl: '30m',
       ttlSource: 'estimated',
     };
@@ -122,8 +123,7 @@ describe('KeepaliveStore', () => {
 
     const restored = await new KeepaliveStore(kv, owner()).restorable(NOW);
 
-    expect(restored).toHaveLength(1);
-    expect(restored[0]).toMatchObject({ record: fields, sessionID: 's1' });
+    expect(restored).toStrictEqual([{ record: fields as KeepaliveRecord, sessionID: 's1' }]);
   });
 
   test('another directory does not restore it, and leaves it stored', async () => {
@@ -234,6 +234,26 @@ describe('KeepaliveStore', () => {
     expect(kv.data.size).toBe(0);
   });
 
+  test.each([
+    ['a boolean', true],
+    ['null', null],
+    ['no wire', { by: 'entry' }],
+    ['an unknown wire', { by: 'entry', wire: 'gopher' }],
+    ['an unknown reason', { by: 'magic', wire: 'openai-chat' }],
+  ])('a malformed keptWarm, %s, drops the record', async (_name, keptWarm) => {
+    const kv = storage();
+    kv.data.set(`${KEEPALIVE_KEY_PREFIX}s1`, {
+      ...record,
+      directory: '/repo',
+      keptWarm,
+      pid: MY_PID,
+      version: 1,
+    });
+
+    expect(await new KeepaliveStore(kv, owner()).restorable(NOW)).toEqual([]);
+    expect(kv.data.size).toBe(0);
+  });
+
   test('reads every page of a long scan', async () => {
     const kv = storage(2);
     const store = new KeepaliveStore(kv, owner());
@@ -292,34 +312,100 @@ describe('KeepaliveStore', () => {
   });
 });
 
-describe('KeepaliveStore.restorable with a predicate', () => {
-  const stored = (directory: string, pid: number) => ({ ...record, directory, pid, version: 1 });
+describe('KeepaliveStore.restorable under the current config', () => {
+  const stored = (directory: string, pid: number, from = record) => ({
+    ...from,
+    directory,
+    pid,
+    version: 1,
+  });
+  const KEY = `${KEEPALIVE_KEY_PREFIX}mine`;
 
-  test("drops and removes its own record the predicate rejects, leaving others' alone", async () => {
+  test("removes its own record that may not resume, without asking about others'", async () => {
     const kv = storage();
-    kv.data.set(`${KEEPALIVE_KEY_PREFIX}mine`, stored('/repo', MY_PID));
+    kv.data.set(KEY, stored('/repo', MY_PID));
     kv.data.set(`${KEEPALIVE_KEY_PREFIX}elsewhere`, stored('/elsewhere', MY_PID));
     kv.data.set(`${KEEPALIVE_KEY_PREFIX}running`, stored('/repo', OTHER_PID));
     const store = new KeepaliveStore(kv, owner('/repo', MY_PID, [MY_PID, OTHER_PID]));
+    const asked: KeepaliveRecord[] = [];
 
-    expect(await store.restorable(NOW, () => false)).toEqual([]);
+    const restored = await store.restorable(NOW, (candidate) => {
+      asked.push(candidate);
+      return null;
+    });
+
+    expect(restored).toEqual([]);
+    expect(asked).toEqual([record]);
     expect([...kv.data.keys()].toSorted()).toEqual([
       `${KEEPALIVE_KEY_PREFIX}elsewhere`,
       `${KEEPALIVE_KEY_PREFIX}running`,
     ]);
   });
 
-  test('hands the predicate the stored record and keeps what it accepts', async () => {
+  test('an unchanged record is not written again', async () => {
     const kv = storage();
-    kv.data.set(`${KEEPALIVE_KEY_PREFIX}mine`, stored('/repo', MY_PID));
-    const seen: KeepaliveRecord[] = [];
+    const value = stored('/repo', MY_PID);
+    kv.data.set(KEY, value);
 
-    const restored = await new KeepaliveStore(kv, owner()).restorable(NOW, (candidate) => {
-      seen.push(candidate);
-      return true;
-    });
+    const restored = await new KeepaliveStore(kv, owner()).restorable(
+      NOW,
+      (candidate) => candidate
+    );
 
-    expect(seen).toEqual([record]);
     expect(restored).toEqual([{ record, sessionID: 'mine' }]);
+    expect(kv.data.get(KEY)).toBe(value);
+  });
+
+  test.each([
+    ['its own', MY_PID],
+    ['a gone process', OTHER_PID],
+  ])('an adjusted record of %s is handed back and stored', async (_name, pid) => {
+    const kv = storage();
+    kv.data.set(KEY, stored('/repo', pid));
+    const adjusted: KeepaliveRecord = { ...record, ttl: '1h' };
+
+    const restored = await new KeepaliveStore(kv, owner()).restorable(NOW, () => adjusted);
+
+    expect(restored).toEqual([{ record: adjusted, sessionID: 'mine' }]);
+    expect(kv.data.get(KEY)).toEqual(stored('/repo', MY_PID, adjusted));
+  });
+
+  test('a session on a longer lifetime outlasts its first one across a second restart', async () => {
+    const kv = storage();
+    kv.data.set(KEY, stored('/repo', MY_PID));
+    const lengthen = (candidate: KeepaliveRecord): KeepaliveRecord => ({ ...candidate, ttl: '1h' });
+    await new KeepaliveStore(kv, owner()).restorable(NOW, lengthen);
+
+    const later = NOW + TTL_MS['5m'];
+
+    expect(await new KeepaliveStore(kv, owner()).restorable(later, lengthen)).toHaveLength(1);
+  });
+
+  test('a record whose shorter lifetime has already passed is removed', async () => {
+    const kv = storage();
+    const lastRequestAt = NOW - TTL_MS['5m'];
+    kv.data.set(KEY, stored('/repo', MY_PID, { ...record, lastRequestAt, ttl: '1h' }));
+
+    const restored = await new KeepaliveStore(kv, owner()).restorable(NOW, (candidate) => ({
+      ...candidate,
+      ttl: '5m',
+    }));
+
+    expect(restored).toEqual([]);
+    expect(kv.data.size).toBe(0);
+  });
+
+  test('a record already past its stored lifetime is removed without asking for a longer one', async () => {
+    const kv = storage();
+    const lastRequestAt = NOW - TTL_MS['5m'];
+    kv.data.set(KEY, stored('/repo', MY_PID, { ...record, lastRequestAt }));
+
+    const restored = await new KeepaliveStore(kv, owner()).restorable(NOW, (candidate) => ({
+      ...candidate,
+      ttl: '1h',
+    }));
+
+    expect(restored).toEqual([]);
+    expect(kv.data.size).toBe(0);
   });
 });

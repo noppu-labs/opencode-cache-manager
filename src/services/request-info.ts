@@ -1,5 +1,5 @@
 import type { CacheTtlMode, ModelRef } from '../models/cache.ts';
-import type { RequestKind } from '../models/keepalive.ts';
+import type { KeptWarm, RequestKind } from '../models/keepalive.ts';
 import type { CacheProfile } from '../models/profile.ts';
 import type { RequestInfo } from './keepalive-engine.ts';
 
@@ -7,16 +7,21 @@ import type { RequestInfo } from './keepalive-engine.ts';
 function buildRequestInfo(
   activeMode: CacheTtlMode,
   profile: CacheProfile,
-  { isPing, kind, ref }: { isPing: boolean; kind: RequestKind; ref: ModelRef }
+  {
+    isPing,
+    keptWarm,
+    kind,
+    ref,
+  }: { isPing: boolean; keptWarm?: KeptWarm; kind: RequestKind; ref: ModelRef }
 ): RequestInfo {
   const requestedTtl = profile.ttlForMode(activeMode);
   return {
-    estimated: profile.estimated,
     isPing,
+    keptWarm,
     kind,
     model: ref,
     requestedTtl,
-    split: activeMode === 'hybrid' && requestedTtl !== null && profile.estimated !== true,
+    split: activeMode === 'hybrid' && requestedTtl !== null && keptWarm === undefined,
   };
 }
 

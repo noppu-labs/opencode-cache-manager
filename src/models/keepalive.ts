@@ -1,4 +1,4 @@
-import type { ModelRef, Ttl } from './cache.ts';
+import type { KeepWarmReason, ModelRef, Ttl, Wire } from './cache.ts';
 import type { SavingsReadout } from './savings.ts';
 
 /** Cache reads and total prompt tokens of one response. */
@@ -26,11 +26,12 @@ type SkipReason =
 const PING_SKIPS = ['overtaken', 'too-late'] as const;
 type PingSkip = (typeof PING_SKIPS)[number];
 
+const TTL_SOURCES = ['detected', 'requested', 'estimated'] as const;
 /**
  * Where a session's TTL comes from: reported by a response, asked for by the request, or assumed for a model that
  * caches automatically.
  */
-type TtlSource = 'detected' | 'requested' | 'estimated';
+type TtlSource = (typeof TTL_SOURCES)[number];
 
 /** OpenCode's request kind for a model call. */
 type RequestKind = 'primary' | 'compaction' | 'title' | 'generate';
@@ -56,10 +57,18 @@ type KeepaliveSnapshot = {
   savings: SavingsReadout | null;
 };
 
+/** What keeps a session on an automatically cached model warm, and the wire its turns go out on. */
+interface KeptWarm {
+  by: KeepWarmReason;
+  wire: Wire;
+}
+
 /** What a session's schedule needs to carry on after the plugin reloads; the rest of its state is rebuilt by the next request. */
 interface KeepaliveRecord {
   contextTokens: number | null;
   firstPrimaryContext: number | null;
+  /** Absent unless the latest session turn was on a kept-warm model, whatever its `ttlSource`. */
+  keptWarm?: KeptWarm;
   lastCache: CacheReadout | null;
   lastPing: KeepaliveSnapshot['lastPing'];
   lastRequestAt: number;
@@ -75,5 +84,14 @@ interface KeepaliveRecord {
   ttlSource: KeepaliveSnapshot['ttlSource'];
 }
 
-export type { CacheReadout, SkipReason, PingSkip, RequestKind, KeepaliveSnapshot, KeepaliveRecord };
-export { PING_SKIPS };
+export type {
+  CacheReadout,
+  SkipReason,
+  PingSkip,
+  TtlSource,
+  RequestKind,
+  KeepaliveSnapshot,
+  KeptWarm,
+  KeepaliveRecord,
+};
+export { PING_SKIPS, TTL_SOURCES };

@@ -30,7 +30,15 @@ function storage(seed: [string, unknown][] = []) {
 
 const count = fc.nat();
 const ttl = fc.constantFrom('5m' as const, '1h' as const, '30m' as const, '12h' as const);
-const validRecord: fc.Arbitrary<KeepaliveRecord> = fc.record({
+const keptWarm = fc.record({
+  by: fc.constantFrom('entry' as const, 'savant' as const),
+  wire: fc.constantFrom(
+    'anthropic-messages' as const,
+    'openai-chat' as const,
+    'openai-responses' as const
+  ),
+});
+const requiredFields = fc.record({
   contextTokens: fc.option(count),
   firstPrimaryContext: fc.option(count),
   lastCache: fc.option(fc.record({ read: count, total: count })),
@@ -48,6 +56,10 @@ const validRecord: fc.Arbitrary<KeepaliveRecord> = fc.record({
   ttl,
   ttlSource: fc.constantFrom('detected' as const, 'requested' as const, 'estimated' as const, null),
 });
+/** Kept warm or not: a session that is not has no `keptWarm` key at all. */
+const validRecord: fc.Arbitrary<KeepaliveRecord> = fc
+  .tuple(requiredFields, fc.option(keptWarm))
+  .map(([record, reason]) => (reason === null ? record : { ...record, keptWarm: reason }));
 
 describe('KeepaliveStore properties', () => {
   test('whatever is in storage, restoring never rejects and hands back only what it validated', async () => {
@@ -74,7 +86,7 @@ describe('KeepaliveStore properties', () => {
         new KeepaliveStore(kv, owner).save('s1', record);
         for (let i = 0; i < 3; i++) await Promise.resolve();
 
-        expect(await new KeepaliveStore(kv, owner).restorable(NOW)).toEqual([
+        expect(await new KeepaliveStore(kv, owner).restorable(NOW)).toStrictEqual([
           { record, sessionID: 's1' },
         ]);
       })
@@ -86,6 +98,7 @@ describe('KeepaliveStore properties', () => {
       fc.property(
         validRecord,
         fc.constantFrom<keyof KeepaliveRecord>(
+          'keptWarm',
           'lastRequestAt',
           'pingsUsed',
           'requestedTtl',

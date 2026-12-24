@@ -4,7 +4,7 @@ import { BUILTIN_DEFAULTS, type Settings } from '../../src/config/settings.ts';
 import { EXPIRY_MARGIN_MS, PING_OFFSET_MS, TTL_MS } from '../../src/constants/keepalive.ts';
 import { SAVINGS_EXPIRY_MARGIN_MS } from '../../src/constants/savings.ts';
 import type { CacheUsage, ModelRef, Ttl } from '../../src/models/cache.ts';
-import type { KeepaliveRecord } from '../../src/models/keepalive.ts';
+import type { KeepaliveRecord, KeptWarm } from '../../src/models/keepalive.ts';
 import { KeepaliveEngine } from '../../src/services/keepalive-engine.ts';
 import { useDebugTrace } from '../helpers/debug-log.ts';
 
@@ -127,11 +127,11 @@ function world(settings: Partial<Settings> = {}) {
         sessionID: string,
         usage: CacheUsage = write,
         requestedTtl: Ttl = '5m',
-        estimated?: boolean,
+        keptWarm?: KeptWarm,
         model: ModelRef = MODEL
       ) {
         engine.requestSent(sessionID, {
-          estimated,
+          keptWarm,
           isPing: false,
           kind: 'primary',
           model,
@@ -330,7 +330,8 @@ describe('keepalive engine: surviving a plugin reload', () => {
     expect(w.records.has('s1')).toBe(false);
   });
 
-  describe('on an estimated lifetime', () => {
+  describe('kept warm', () => {
+    const KEPT_WARM: KeptWarm = { by: 'entry', wire: 'anthropic-messages' };
     const uncached: CacheUsage = {
       ...writeNoBreakdown,
       cacheWriteTokens: 0,
@@ -342,8 +343,8 @@ describe('keepalive engine: surviving a plugin reload', () => {
     async function reloaded() {
       const w = world();
       const first = w.boot();
-      await first.request('s1', uncached, '30m', true);
-      await first.request('s1', warm, '30m', true);
+      await first.request('s1', uncached, '30m', KEPT_WARM);
+      await first.request('s1', warm, '30m', KEPT_WARM);
       const sentAt = w.clock;
       await first.advance(60_000);
       return { second: await first.reload(), sentAt, w };
@@ -367,7 +368,7 @@ describe('keepalive engine: surviving a plugin reload', () => {
     ])('a warm return after %i minutes gives %i rescues', async (minutes, count) => {
       const { second, w } = await reloaded();
       await second.advance((minutes - 1) * 60_000);
-      await second.request('s1', warm, '30m', true);
+      await second.request('s1', warm, '30m', KEPT_WARM);
       expect(w.rescues.map((args) => args[3])).toEqual(
         Array.from({ length: count }, () => 'estimated')
       );
@@ -377,7 +378,10 @@ describe('keepalive engine: surviving a plugin reload', () => {
       const { second, w } = await reloaded();
       await second.advance(90 * 60_000);
       expect(second.engine.snapshot('s1').lastPing).toBe('hit');
-      await second.request('s1', warm, '12h', false, { id: 'gpt-5.6', providerID: 'omniroute' });
+      await second.request('s1', warm, '12h', undefined, {
+        id: 'gpt-5.6',
+        providerID: 'omniroute',
+      });
       expect(w.rescues).toEqual([]);
     });
 
@@ -393,12 +397,48 @@ describe('keepalive engine: surviving a plugin reload', () => {
       expect(second.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'estimated' });
     });
 
+    test.each([
+      ['an estimated', uncached, 'estimated'],
+      ['a detected', write, 'detected'],
+    ] as const)('the record says why on %s TTL', async (_name, usage, ttlSource) => {
+      const w = world();
+      await w.boot().request('s1', usage, '30m', KEPT_WARM);
+      expect(w.records.get('s1')).toMatchObject({ keptWarm: KEPT_WARM, ttlSource });
+    });
+
+    test('the record of a later Claude turn no longer says so', async () => {
+      const w = world();
+      const first = w.boot();
+      await first.request('s1', uncached, '30m', KEPT_WARM);
+      await first.request('s1');
+      expect(w.records.has('s1')).toBe(true);
+      expect('keptWarm' in w.records.get('s1')!).toBe(false);
+    });
+
+    test('a session on a detected TTL is still kept warm after the reload', async () => {
+      const w = world();
+      const first = w.boot();
+      await first.request('s1', write, '30m', KEPT_WARM);
+      const second = await first.reload();
+      expect(w.writes).toBe(1);
+      // Only a kept-warm session counts a response with no cache activity as cached.
+      await second.engine.responseObserved('s1', {
+        isPing: false,
+        kind: 'primary',
+        model: { id: 'kimi-k3', providerID: 'omniroute' },
+        ok: true,
+        usage: uncached,
+      });
+      expect(second.engine.snapshot('s1').skipReason).toBeNull();
+      expect(w.records.get('s1')?.keptWarm).toEqual(KEPT_WARM);
+    });
+
     test('a reported TTL survives the reload and the next turn', async () => {
       const w = world();
       const first = w.boot();
-      await first.request('s1', write, '30m', true);
+      await first.request('s1', write, '30m', KEPT_WARM);
       const second = await first.reload();
-      await second.request('s1', warm, '30m', true);
+      await second.request('s1', warm, '30m', KEPT_WARM);
       expect(second.engine.snapshot('s1')).toMatchObject({ ttl: '5m', ttlSource: 'detected' });
     });
   });

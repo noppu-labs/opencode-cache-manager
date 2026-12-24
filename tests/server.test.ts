@@ -1537,6 +1537,131 @@ describe('keepalive wiring', () => {
       expect(lastSnapshot(second)).toMatchObject({ ttlSource: 'estimated', lastPing: 'hit' });
     });
 
+    /** Answers every ping with `turn`, sent as the ping's own request. */
+    const pingWith = (host: MockCtx, turn: Turn) => {
+      host.generate.mockImplementation(async ({ sessionID }: { sessionID: string }) => {
+        await roundTrip(host, { ...turn, kind: 'generate', sessionID });
+        return {};
+      });
+    };
+    const kimiChat = savantTurn({ modelID: 'kimi-k3', body: { model: 'kimi-k3', messages: [] } });
+    const kimiMessages = (usage: Turn['usage']): Turn => ({
+      providerID: 'some-proxy',
+      modelID: 'kimi-k3',
+      url: MESSAGES_URL,
+      body: { ...sampleBody(), model: 'kimi-k3' },
+      responseText: JSON.stringify({ model: 'kimi-k3', usage }),
+    });
+    /** One turn under `before`, then a restart `away` ms later under `after`, whose pings hit. */
+    async function restartAfter(
+      turn: Turn,
+      {
+        after = {},
+        away = 0,
+        before = after,
+        ping = { ...turn, responseText: openaiSse(HIT) },
+      }: {
+        after?: Record<string, unknown>;
+        away?: number;
+        before?: Record<string, unknown>;
+        ping?: Turn;
+      }
+    ) {
+      const first = await start(before);
+      await roundTrip(first, turn);
+      await flush();
+      await shutDown(first);
+      expect(first.store.has('keepalive/ses_a')).toBe(true);
+      if (away > 0) jest.advanceTimersByTime(away);
+
+      const second = await start(after, { store: first.store });
+      pingWith(second, ping);
+      await flush();
+      return second;
+    }
+
+    test('a stored Savant session under another model key resumes and is pinged on time', async () => {
+      const host = await restartAfter(savantTurn({ modelID: 'fast' }), {});
+
+      await advance(TWENTY_FIVE_MIN - 1);
+      expect(host.generate).not.toHaveBeenCalled();
+      await advance(1);
+      expect(host.generate).toHaveBeenCalledTimes(1);
+      expect(lastSnapshot(host)).toMatchObject({ lastPing: 'hit', ttlSource: 'estimated' });
+    });
+
+    test('a stored /messages session resumes with openaiCompatible off', async () => {
+      const turn = kimiMessages({ input_tokens: 60_000 });
+      const host = await restartAfter(turn, {
+        after: { cacheProfiles: { kimi: { keepWarm: '30m' } }, openaiCompatible: false },
+        ping: kimiMessages(READ_HIT),
+      });
+
+      await advance(TWENTY_FIVE_MIN);
+      expect(host.generate).toHaveBeenCalledTimes(1);
+      expect(lastSnapshot(host)).toMatchObject({ lastPing: 'hit', ttl: '30m' });
+    });
+
+    test.each([
+      ['opted out', { cacheProfiles: { kimi: 'implicit' } }],
+      ['left without an entry', {}],
+    ])('a stored session on a detected TTL is not pinged once %s', async (_label, after) => {
+      const host = await restartAfter(
+        kimiMessages({
+          ...WRITE_1H,
+          cache_creation: { ephemeral_5m_input_tokens: 60_000, ephemeral_1h_input_tokens: 0 },
+        }),
+        {
+          after,
+          before: { cacheProfiles: { kimi: { keepWarm: '30m' } } },
+          ping: kimiMessages(READ_HIT),
+        }
+      );
+
+      expect(host.store.has('keepalive/ses_a')).toBe(false);
+      await advance(FIFTY_MIN);
+      expect(host.generate).not.toHaveBeenCalled();
+    });
+
+    describe('with keepWarm shortened from 1h to 5m', () => {
+      const shortened = {
+        after: { cacheProfiles: { kimi: { keepWarm: '5m' } } },
+        before: { cacheProfiles: { kimi: { keepWarm: '1h' } } },
+      };
+
+      test('a stored session is pinged at 4 minutes', async () => {
+        const host = await restartAfter(kimiChat, shortened);
+
+        expect(lastSnapshot(host)).toMatchObject({
+          expiresAt: T0 + FIVE_MIN,
+          nextPingAt: T0 + 240_000,
+          ttl: '5m',
+          ttlSource: 'estimated',
+        });
+        await advance(240_000);
+        expect(host.generate).toHaveBeenCalledTimes(1);
+      });
+
+      test('a stored session already past 5 minutes is dropped', async () => {
+        const host = await restartAfter(kimiChat, { ...shortened, away: FIVE_MIN });
+
+        expect(host.store.has('keepalive/ses_a')).toBe(false);
+        await advance(FIFTY_MIN);
+        expect(host.generate).not.toHaveBeenCalled();
+      });
+    });
+
+    test('a stored keepWarm session is dropped once its entry is removed', async () => {
+      const host = await restartAfter(kimiChat, {
+        after: {},
+        before: { cacheProfiles: { kimi: { keepWarm: '30m' } } },
+      });
+
+      expect(host.store.has('keepalive/ses_a')).toBe(false);
+      await advance(FIFTY_MIN);
+      expect(host.generate).not.toHaveBeenCalled();
+    });
+
     test('a stored Savant session is dropped once the user opts Savant out', async () => {
       const first = await start();
       await roundTrip(first, savantTurn());
@@ -1578,6 +1703,41 @@ describe('keepalive wiring', () => {
       await flush();
       expect(second.generate).toHaveBeenCalledTimes(1);
       expect(lastSnapshot(second)).toMatchObject({ lastPing: 'hit', pingsUsed: 1 });
+    });
+
+    test('a Claude session stored by 0.12.2 resumes unchanged', async () => {
+      const stored = {
+        contextTokens: 60_010,
+        directory: '/repo',
+        firstPrimaryContext: null,
+        lastCache: { read: 0, total: 60_010 },
+        lastPing: null,
+        lastRequestAt: T0,
+        model: { id: 'claude-sonnet-5-5', providerID: 'anthropic' },
+        originalExpiry: T0 + 3_600_000,
+        pid: process.pid,
+        pingsUsed: 0,
+        prefix1hTokens: null,
+        requestedTtl: '5m',
+        split: false,
+        stretchCharged: false,
+        stretchHits: 0,
+        ttl: '1h',
+        ttlSource: 'detected',
+        version: 1,
+      };
+      const store = new Map<string, unknown>([['keepalive/ses_a', stored]]);
+
+      const host = await start({}, { store });
+      pingingGenerate(host);
+      await flush();
+
+      expect(lastSnapshot(host)).toMatchObject({ nextPingAt: T0 + FIFTY_MIN, ttl: '1h' });
+      expect(store.get('keepalive/ses_a')).toBe(stored);
+      jest.advanceTimersByTime(FIFTY_MIN);
+      await flush();
+      expect(host.generate).toHaveBeenCalledTimes(1);
+      expect(lastSnapshot(host)).toMatchObject({ lastPing: 'hit', pingsUsed: 1 });
     });
 
     test('an instance for another directory does not ping the session', async () => {

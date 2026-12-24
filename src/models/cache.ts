@@ -15,15 +15,16 @@ function isCacheTtlMode(value: unknown): value is CacheTtlMode {
   return value === '5m' || value === '1h' || value === 'hybrid';
 }
 
+const TTLS = ['5m', '1h', '30m', '12h'] as const;
 /**
  * Cache TTL: one a provider grants for a cache write (Anthropic `5m` / `1h`, OpenAI `30m` / `12h`), or a lifetime the
  * user (`keepWarm`) or the plugin (SubQ Savant) assumes for a model that caches automatically.
  */
-type Ttl = '5m' | '1h' | '30m' | '12h';
+type Ttl = (typeof TTLS)[number];
 
 /** Returns true when `value` is a cache TTL. */
 function isTtl(value: unknown): value is Ttl {
-  return value === '5m' || value === '1h' || value === '30m' || value === '12h';
+  return TTLS.some((ttl) => ttl === value);
 }
 
 /** Token counts from an Anthropic `usage` block, relevant to prompt caching. */
@@ -41,8 +42,9 @@ interface CacheUsage {
   write12hTokens: number | undefined;
 }
 
+const WIRES = ['anthropic-messages', 'openai-chat', 'openai-responses'] as const;
 /** Request wire format the plugin understands. */
-type Wire = 'anthropic-messages' | 'openai-chat' | 'openai-responses';
+type Wire = (typeof WIRES)[number];
 
 /**
  * How a model's prompt cache is controlled.
@@ -83,10 +85,20 @@ interface ResponseParsers {
   fromSse: (text: string) => ObservedResponse;
 }
 
-/** The profile a model matched, with the cache lifetime to keep an `implicit` one warm on. */
+const KEEP_WARM_REASONS = ['entry', 'savant'] as const;
+/** What keeps an `implicit` model warm: a user's `cacheProfiles` entry, or the built-in SubQ Savant rule. */
+type KeepWarmReason = (typeof KEEP_WARM_REASONS)[number];
+
+/** The cache lifetime to keep an `implicit` model warm on, and what gave it. */
+interface KeepWarm {
+  by: KeepWarmReason;
+  ttl: Ttl;
+}
+
+/** The profile a model matched, with the lifetime of an `implicit` one to keep warm. */
 interface ProfileMatch {
   profile: CacheProfileId;
-  keepWarm?: Ttl;
+  keepWarm?: KeepWarm;
 }
 
 /** A user-supplied `cacheProfiles` entry, compiled. */
@@ -104,7 +116,9 @@ export type {
   ResponseIdentity,
   ObservedResponse,
   ResponseParsers,
+  KeepWarmReason,
+  KeepWarm,
   ProfileMatch,
   ProfilePattern,
 };
-export { isCacheTtlMode, isCacheProfileId, isTtl };
+export { KEEP_WARM_REASONS, TTLS, WIRES, isCacheTtlMode, isCacheProfileId, isTtl };

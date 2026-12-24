@@ -6,7 +6,8 @@
  * to the `settings.updated` and `keepalive.updated` events.
  */
 import type { Settings, SettingsPatch } from './config/settings.ts';
-import type { KeepaliveSnapshot } from './models/keepalive.ts';
+import { TTLS } from './models/cache.ts';
+import { TTL_SOURCES, type KeepaliveSnapshot } from './models/keepalive.ts';
 
 const settingsSchema = {
   additionalProperties: false,
@@ -76,8 +77,8 @@ const keepaliveSnapshotSchema = {
       'implicit',
       'too-late',
     ]),
-    ttl: nullableString(['5m', '1h', '30m', '12h']),
-    ttlSource: nullableString(['detected', 'requested', 'estimated']),
+    ttl: nullableString(TTLS),
+    ttlSource: nullableString(TTL_SOURCES),
   },
   required: [
     'sessionID',

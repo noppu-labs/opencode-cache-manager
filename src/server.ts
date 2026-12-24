@@ -16,7 +16,7 @@ import { createWsReceiveHook } from './middleware/ws-receive.ts';
 import { createWsSendHook } from './middleware/ws-send.ts';
 import type { KeepaliveSnapshot } from './models/keepalive.ts';
 import { CacheTtlRpc } from './rpc.ts';
-import { resumesUnderConfig } from './services/classify.ts';
+import { resumeUnderConfig } from './services/classify.ts';
 import { fetchJson } from './services/fetch-json.ts';
 import { KeepaliveEngine } from './services/keepalive-engine.ts';
 import { KEEPALIVE_KEY_PREFIX, KeepaliveStore } from './services/keepalive-store.ts';
@@ -270,7 +270,7 @@ export default Plugin.define({
     // Pings go out unaligned until the session's next request: `primaryMessages` is never stored.
     void keepaliveStore
       .restorable(Date.now(), (record) =>
-        resumesUnderConfig(record, {
+        resumeUnderConfig(record, {
           openaiWires: options.openaiCompatible,
           patterns: options.cacheProfiles,
         })

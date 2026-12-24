@@ -75,7 +75,7 @@ describe('matchProfilePatterns', () => {
   test('returns the profile and any lifetime, without the matcher', () => {
     expect(
       matchProfilePatterns(parseCacheProfiles({ opus: { keepWarm: '1h' } }), ref)
-    ).toStrictEqual({ keepWarm: '1h', profile: 'implicit' });
+    ).toStrictEqual({ keepWarm: { by: 'entry', ttl: '1h' }, profile: 'implicit' });
     expect(matchProfilePatterns(parseCacheProfiles({ opus: 'openai' }), ref)).toStrictEqual({
       profile: 'openai',
     });

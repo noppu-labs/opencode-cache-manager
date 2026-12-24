@@ -37,7 +37,7 @@ describe('implicit profile', () => {
 describe('kept-warm profile', () => {
   test('pings on the lifetime it was given', () => {
     const profile = keptWarmProfile('12h');
-    expect(profile).toMatchObject({ estimated: true, id: 'implicit', pings: true });
+    expect(profile).toMatchObject({ id: 'implicit', pings: true });
     expect(profile.ttlForMode('5m')).toBe('12h');
   });
 });

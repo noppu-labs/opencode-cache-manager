@@ -1,6 +1,6 @@
 import { TTL_MS } from '../constants/keepalive.ts';
-import { isTtl } from '../models/cache.ts';
-import type { KeepaliveRecord } from '../models/keepalive.ts';
+import { isTtl, KEEP_WARM_REASONS, WIRES } from '../models/cache.ts';
+import { TTL_SOURCES, type KeepaliveRecord } from '../models/keepalive.ts';
 import type { KV } from '../models/storage.ts';
 import { isNonEmptyString } from '../utils/is-non-empty-string.ts';
 import { isRecord } from '../utils/is-record.ts';
@@ -39,9 +39,15 @@ const isCount = (value: unknown): value is number =>
 const isCountOrNull = (value: unknown): boolean => value === null || isCount(value);
 const isBoolean = (value: unknown): boolean => typeof value === 'boolean';
 
+const isOneOf = (values: readonly string[], value: unknown): boolean =>
+  values.some((known) => known === value);
+
 const FIELD_CHECKS: Record<keyof KeepaliveRecord, (value: unknown) => boolean> = {
   contextTokens: isCountOrNull,
   firstPrimaryContext: isCountOrNull,
+  keptWarm: (value) =>
+    value === undefined ||
+    (isRecord(value) && isOneOf(KEEP_WARM_REASONS, value.by) && isOneOf(WIRES, value.wire)),
   lastCache: (value) =>
     value === null || (isRecord(value) && isCount(value.read) && isCount(value.total)),
   lastPing: (value) => value === null || value === 'hit' || value === 'miss' || value === 'failed',
@@ -57,8 +63,7 @@ const FIELD_CHECKS: Record<keyof KeepaliveRecord, (value: unknown) => boolean> =
   stretchCharged: isBoolean,
   stretchHits: isCount,
   ttl: isTtl,
-  ttlSource: (value) =>
-    value === null || value === 'detected' || value === 'requested' || value === 'estimated',
+  ttlSource: (value) => value === null || isOneOf(TTL_SOURCES, value),
 };
 const isRecordField = (key: string): key is keyof KeepaliveRecord => key in FIELD_CHECKS;
 const RECORD_FIELDS = Object.keys(FIELD_CHECKS).filter((key) => isRecordField(key));
@@ -69,10 +74,16 @@ function parseStored(stored: unknown): StoredRecord | undefined {
   if (!RECORD_FIELDS.every((field) => FIELD_CHECKS[field](stored[field]))) return undefined;
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- FIELD_CHECKS above validated every field of the record
   const record = Object.fromEntries(
-    RECORD_FIELDS.map((field) => [field, stored[field]])
+    RECORD_FIELDS.filter((field) => stored[field] !== undefined).map((field) => [
+      field,
+      stored[field],
+    ])
   ) as unknown as KeepaliveRecord;
   return { directory: stored.directory, pid: stored.pid, record };
 }
+
+const isExpired = ({ lastRequestAt, ttl }: KeepaliveRecord, now: number): boolean =>
+  lastRequestAt + TTL_MS[ttl] <= now;
 
 /**
  * Per-session keepalive records in plugin storage, so a schedule outlives a plugin reload.
@@ -102,12 +113,12 @@ class KeepaliveStore {
   }
 
   /**
-   * This directory's records whose cache may still be alive and that `resumes` accepts; drops malformed and expired
-   * ones, and its own that `resumes` rejects. Never rejects.
+   * This directory's records whose cache may still be alive, each as `resume` returns it; an adjusted one is stored
+   * again. Drops malformed and expired ones, and its own for which `resume` gives null or an expired one. Never rejects.
    */
   public async restorable(
     now: number,
-    resumes: (record: KeepaliveRecord) => boolean = () => true
+    resume: (record: KeepaliveRecord) => KeepaliveRecord | null = (record) => record
   ): Promise<RestorableSession[]> {
     const restorable: RestorableSession[] = [];
     try {
@@ -118,14 +129,9 @@ class KeepaliveStore {
           ...(isNonEmptyString(after) ? { after } : {}),
         });
         for (const { key, value } of page.entries) {
-          const parsed = parseStored(value);
-          if (!parsed || parsed.record.lastRequestAt + TTL_MS[parsed.record.ttl] <= now) {
-            await this.kv.remove(key);
-          } else if (await this.claim(key, parsed, resumes)) {
-            restorable.push({
-              record: parsed.record,
-              sessionID: key.slice(KEEPALIVE_KEY_PREFIX.length),
-            });
+          const record = await this.claim(key, value, now, resume);
+          if (record) {
+            restorable.push({ record, sessionID: key.slice(KEEPALIVE_KEY_PREFIX.length) });
           }
         }
         after = page.next;
@@ -137,30 +143,37 @@ class KeepaliveStore {
   }
 
   /**
-   * True when the record is this process's and `resumes` accepts it; an owned record it rejects is removed. Only owned
-   * records are asked: another directory or process may be configured differently.
+   * True when the record is this process's to resume: its own, or its directory's from a process that has gone. No other
+   * record is asked about or changed, since another directory or process may be configured differently.
    */
-  private async claim(
-    key: string,
-    stored: StoredRecord,
-    resumes: (record: KeepaliveRecord) => boolean
-  ): Promise<boolean> {
-    if (!(await this.takeOwnership(key, stored))) return false;
-    if (resumes(stored.record)) return true;
-    await this.kv.remove(key);
-    return false;
+  private mayClaim({ directory, pid }: StoredRecord): boolean {
+    return (
+      directory === this.owner.directory && (pid === this.owner.pid || !this.owner.isAlive(pid))
+    );
   }
 
-  /** True when the record is this process's to resume, claiming it first if its owner has gone. */
-  private async takeOwnership(
+  /** The record to resume from one stored entry, stored under this process if that changes it; null when there is none. */
+  private async claim(
     key: string,
-    { directory, pid, record }: StoredRecord
-  ): Promise<boolean> {
-    if (directory !== this.owner.directory) return false;
-    if (pid === this.owner.pid) return true;
-    if (this.owner.isAlive(pid)) return false;
-    await this.kv.set(key, this.stored(record));
-    return true;
+    value: unknown,
+    now: number,
+    resume: (record: KeepaliveRecord) => KeepaliveRecord | null
+  ): Promise<KeepaliveRecord | null> {
+    const parsed = parseStored(value);
+    if (!parsed || isExpired(parsed.record, now)) {
+      await this.kv.remove(key);
+      return null;
+    }
+    if (!this.mayClaim(parsed)) return null;
+    const record = resume(parsed.record);
+    if (record === null || isExpired(record, now)) {
+      await this.kv.remove(key);
+      return null;
+    }
+    if (parsed.pid !== this.owner.pid || record !== parsed.record) {
+      await this.kv.set(key, this.stored(record));
+    }
+    return record;
   }
 
   private stored(record: KeepaliveRecord): Record<string, unknown> {

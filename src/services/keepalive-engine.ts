@@ -13,9 +13,11 @@ import type {
   CacheReadout,
   KeepaliveRecord,
   KeepaliveSnapshot,
+  KeptWarm,
   PingSkip,
   RequestKind,
   SkipReason,
+  TtlSource,
 } from '../models/keepalive.ts';
 import type { SavingsReadout, WriteBasis } from '../models/savings.ts';
 import { dbg } from '../utils/debug-log.ts';
@@ -46,8 +48,8 @@ interface EngineDeps {
 /** `split`: the active mode is `hybrid` on a profile that sets the TTL. */
 interface RequestInfo {
   requestedTtl: Ttl | null;
-  /** `requestedTtl` is an assumed lifetime: the provider caches automatically and is asked for nothing. */
-  estimated?: boolean;
+  /** Set when `requestedTtl` is an assumed lifetime: the provider caches automatically and is asked for nothing. */
+  keptWarm?: KeptWarm;
   isPing: boolean;
   /** The request's last message is exactly the ping prompt; only such a request can be the host's retry of a ping. */
   pingPrompt?: boolean;
@@ -91,8 +93,8 @@ interface SessionState {
   ttlSource: KeepaliveSnapshot['ttlSource'];
   /** Null for sessions with nothing to keep warm. */
   requestedTtl: Ttl | null;
-  /** The latest primary or compaction request had an assumed lifetime; `ttlSource` says whether that is the TTL in use. */
-  estimated: boolean;
+  /** Set when the latest primary or compaction request had an assumed lifetime; `ttlSource` says whether that is the TTL in use. */
+  keptWarm: KeptWarm | undefined;
   lastRequestAt: number | null;
   /** Send time of the latest non-ping request, whether or not it has succeeded yet. */
   requestSentAt: number | null;
@@ -166,13 +168,13 @@ function writeBasis(state: SessionState): WriteBasis | null {
 }
 
 /** The `ttlSource` of a TTL taken from the session's latest turn rather than from a response. */
-function requestedSource(state: SessionState): 'estimated' | 'requested' {
-  return state.estimated ? 'estimated' : 'requested';
+function requestedSource(state: SessionState): Exclude<TtlSource, 'detected'> {
+  return state.keptWarm === undefined ? 'requested' : 'estimated';
 }
 
 /** The response shows a cache, or comes from a provider that caches automatically and need not report its writes. */
 function countsAsCached(state: SessionState, usage: CacheUsage): boolean {
-  return state.estimated || hasCacheActivity(usage);
+  return state.keptWarm !== undefined || hasCacheActivity(usage);
 }
 
 function expiryWithoutPings(state: SessionState): number | null {
@@ -205,12 +207,12 @@ function followRequest(state: SessionState, info: RequestInfo): void {
   const previousModel = state.model;
   if (model) state.model = model;
   state.requestedTtl = requested;
-  state.estimated = info.estimated === true;
+  state.keptWarm = info.keptWarm;
   if (requested === null) return;
   const outdated =
     state.ttlSource === 'detected'
       ? switchesCache(requested, previousTtl ?? state.ttl, model, previousModel)
-      : onEstimate(state) || (state.estimated && state.ttlSource === 'requested');
+      : onEstimate(state) || (state.keptWarm !== undefined && state.ttlSource === 'requested');
   if (!outdated) return;
   state.ttl = requested;
   state.ttlSource = requestedSource(state);
@@ -375,7 +377,6 @@ class KeepaliveEngine {
       cacheSeen: true,
       confirmedAt: record.lastRequestAt,
       confirmedModel: record.model,
-      estimated: record.ttlSource === 'estimated',
       lastPersisted: JSON.stringify(record),
       requestSentAt: record.lastRequestAt,
     });
@@ -689,11 +690,11 @@ class KeepaliveEngine {
       confirmedModel: null,
       contextTokens: null,
       deferred: false,
-      estimated: false,
       firstPrimaryContext: null,
       generation: 0,
       hostRetrySentAt: null,
       inflight: null,
+      keptWarm: undefined,
       lastCache: null,
       lastEmitted: '',
       lastPersisted: null,
@@ -760,6 +761,7 @@ class KeepaliveEngine {
     return {
       contextTokens: state.contextTokens,
       firstPrimaryContext: state.firstPrimaryContext,
+      ...(state.keptWarm === undefined ? {} : { keptWarm: state.keptWarm }),
       lastCache: state.lastCache,
       lastPing: state.lastPing,
       lastRequestAt,

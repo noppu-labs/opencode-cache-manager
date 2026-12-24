@@ -45,7 +45,7 @@ describe('parseCacheProfiles properties', () => {
         for (const pattern of parseCacheProfiles(entries)) {
           expect(isCacheProfileId(pattern.profile)).toBe(true);
           if (pattern.keepWarm !== undefined) {
-            expect(['5m', '30m', '1h', '12h']).toContain(pattern.keepWarm);
+            expect(['5m', '30m', '1h', '12h']).toContain(pattern.keepWarm.ttl);
             expect(pattern.profile).toBe('implicit');
           }
         }

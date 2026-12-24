@@ -37,7 +37,7 @@ function compile(source: string): RegExp | undefined {
 function parseEntry(value: unknown): ProfileMatch | undefined {
   if (isCacheProfileId(value)) return { profile: value };
   return isRecord(value) && isTtl(value.keepWarm)
-    ? { keepWarm: value.keepWarm, profile: 'implicit' }
+    ? { keepWarm: { by: 'entry', ttl: value.keepWarm }, profile: 'implicit' }
     : undefined;
 }
 

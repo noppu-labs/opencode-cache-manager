@@ -40,10 +40,11 @@ describe('buildRequestInfo', () => {
     });
   });
 
-  test('an estimated profile is marked as such and never split', () => {
-    expect(buildRequestInfo('hybrid', keptWarmProfile('30m'), primary)).toEqual({
-      estimated: true,
+  test('a kept-warm turn says why it is one and is never split', () => {
+    const keptWarm = { by: 'entry', wire: 'anthropic-messages' } as const;
+    expect(buildRequestInfo('hybrid', keptWarmProfile('30m'), { ...primary, keptWarm })).toEqual({
       isPing: false,
+      keptWarm,
       kind: 'primary',
       model: ref,
       requestedTtl: '30m',

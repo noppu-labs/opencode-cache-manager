@@ -41,10 +41,10 @@ describe('parseCacheProfiles', () => {
       d: { keepWarm: '12h' },
     });
     expect(patterns.map(({ profile, keepWarm }) => ({ keepWarm, profile }))).toEqual([
-      { keepWarm: '5m', profile: 'implicit' },
-      { keepWarm: '30m', profile: 'implicit' },
-      { keepWarm: '1h', profile: 'implicit' },
-      { keepWarm: '12h', profile: 'implicit' },
+      { keepWarm: { by: 'entry', ttl: '5m' }, profile: 'implicit' },
+      { keepWarm: { by: 'entry', ttl: '30m' }, profile: 'implicit' },
+      { keepWarm: { by: 'entry', ttl: '1h' }, profile: 'implicit' },
+      { keepWarm: { by: 'entry', ttl: '12h' }, profile: 'implicit' },
     ]);
   });
 

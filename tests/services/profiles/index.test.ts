@@ -18,7 +18,6 @@ describe('profile registry', () => {
   test('an implicit model with a lifetime gets a pinging profile that rewrites nothing', () => {
     const kept = profileFor('implicit', '30m');
     expect(kept).toMatchObject({
-      estimated: true,
       id: 'implicit',
       pings: true,
       wires: implicitProfile.wires,
@@ -42,6 +41,5 @@ describe('profile registry', () => {
     expect(profileFor('openai', '30m')).toBe(openaiProfile);
     expect(profileFor('implicit')).toBe(implicitProfile);
     expect(implicitProfile.pings).toBe(false);
-    expect(implicitProfile.estimated).toBeUndefined();
   });
 });

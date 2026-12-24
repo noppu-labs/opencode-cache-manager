@@ -9,7 +9,12 @@ import {
 } from '../../src/constants/keepalive.ts';
 import { SAVINGS_EXPIRY_MARGIN_MS } from '../../src/constants/savings.ts';
 import type { CacheUsage, ModelRef, Ttl } from '../../src/models/cache.ts';
-import type { KeepaliveSnapshot, PingSkip, RequestKind } from '../../src/models/keepalive.ts';
+import type {
+  KeepaliveSnapshot,
+  KeptWarm,
+  PingSkip,
+  RequestKind,
+} from '../../src/models/keepalive.ts';
 import type { SavingsReadout } from '../../src/models/savings.ts';
 import { type EngineDeps, KeepaliveEngine } from '../../src/services/keepalive-engine.ts';
 import { LedgerStore } from '../../src/services/ledger-store.ts';
@@ -370,7 +375,7 @@ function harness(
         kind?: RequestKind;
         stopReason?: string;
         split?: boolean;
-        estimated?: boolean;
+        keptWarm?: KeptWarm;
         model?: ModelRef;
       } = {}
     ) {
@@ -380,7 +385,7 @@ function harness(
         isPing: false,
         kind: extra.kind,
         split: extra.split,
-        estimated: extra.estimated,
+        keptWarm: extra.keptWarm,
         model,
       });
       await flush();
@@ -2532,6 +2537,7 @@ describe('keepalive engine: savings', () => {
 describe('keepalive engine: estimated lifetimes', () => {
   type H = ReturnType<typeof harness>;
   const SAVANT: ModelRef = { providerID: 'omniroute', id: 'subq-savant-1.5' };
+  const KEPT_WARM: KeptWarm = { by: 'savant', wire: 'openai-chat' };
   const GPT: ModelRef = { providerID: 'omniroute', id: 'gpt-5.6' };
   const IMPLICIT: ModelRef = { providerID: 'omniroute', id: 'kimi-k3' };
   /** A first turn: the provider caches it but reports neither reads nor writes. */
@@ -2555,7 +2561,7 @@ describe('keepalive engine: estimated lifetimes', () => {
   const priced = { ref: SAVANT, reportedModel: undefined };
   const callsOf = (h: H, name: string) => h.ledger.calls.filter(([call]) => call === name);
   const savant = async (h: H, usage: CacheUsage | undefined): Promise<void> =>
-    h.request('s1', usage, '30m', { estimated: true, model: SAVANT });
+    h.request('s1', usage, '30m', { keptWarm: KEPT_WARM, model: SAVANT });
   const send = (h: H, requestedTtl: Ttl | null, model: ModelRef): void => {
     h.engine.requestSent('s1', { isPing: false, kind: 'primary', model, requestedTtl });
   };
@@ -2584,7 +2590,7 @@ describe('keepalive engine: estimated lifetimes', () => {
     await h.request('s1', usage, ttl);
     await h.advance(MIN);
     h.engine.requestSent('s1', {
-      estimated: true,
+      keptWarm: KEPT_WARM,
       isPing: false,
       kind: 'primary',
       model: SAVANT,
@@ -2625,7 +2631,7 @@ describe('keepalive engine: estimated lifetimes', () => {
     const h = harness();
     await savant(h, uncached);
     h.engine.requestSent('s1', {
-      estimated: true,
+      keptWarm: KEPT_WARM,
       isPing: false,
       kind: 'primary',
       model: IMPLICIT,
@@ -2637,7 +2643,7 @@ describe('keepalive engine: estimated lifetimes', () => {
   test('a title call between a turn and its response leaves the turn estimated', async () => {
     const h = harness();
     const turn = { isPing: false, kind: 'primary', model: SAVANT } as const;
-    h.engine.requestSent('s1', { ...turn, estimated: true, requestedTtl: '30m' });
+    h.engine.requestSent('s1', { ...turn, keptWarm: KEPT_WARM, requestedTtl: '30m' });
     h.engine.requestSent('s1', {
       isPing: false,
       kind: 'title',
@@ -2655,7 +2661,7 @@ describe('keepalive engine: estimated lifetimes', () => {
     const h = harness({ requestedTtl: '30m' });
     if (afterClaude) await h.request('s1', write1h, '1h');
     const turn = { isPing: false, kind: 'primary', model: SAVANT } as const;
-    h.engine.requestSent('s1', { ...turn, estimated: true, requestedTtl: '30m' });
+    h.engine.requestSent('s1', { ...turn, keptWarm: KEPT_WARM, requestedTtl: '30m' });
     await h.engine.responseObserved('s1', { ...turn, ok: true, usage: undefined });
     await h.flush();
     expect(h.engine.snapshot('s1')).toMatchObject({
@@ -2766,7 +2772,10 @@ describe('keepalive engine: estimated lifetimes', () => {
         await savant(h, uncached);
         await h.advance(91 * MIN);
         expect(h.engine.snapshot('s1')).toMatchObject({ lastPing: 'hit', pingsUsed: 3 });
-        await h.request('s1', warm, ttl, { estimated: model === SAVANT, model });
+        await h.request('s1', warm, ttl, {
+          keptWarm: model === SAVANT ? KEPT_WARM : undefined,
+          model,
+        });
         expect(callsOf(h, 'stretchRescued')).toEqual(
           rescued ? [['stretchRescued', 's1', priced, 80_000, 'estimated', 80_100]] : []
         );

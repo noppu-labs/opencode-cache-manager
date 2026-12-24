@@ -13,7 +13,6 @@ const implicitProfile: CacheProfile = {
 /** Provider-managed caching kept warm on an assumed lifetime: pinged, still never rewritten. */
 const keptWarmProfile = (ttl: Ttl): CacheProfile => ({
   ...implicitProfile,
-  estimated: true,
   pings: true,
   ttlForMode: () => ttl,
 });
