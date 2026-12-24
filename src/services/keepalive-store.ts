@@ -1,5 +1,5 @@
 import { TTL_MS } from '../constants/keepalive.ts';
-import type { Ttl } from '../models/cache.ts';
+import { isTtl } from '../models/cache.ts';
 import type { KeepaliveRecord } from '../models/keepalive.ts';
 import type { KV } from '../models/storage.ts';
 import { isNonEmptyString } from '../utils/is-non-empty-string.ts';
@@ -34,8 +34,6 @@ interface RestorableSession {
   record: KeepaliveRecord;
 }
 
-const isTtl = (value: unknown): value is Ttl =>
-  typeof value === 'string' && Object.hasOwn(TTL_MS, value);
 const isCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const isCountOrNull = (value: unknown): boolean => value === null || isCount(value);

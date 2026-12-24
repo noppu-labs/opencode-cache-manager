@@ -18,6 +18,11 @@ function isCacheTtlMode(value: unknown): value is CacheTtlMode {
 /** Cache TTL a provider grants for a cache write: Anthropic `5m` / `1h`, OpenAI `30m` / `12h`. */
 type Ttl = '5m' | '1h' | '30m' | '12h';
 
+/** Returns true when `value` is a cache TTL. */
+function isTtl(value: unknown): value is Ttl {
+  return value === '5m' || value === '1h' || value === '30m' || value === '12h';
+}
+
 /** Token counts from an Anthropic `usage` block, relevant to prompt caching. */
 interface CacheUsage {
   inputTokens: number;
@@ -41,7 +46,7 @@ type Wire = 'anthropic-messages' | 'openai-chat' | 'openai-responses';
  *
  * - `"anthropic"` — Claude-family: `cache_control` breakpoints, TTL, keepalive pings.
  * - `"openai"`    — OpenAI models with `prompt_cache_options` / `prompt_cache_breakpoint`.
- * - `"implicit"`  — provider-managed caching; observed only, never pinged.
+ * - `"implicit"`  — provider-managed caching; never rewritten, and pinged only with a keep-warm lifetime.
  */
 type CacheProfileId = 'anthropic' | 'openai' | 'implicit';
 
@@ -75,10 +80,15 @@ interface ResponseParsers {
   fromSse: (text: string) => ObservedResponse;
 }
 
-/** A user-supplied `cacheProfiles` entry, compiled. */
-interface ProfilePattern {
-  matches: (ref: ModelRef) => boolean;
+/** The profile a model matched, with the cache lifetime to keep an `implicit` one warm on. */
+interface ProfileMatch {
   profile: CacheProfileId;
+  keepWarm?: Ttl;
+}
+
+/** A user-supplied `cacheProfiles` entry, compiled. */
+interface ProfilePattern extends ProfileMatch {
+  matches: (ref: ModelRef) => boolean;
 }
 
 export type {
@@ -91,6 +101,7 @@ export type {
   ResponseIdentity,
   ObservedResponse,
   ResponseParsers,
+  ProfileMatch,
   ProfilePattern,
 };
-export { isCacheTtlMode, isCacheProfileId };
+export { isCacheTtlMode, isCacheProfileId, isTtl };

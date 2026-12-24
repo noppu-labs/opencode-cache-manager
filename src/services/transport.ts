@@ -24,7 +24,7 @@ function providersToForceHttp(
   patterns: readonly ProfilePattern[]
 ): string[] {
   const managed = (providerID: string, id: string): boolean =>
-    (matchProfilePatterns(patterns, { id, providerID }) ??
+    (matchProfilePatterns(patterns, { id, providerID })?.profile ??
       (OPENAI_CACHE_MODEL.test(id) ? 'openai' : undefined)) === 'openai';
   return providers
     .filter(

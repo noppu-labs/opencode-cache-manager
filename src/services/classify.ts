@@ -5,7 +5,15 @@ import {
   OPENAI_CACHE_MODEL,
   RESPONSES_SUFFIX,
 } from '../constants/openai.ts';
-import type { CacheProfileId, ModelRef, ProfilePattern, Wire } from '../models/cache.ts';
+import { SAVANT_KEEP_WARM, SAVANT_MODEL } from '../constants/subq.ts';
+import type {
+  CacheProfileId,
+  ModelRef,
+  ProfileMatch,
+  ProfilePattern,
+  Ttl,
+  Wire,
+} from '../models/cache.ts';
 import type { RequestKind } from '../models/keepalive.ts';
 import { isRecord } from '../utils/is-record.ts';
 import { isPostToPathSuffix } from '../utils/request-path.ts';
@@ -39,16 +47,17 @@ function isOpenAiWire(wire: Wire | undefined): wire is 'openai-chat' | 'openai-r
   return wire === 'openai-chat' || wire === 'openai-responses';
 }
 
-interface Classification {
+interface Classification extends ProfileMatch {
   wire: Wire;
-  profile: CacheProfileId;
 }
 
 /**
  * Decides the wire and cache profile of an outgoing request, or `undefined` when it is not a known wire.
  * Precedence on the Messages wire: an Anthropic provider ID, user patterns, built-in Claude regex, learned, implicit;
  * an `openai` outcome there is `implicit`, since that profile has no Messages rewrite.
- * Precedence on the OpenAI wires: user patterns, built-in Claude regex, built-in OpenAI regex, learned, implicit.
+ * Precedence on the OpenAI wires: user patterns, built-in Claude regex, built-in OpenAI regex, built-in Savant
+ * regex (chat completions only), learned, implicit.
+ * `keepWarm` comes with a user's `keepWarm` entry or the Savant regex.
  * A learned `openai` only counts when the request's own model matches the OpenAI regex: a router alias can
  * send its next turn to a model that answers `prompt_cache_*` with a 400.
  */
@@ -64,34 +73,37 @@ function classifyRequest(
     return { profile: 'anthropic', wire };
   }
 
-  const profile = modelProfile(ref, deps, bodyModel, wire !== 'anthropic-messages');
-  return {
-    profile: wire === 'anthropic-messages' && profile === 'openai' ? 'implicit' : profile,
-    wire,
-  };
+  const match = modelProfile(ref, deps, bodyModel, wire);
+  return wire === 'anthropic-messages' && match.profile === 'openai'
+    ? { profile: 'implicit', wire }
+    : { ...match, wire };
 }
 
-/** The model-based precedence: user patterns, built-in Claude regex, built-in OpenAI regex (when `openaiRegex`), learned, implicit. */
+/**
+ * The model-based precedence: user patterns, built-in Claude regex, built-in OpenAI regex (the OpenAI wires),
+ * built-in Savant regex (`openai-chat`), learned, implicit.
+ */
 function modelProfile(
   ref: ModelRef,
   deps: ClassifyDeps,
   bodyModel: string | undefined,
-  openaiRegex: boolean
-): CacheProfileId {
+  wire: Wire
+): ProfileMatch {
   const matches = (regex: RegExp): boolean =>
     regex.test(ref.id) || (bodyModel !== undefined && regex.test(bodyModel));
-  return (
-    matchProfilePatterns(deps.patterns, ref) ??
-    (matches(CLAUDE_MODEL) ? 'anthropic' : undefined) ??
-    (openaiRegex && matches(OPENAI_CACHE_MODEL) ? 'openai' : undefined) ??
-    learnedProfile(deps, ref, matches) ??
-    'implicit'
-  );
+  const user = matchProfilePatterns(deps.patterns, ref);
+  if (user !== undefined) return user;
+  if (matches(CLAUDE_MODEL)) return { profile: 'anthropic' };
+  if (isOpenAiWire(wire) && matches(OPENAI_CACHE_MODEL)) return { profile: 'openai' };
+  if (wire === 'openai-chat' && matches(SAVANT_MODEL)) {
+    return { keepWarm: SAVANT_KEEP_WARM, profile: 'implicit' };
+  }
+  return { profile: learnedProfile(deps, ref, matches) ?? 'implicit' };
 }
 
-/** The cache profile of a WebSocket `response.create` turn: an OpenAI-wire request's precedence, with no `Request` to read. */
+/** The cache profile of a WebSocket `response.create` turn: a Responses request's precedence, with no `Request` to read. A socket turn is never kept warm. */
 function classifySocketTurn(ref: ModelRef, deps: ClassifyDeps, bodyModel?: string): CacheProfileId {
-  return modelProfile(ref, deps, bodyModel, true);
+  return modelProfile(ref, deps, bodyModel, 'openai-responses').profile;
 }
 
 function learnedProfile(
@@ -106,9 +118,9 @@ function learnedProfile(
 /**
  * `classifyRequest` plus `body.model` as a second look: OpenCode's model ID is its own key, while the
  * body carries the upstream ID. The body is read from a clone, and only when the first pass is
- * `implicit` on the Messages wire, or on an OpenAI wire with `openaiWires`, and no user pattern
- * matched, so a pattern, an Anthropic provider ID, a Claude or GPT ID or a learned `anthropic` never
- * costs a parse.
+ * `implicit` with no keep-warm lifetime, on the Messages wire, or on an OpenAI wire with `openaiWires`,
+ * and no user pattern matched, so a pattern, an Anthropic provider ID, a Claude, GPT or Savant ID or a
+ * learned `anthropic` never costs a parse.
  */
 async function classifyRequestWithBody(
   request: Request,
@@ -117,7 +129,7 @@ async function classifyRequestWithBody(
   opts: { openaiWires: boolean }
 ): Promise<Classification | undefined> {
   const first = classifyRequest(request, ref, deps);
-  if (first?.profile !== 'implicit') return first;
+  if (first?.profile !== 'implicit' || first.keepWarm !== undefined) return first;
   if (first.wire !== 'anthropic-messages' && !(opts.openaiWires && isOpenAiWire(first.wire))) {
     return first;
   }
@@ -147,6 +159,8 @@ interface Route {
   observedWire: Wire | undefined;
   /** The profile the request classified to, or `undefined` when it is not a known wire. */
   profile: CacheProfileId | undefined;
+  /** The lifetime a kept-warm model was classified with. */
+  keepWarm?: Ttl;
   /** A Claude Messages-wire request, or an OpenAI-wire one whose profile is not `implicit` (only with the option on). */
   managed: boolean;
   /** The wire to hand `transformHttpRequest`, or `undefined` to rewrite as an Anthropic body. */
@@ -175,6 +189,7 @@ function routeRequest({
     (openaiWire !== undefined && openaiCompatible && cls?.profile !== 'implicit') ||
     (cls?.wire === 'anthropic-messages' && cls.profile === 'anthropic');
   return {
+    ...(cls?.keepWarm === undefined ? {} : { keepWarm: cls.keepWarm }),
     managed,
     observedWire: observedWireFor(cls?.wire, anthropicProvider, openaiCompatible),
     profile: cls?.profile,
@@ -208,7 +223,7 @@ function profileForRoute(route: Route, openaiCompatible: boolean): CacheProfileI
 async function keepsWarm(request: Request, ref: ModelRef, deps: ClassifyDeps): Promise<boolean> {
   const cls = await classifyRequestWithBody(request, ref, deps, { openaiWires: false });
   if (cls === undefined) return false;
-  const profile = profileFor(cls.profile);
+  const profile = profileFor(cls.profile, cls.keepWarm);
   return profile.pings && profile.wires.includes(cls.wire);
 }
 

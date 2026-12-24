@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { isCacheProfileId, isCacheTtlMode } from '../../src/models/cache.ts';
+import { isCacheProfileId, isCacheTtlMode, isTtl } from '../../src/models/cache.ts';
 
 /*
  * ---------------------------------------------------------------------------
@@ -34,6 +34,18 @@ describe('isCacheProfileId', () => {
   test('rejects anything else, including the 0.4 strategy name', () => {
     for (const value of ['explicit', '', 'OpenAI', undefined, null, 1]) {
       expect(isCacheProfileId(value)).toBe(false);
+    }
+  });
+});
+
+describe('isTtl', () => {
+  test('accepts the four lifetimes', () => {
+    for (const ttl of ['5m', '30m', '1h', '12h']) expect(isTtl(ttl)).toBe(true);
+  });
+
+  test('rejects anything else', () => {
+    for (const value of ['10m', 'hybrid', '', 'toString', 30, undefined, null]) {
+      expect(isTtl(value)).toBe(false);
     }
   });
 });

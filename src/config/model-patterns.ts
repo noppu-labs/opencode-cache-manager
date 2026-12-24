@@ -1,4 +1,9 @@
-import { isCacheProfileId, type ProfilePattern } from '../models/cache.ts';
+import {
+  isCacheProfileId,
+  isTtl,
+  type ProfileMatch,
+  type ProfilePattern,
+} from '../models/cache.ts';
 import { isRecord } from '../utils/is-record.ts';
 
 const REGEX_LITERAL = /^\/(?<body>.+)\/(?<flags>[a-z]*)$/u;
@@ -28,12 +33,21 @@ function compile(source: string): RegExp | undefined {
   }
 }
 
-/** Compiles the `cacheProfiles` option; empty patterns, invalid regexes and unknown profile values are dropped. */
+/** A profile name, or `{ keepWarm }` for an `implicit` model to keep warm. */
+function parseEntry(value: unknown): ProfileMatch | undefined {
+  if (isCacheProfileId(value)) return { profile: value };
+  return isRecord(value) && isTtl(value.keepWarm)
+    ? { keepWarm: value.keepWarm, profile: 'implicit' }
+    : undefined;
+}
+
+/** Compiles the `cacheProfiles` option; empty patterns, invalid regexes and invalid entries are dropped. */
 export function parseCacheProfiles(value: unknown): ProfilePattern[] {
   if (!isRecord(value)) return [];
   const patterns: ProfilePattern[] = [];
-  for (const [source, profile] of Object.entries(value)) {
-    if (source === '' || !isCacheProfileId(profile)) continue;
+  for (const [source, raw] of Object.entries(value)) {
+    const entry = parseEntry(raw);
+    if (source === '' || entry === undefined) continue;
     const test = compile(source);
     if (test === undefined) continue;
     patterns.push({
@@ -41,7 +55,7 @@ export function parseCacheProfiles(value: unknown): ProfilePattern[] {
         test.lastIndex = 0;
         return test.test(`${ref.providerID}/${ref.id}`);
       },
-      profile,
+      ...entry,
     });
   }
   return patterns;

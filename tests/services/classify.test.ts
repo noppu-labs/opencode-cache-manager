@@ -693,6 +693,95 @@ describe('keepsWarm', () => {
   });
 });
 
+describe('keep-warm lifetime', () => {
+  const savant = { providerID: 'subq-llm', id: 'subq-llm/subq-savant-1.5' };
+  const fast = { providerID: 'subq-llm', id: 'fast' };
+  const post = (path: string, model?: string) =>
+    new Request(`https://api.example/v1${path}`, {
+      method: 'POST',
+      body: JSON.stringify(model === undefined ? {} : { model }),
+    });
+  const userDeps = { patterns: parseCacheProfiles({ kimi: { keepWarm: '1h' } }) };
+  const kimi = { providerID: 'some-proxy', id: 'kimi-k3' };
+
+  test('a Savant model ID on chat completions is kept warm, without a body parse', async () => {
+    for (const id of [savant.id, 'subq-savant-1.4']) {
+      const request = post('/chat/completions', 'claude-opus-5-5');
+      const clone = spyOn(request, 'clone');
+      expect(await classifyRequestWithBody(request, { ...savant, id }, noDeps, on)).toStrictEqual({
+        keepWarm: '30m',
+        profile: 'implicit',
+        wire: 'openai-chat',
+      });
+      expect(clone).not.toHaveBeenCalled();
+    }
+  });
+
+  test("the body's model identifies Savant behind another ID", async () => {
+    expect(
+      await classifyRequestWithBody(post('/chat/completions', 'subq-savant-1.5'), fast, noDeps, on)
+    ).toStrictEqual({ keepWarm: '30m', profile: 'implicit', wire: 'openai-chat' });
+  });
+
+  test('Savant has no built-in lifetime on the other wires', async () => {
+    for (const path of ['/messages', '/responses']) {
+      const cls = await classifyRequestWithBody(post(path, 'subq-savant-1.5'), savant, noDeps, on);
+      expect(cls?.profile).toBe('implicit');
+      expect(cls?.keepWarm).toBeUndefined();
+    }
+    expect(classifySocketTurn(savant, noDeps, 'subq-savant-1.5')).toBe('implicit');
+    expect(await keepsWarm(post('/messages'), savant, noDeps)).toBe(false);
+  });
+
+  test('a name that only contains subq-savant- is not Savant', () => {
+    const cls = classifyRequest(chat(), { ...fast, id: 'my-subq-savant-1.5' }, noDeps);
+    expect(cls?.keepWarm).toBeUndefined();
+  });
+
+  test("a user's implicit entry opts Savant out", () => {
+    const deps = { patterns: parseCacheProfiles({ 'subq-savant': 'implicit' }) };
+    expect(classifyRequest(chat(), savant, deps)).toStrictEqual({
+      profile: 'implicit',
+      wire: 'openai-chat',
+    });
+  });
+
+  test('a learned profile does not beat a Savant model ID', () => {
+    const cls = classifyRequest(chat(), savant, { patterns: [], learned: () => 'anthropic' });
+    expect(cls).toStrictEqual({ keepWarm: '30m', profile: 'implicit', wire: 'openai-chat' });
+  });
+
+  test("a user's keepWarm entry applies on all three HTTP wires", () => {
+    for (const path of ['/messages', '/chat/completions', '/responses']) {
+      expect(classifyRequest(post(path), kimi, userDeps)).toMatchObject({
+        keepWarm: '1h',
+        profile: 'implicit',
+      });
+    }
+    expect(
+      classifyRequest(post('/messages'), { ...kimi, providerID: 'anthropic' }, userDeps)
+    ).toStrictEqual({ profile: 'anthropic', wire: 'anthropic-messages' });
+  });
+
+  test("a user's keepWarm entry keeps a Messages-wire model warm", async () => {
+    expect(await keepsWarm(post('/messages'), kimi, userDeps)).toBe(true);
+  });
+
+  test('a socket turn of a keepWarm model stays implicit', () => {
+    expect(classifySocketTurn(kimi, userDeps)).toBe('implicit');
+  });
+
+  test('a kept-warm request is routed, neither managed nor rewritten', () => {
+    const route = routeRequest({
+      anthropicProvider: false,
+      cls: classifyRequest(chat(), savant, noDeps),
+      hasSentinel: false,
+      openaiCompatible: true,
+    });
+    expect(route).toMatchObject({ keepWarm: '30m', managed: false, rewrites: false });
+  });
+});
+
 describe('shouldInject', () => {
   const explicit = routeRequest({
     cls: { wire: 'openai-chat', profile: 'anthropic' },

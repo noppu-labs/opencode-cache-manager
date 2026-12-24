@@ -33,6 +33,27 @@ describe('parseCacheProfiles', () => {
     expect(patterns[0].profile).toBe('anthropic');
   });
 
+  test('a keepWarm object is an implicit entry with that lifetime', () => {
+    const patterns = parseCacheProfiles({
+      a: { keepWarm: '5m' },
+      b: { keepWarm: '30m' },
+      c: { keepWarm: '1h' },
+      d: { keepWarm: '12h' },
+    });
+    expect(patterns.map(({ profile, keepWarm }) => ({ keepWarm, profile }))).toEqual([
+      { keepWarm: '5m', profile: 'implicit' },
+      { keepWarm: '30m', profile: 'implicit' },
+      { keepWarm: '1h', profile: 'implicit' },
+      { keepWarm: '12h', profile: 'implicit' },
+    ]);
+  });
+
+  test('drops an object without a valid keepWarm', () => {
+    expect(
+      parseCacheProfiles({ a: { keepWarm: '10m' }, b: { keepWarm: 30 }, c: {}, d: [] })
+    ).toEqual([]);
+  });
+
   test('a leading ! is part of the pattern, not a negation', () => {
     const [pattern] = parseCacheProfiles({ '!opus': 'anthropic' });
     expect(pattern.matches({ providerID: 'omniroute', id: '!opus' })).toBe(true);
