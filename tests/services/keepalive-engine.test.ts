@@ -143,6 +143,17 @@ type Behavior =
       afterVerdict?: () => void | Promise<void>;
     }
   /**
+   * The request hook finds the ping's request unmanaged and ends the schedule: `before` runs first. Without `sent` the
+   * ping is answered locally, and the response hook reports the skip again after `between`. With it the ping goes out
+   * all the same; `usage` is what the provider's response reports, or undefined when no response is observed.
+   */
+  | {
+      kind: 'unmanaged';
+      before?: () => void | Promise<void>;
+      between?: () => void | Promise<void>;
+      sent?: { usage?: CacheUsage };
+    }
+  /**
    * The first attempt fails; after `gapMs` the host sends the same call again, `between` runs, and `retry` answers it.
    * `pingPrompt: false` makes the second request another caller's `generate` rather than the host's retry.
    */
@@ -208,13 +219,35 @@ function harness(
     savings: options.savings ?? ledger.deps,
   });
 
+  async function unmanagedPing(
+    sessionID: string,
+    { before, between, sent }: Extract<Behavior, { kind: 'unmanaged' }>,
+    markSent: () => void
+  ): Promise<void> {
+    await before?.();
+    if (sent) markSent();
+    engine.pingSkipped(sessionID, 'unmanaged');
+    await between?.();
+    if (!sent) {
+      engine.pingSkipped(sessionID, 'unmanaged');
+      return;
+    }
+    if (!sent.usage) return;
+    await engine.responseObserved(sessionID, {
+      usage: sent.usage,
+      ok: true,
+      isPing: true,
+      kind: 'generate',
+    });
+  }
+
   async function ping(sessionID: string): Promise<void> {
     pings.push({ sessionID, at: clock });
     const behavior: Behavior = queue.shift() ?? { kind: 'respond' };
     const sent = () =>
       engine.requestSent(sessionID, { requestedTtl: requested, isPing: true, pingPrompt: true });
     // A checked ping's request reaches the engine only once the verdict lets it go out.
-    if (behavior.kind !== 'check') sent();
+    if (behavior.kind !== 'check' && behavior.kind !== 'unmanaged') sent();
     switch (behavior.kind) {
       case 'reject': {
         throw new Error('network');
@@ -258,6 +291,10 @@ function harness(
           isPing: true,
           kind: 'generate',
         });
+        return;
+      }
+      case 'unmanaged': {
+        await unmanagedPing(sessionID, behavior, sent);
         return;
       }
       case 'host-retry': {
@@ -1346,6 +1383,182 @@ describe('keepalive engine: pings answered locally', () => {
     h.engine.dispose();
     expect(h.engine.pingVerdict('s1')).toBeNull();
     h.engine.pingSkipped('s1', 'too-late');
+    expect(h.engine.snapshot('s1').skipReason).toBeNull();
+  });
+});
+
+describe('keepalive engine: unmanaged pings', () => {
+  const FIVE = PING_OFFSET_MS['5m'];
+  const ENDED = { nextPingAt: null, skipReason: 'implicit' };
+  const charges = (h: ReturnType<typeof harness>) =>
+    h.ledger.calls.filter(([name]) => name === 'pingCharged');
+
+  test('one answered locally ends the schedule and is refunded, neither failed nor charged', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    h.queue.push({ kind: 'unmanaged' });
+    await h.advance(FIVE);
+    expect(h.engine.snapshot('s1')).toMatchObject({ ...ENDED, lastPing: null, pingsUsed: 0 });
+    expect(charges(h)).toEqual([]);
+    expect(h.timerCount).toBe(0);
+    await h.advance(60 * MIN);
+    expect(h.pings).toHaveLength(1);
+  });
+
+  test('a settings change does not bring the schedule back', async () => {
+    const h = harness({ requestedTtl: '1h' });
+    await h.request('s1', write1h);
+    h.queue.push({ kind: 'unmanaged' });
+    await h.advance(PING_OFFSET_MS['1h']);
+    await h.engine.reevaluate();
+    expect(h.engine.snapshot('s1')).toMatchObject(ENDED);
+    expect(h.timerCount).toBe(0);
+  });
+
+  test('the second report of the same skip changes nothing', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    // One ping of this stretch was sent and hit, so a second refund would show.
+    await h.advance(FIVE);
+    expect(h.engine.snapshot('s1').pingsUsed).toBe(1);
+    let changes = 0;
+    h.queue.push({
+      kind: 'unmanaged',
+      between: () => {
+        changes = h.changes.length;
+        expect(h.engine.snapshot('s1')).toMatchObject({ ...ENDED, pingsUsed: 1 });
+      },
+    });
+    await h.advance(FIVE);
+    expect(h.changes).toHaveLength(changes);
+    expect(h.engine.snapshot('s1')).toMatchObject({ ...ENDED, lastPing: 'hit', pingsUsed: 1 });
+  });
+
+  test('one that was sent ends the schedule too, is not refunded and is not judged', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    h.queue.push({ kind: 'unmanaged', sent: {} });
+    await h.advance(FIVE);
+    expect(h.engine.snapshot('s1')).toMatchObject({ ...ENDED, lastPing: null, pingsUsed: 1 });
+    await h.advance(60 * MIN);
+    expect(h.pings).toHaveLength(1);
+  });
+
+  test.each([
+    ['hit', hit],
+    ['miss', miss],
+  ])('a sent one whose usage reads as a %s is charged and moves nothing', async (_label, usage) => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    h.queue.push({ kind: 'unmanaged', sent: { usage } });
+    await h.advance(FIVE);
+    expect(charges(h)).toHaveLength(1);
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ...ENDED,
+      lastPing: null,
+      lastRequestAt: 0,
+      pingsUsed: 1,
+    });
+    expect(h.timerCount).toBe(0);
+  });
+
+  test('a sent one after a failed ping is not judged as the retry of it', async () => {
+    const h = harness({ requestedTtl: '1h' });
+    await h.request('s1', write1h);
+    h.queue.push({ kind: 'respond', ok: false }, { kind: 'unmanaged', sent: { usage: hit } });
+    await h.advance(PING_OFFSET_MS['1h'] + RETRY_DELAY_MS);
+    expect(h.pings).toHaveLength(2);
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ...ENDED,
+      lastPing: 'failed',
+      lastRequestAt: 0,
+      pingsUsed: 2,
+    });
+  });
+
+  test("a sent host retry of a failed attempt is not judged as that ping's result", async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    h.queue.push({
+      kind: 'unmanaged',
+      before: async () => {
+        h.engine.requestSent('s1', { requestedTtl: '5m', isPing: true, pingPrompt: true });
+        await h.engine.responseObserved('s1', {
+          usage: undefined,
+          ok: false,
+          isPing: true,
+          kind: 'generate',
+        });
+      },
+      sent: { usage: hit },
+    });
+    await h.advance(FIVE);
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ...ENDED,
+      lastPing: 'failed',
+      lastRequestAt: 0,
+      pingsUsed: 1,
+    });
+    expect(h.timerCount).toBe(0);
+  });
+
+  test('a retry whose first attempt was sent is not refunded', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    h.queue.push({
+      kind: 'unmanaged',
+      before: () => {
+        // The first attempt was still managed; the user changed the model before the host's retry.
+        h.engine.requestSent('s1', { requestedTtl: '5m', isPing: true, pingPrompt: true });
+      },
+    });
+    await h.advance(FIVE);
+    expect(h.engine.snapshot('s1')).toMatchObject({ ...ENDED, pingsUsed: 1 });
+  });
+
+  test.each(['before', 'between'] as const)(
+    'a session turn sent %s the reports keeps its schedule',
+    async (when) => {
+      const h = harness({ requestedTtl: '5m' });
+      await h.request('s1', write5m);
+      let turnAt = 0;
+      h.queue.push({
+        kind: 'unmanaged',
+        [when]: async () => {
+          h.pass(1000);
+          turnAt = h.clock;
+          await h.request('s1', { ...write5m, cacheReadTokens: 80_100 }, '5m');
+        },
+      });
+      await h.advance(FIVE);
+      expect(h.engine.snapshot('s1')).toMatchObject({
+        nextPingAt: turnAt + FIVE,
+        pingsUsed: 0,
+        skipReason: null,
+      });
+      expect(h.timerCount).toBe(1);
+    }
+  );
+
+  test('the next managed turn pings again', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    h.queue.push({ kind: 'unmanaged' });
+    await h.advance(FIVE);
+    await h.request('s1', pureRead);
+    expect(h.engine.snapshot('s1')).toMatchObject({ skipReason: null, ttl: '5m' });
+    await h.advance(FIVE);
+    expect(h.pings).toHaveLength(2);
+    expect(h.engine.snapshot('s1')).toMatchObject({ lastPing: 'hit', pingsUsed: 1 });
+  });
+
+  test('an unknown or disposed session is left alone', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    h.engine.pingSkipped('nobody', 'unmanaged');
+    expect(h.engine.snapshot('nobody').skipReason).toBe('no-cache-seen');
+    await h.request('s1', write5m);
+    h.engine.dispose();
+    h.engine.pingSkipped('s1', 'unmanaged');
     expect(h.engine.snapshot('s1').skipReason).toBeNull();
   });
 });

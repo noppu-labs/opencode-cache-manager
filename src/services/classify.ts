@@ -224,6 +224,18 @@ function profileForRoute(route: Route, openaiCompatible: boolean): CacheProfileI
   return profileFor(id).wires.includes(wire) ? id : 'implicit';
 }
 
+/**
+ * True when a ping on this route can keep its session warm: its profile pings, and its response is read as the wire it
+ * is sent on. The second fails for an Anthropic provider ID on an OpenAI wire with the option off, whose stream is read
+ * as an Anthropic one and so never shows any usage. On an unknown path that provider's response can only be Anthropic's.
+ */
+function canBePinged(route: Route, openaiCompatible: boolean): boolean {
+  const { keepWarm, observedWire, wire } = route;
+  const id = profileForRoute(route, openaiCompatible);
+  if (id === undefined || observedWire === undefined) return false;
+  return (wire ?? observedWire) === observedWire && profileFor(id, keepWarm?.ttl).pings;
+}
+
 /** True when `request`, classified as the Messages-wire request hook does (body included), goes through a profile that pings. */
 async function keepsWarm(request: Request, ref: ModelRef, deps: ClassifyDeps): Promise<boolean> {
   const cls = await classifyRequestWithBody(request, ref, deps, { openaiWires: false });
@@ -309,6 +321,7 @@ export {
   observedWireFor,
   routeRequest,
   profileForRoute,
+  canBePinged,
   keepsWarm,
   resumeUnderConfig,
   shouldInject,

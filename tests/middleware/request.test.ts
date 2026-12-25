@@ -46,7 +46,13 @@ function harness(
   const pings = new PingTracker();
   const primaryMessages = new Map<string, PrimaryMessages>();
   const sent: { sessionID: string; info: RequestInfo }[] = [];
+  const skipped: PingSkip[] = [];
+  /** The engine calls a ping's request leads to, in order. */
+  const reports: ('sent' | PingSkip)[] = [];
   const fake = {
+    failPingSkipped: false,
+    /** What ending the schedule makes the server do, such as dropping the stored messages. */
+    onPingSkipped: undefined as (() => void) | undefined,
     skipReason: null as SkipReason | null,
     failRequestSent: false,
     failSnapshot: false,
@@ -64,8 +70,15 @@ function harness(
       if (fake.failVerdict) throw new Error('verdict failed');
       return fake.verdict;
     },
+    pingSkipped: (_sessionID: string, reason: PingSkip) => {
+      skipped.push(reason);
+      reports.push(reason);
+      fake.onPingSkipped?.();
+      if (fake.failPingSkipped) throw new Error('engine down');
+    },
     requestSent: (sessionID: string, info: RequestInfo) => {
       sent.push({ sessionID, info });
+      reports.push('sent');
       if (fake.failRequestSent) throw new Error('engine down');
     },
   } satisfies RequestHookDeps['engine'];
@@ -127,6 +140,8 @@ function harness(
     primaryMessages,
     answeredElsewhere,
     sent,
+    skipped,
+    reports,
     fake,
     dispatch,
     duringPing,
@@ -248,6 +263,7 @@ describe('createRequestHook TTL rewrite', () => {
       answeredElsewhere: new WeakSet(),
       store,
       engine: {
+        pingSkipped: () => {},
         pingVerdict: () => null,
         snapshot: () => ({ skipReason: null }),
         requestSent: () => {},
@@ -970,6 +986,235 @@ describe('createRequestHook pings answered locally', () => {
     );
     expect(evt.response).toBeUndefined();
     expect(h.sent.at(-1)?.info.isPing).toBe(true);
+  });
+});
+
+describe('createRequestHook unmanaged pings', () => {
+  const CHAT_URL = 'https://omni.example/v1/chat/completions';
+  const RESPONSES_URL = 'https://omni.example/v1/responses';
+  const GEMINI_URL = 'https://google.example/v1beta/models/gemini-3:streamGenerateContent?alt=sse';
+  const off = { openaiCompatible: false };
+  const turns = (last: string) => [
+    { role: 'user', content: 'hello' },
+    { role: 'user', content: last },
+  ];
+
+  /** A ping's request to `url`, or another caller's `generate` when `last` is not the ping prompt. */
+  function generate(
+    url: string,
+    model: string,
+    { headers = {}, last = PING_PROMPT }: { headers?: Record<string, string>; last?: string } = {}
+  ) {
+    let history: Record<string, unknown> = { messages: turns(last) };
+    if (url === RESPONSES_URL) history = { input: turns(last) };
+    if (url === GEMINI_URL) history = { contents: [{ parts: [{ text: last }], role: 'user' }] };
+    return new Request(url, {
+      body: JSON.stringify({ model, stream: true, ...history }),
+      headers: { 'content-type': 'application/json', ...headers },
+      method: 'POST',
+    });
+  }
+
+  interface Case {
+    options?: Partial<PluginOptions>;
+    url: string;
+    providerID: string;
+    modelID: string;
+    headers?: Record<string, string>;
+    /** What the wire's stream of a finished reply contains. */
+    stream: string;
+  }
+  const CHAT_STREAM = '"object":"chat.completion.chunk"';
+  const unmanaged: [string, Case][] = [
+    [
+      'Claude on Chat Completions with the option off',
+      {
+        options: off,
+        url: CHAT_URL,
+        providerID: 'omniroute',
+        modelID: 'claude-opus-5-5',
+        stream: CHAT_STREAM,
+      },
+    ],
+    [
+      'GPT on Responses with the option off',
+      {
+        options: off,
+        url: RESPONSES_URL,
+        providerID: 'openai',
+        modelID: 'gpt-5.6',
+        stream: 'response.completed',
+      },
+    ],
+    [
+      'Claude with x-cache-ttl and the option off',
+      {
+        options: off,
+        url: CHAT_URL,
+        providerID: 'omniroute',
+        modelID: 'claude-opus-5-5',
+        headers: { [SENTINEL_HEADER]: '1h' },
+        stream: CHAT_STREAM,
+      },
+    ],
+    [
+      'an Anthropic provider ID on Chat Completions with the option off',
+      {
+        options: off,
+        url: CHAT_URL,
+        providerID: 'omniroute-anthropic',
+        modelID: 'claude-opus-5-5',
+        stream: CHAT_STREAM,
+      },
+    ],
+    [
+      'an implicit model on Chat Completions',
+      { url: CHAT_URL, providerID: 'omniroute', modelID: 'deepseek-v4', stream: CHAT_STREAM },
+    ],
+    [
+      'an implicit model on the Messages wire',
+      {
+        url: 'https://proxy.example/v1/messages',
+        providerID: 'some-proxy',
+        modelID: 'kimi-k3',
+        stream: 'message_start',
+      },
+    ],
+  ];
+
+  const ping = (h: ReturnType<typeof harness>, c: Case, request: Request, legacyHost = false) =>
+    h.duringPing('ses_a', () =>
+      h.dispatch(request, {
+        kind: 'generate',
+        legacyHost,
+        modelID: c.modelID,
+        providerID: c.providerID,
+      })
+    );
+
+  test.each(unmanaged)('%s: answered locally, and the schedule ends', async (_label, c) => {
+    const h = harness({ options: c.options });
+    const request = generate(c.url, c.modelID, { headers: c.headers });
+    const evt = await ping(h, c, request);
+    expect(evt.response?.headers.get(SKIPPED_PING_HEADER)).toBe('unmanaged');
+    expect(await evt.response?.text()).toContain(c.stream);
+    expect(evt.request).toBe(request);
+    expect(h.reports).toEqual(['unmanaged']);
+    expect(h.pings.takeAnswered(request)).toBe('unmanaged');
+  });
+
+  test.each(unmanaged)(
+    '%s: on a host without response it goes out as before, and the schedule ends',
+    async (_label, c) => {
+      const h = harness({ options: c.options });
+      const request = generate(c.url, c.modelID, { headers: c.headers });
+      const raw = await request.clone().text();
+      const evt = await ping(h, c, request, true);
+      expect('response' in evt).toBe(false);
+      expect(await evt.request.text()).toBe(raw);
+      expect(evt.request.headers.has(SENTINEL_HEADER)).toBe(false);
+      // Marked as sent first, so the engine does not refund it.
+      expect(h.reports).toEqual(['sent', 'unmanaged']);
+      expect(h.sent[0]?.info).toMatchObject({ isPing: true, pingPrompt: true });
+    }
+  );
+
+  test.each(unmanaged)(
+    "%s: another caller's generate goes out and keeps the schedule",
+    async (_label, c) => {
+      const h = harness({ options: c.options });
+      const request = generate(c.url, c.modelID, {
+        headers: c.headers,
+        last: 'Summarize this session',
+      });
+      const raw = await request.clone().text();
+      const evt = await ping(h, c, request);
+      expect(evt.response).toBeUndefined();
+      expect(await evt.request.text()).toBe(raw);
+      expect(h.skipped).toEqual([]);
+    }
+  );
+
+  test('a ping on a path with no known wire goes out on any host, and the schedule ends', async () => {
+    for (const legacyHost of [false, true]) {
+      const h = harness();
+      const request = generate(GEMINI_URL, 'gemini-3');
+      const c = { url: GEMINI_URL, providerID: 'google', modelID: 'gemini-3', stream: '' };
+      const evt = await ping(h, c, request, legacyHost);
+      expect(evt.response).toBeUndefined();
+      expect(evt.request).toBe(request);
+      expect(h.reports).toEqual(['sent', 'unmanaged']);
+    }
+  });
+
+  test('one that has to be sent is still aligned, though ending the schedule drops the messages', async () => {
+    const h = harness({ options: off });
+    h.fake.onPingSkipped = () => h.primaryMessages.clear();
+    const c: Case = {
+      modelID: 'claude-opus-5-5',
+      providerID: 'omniroute-anthropic',
+      stream: CHAT_STREAM,
+      url: CHAT_URL,
+    };
+    const turn = [{ role: 'user', content: [{ type: 'text', text: 'as the turn sent it' }] }];
+    h.primaryMessages.set('ses_a', { keptWarm: false, messages: turn });
+    const evt = await ping(h, c, generate(c.url, c.modelID), true);
+    expect(await messagesOf(evt.request)).toEqual([
+      ...turn,
+      { role: 'user', content: PING_PROMPT },
+    ]);
+    expect(h.primaryMessages.size).toBe(0);
+  });
+
+  test('an Anthropic provider ID on an unknown path is still pinged', async () => {
+    const h = harness();
+    const c = { url: '', providerID: 'anthropic', modelID: 'claude-sonnet-5-5', stream: '' };
+    const evt = await ping(h, c, generate('https://proxy.example/v1/claude', c.modelID));
+    expect(evt.response).toBeUndefined();
+    expect(h.reports).toEqual(['sent']);
+  });
+
+  test.each([
+    ['Claude on Messages', body, 'anthropic', 'claude-sonnet-5-5'],
+    ['Claude on chat', () => generate(CHAT_URL, 'claude-x'), 'omniroute', 'claude-x'],
+    ['GPT on chat', () => generate(CHAT_URL, 'gpt-5.6'), 'omniroute', 'gpt-5.6'],
+    ['GPT on Responses', () => generate(RESPONSES_URL, 'gpt-5.6'), 'openai', 'gpt-5.6'],
+    ['Savant', () => generate(CHAT_URL, 'subq-savant-1.5'), 'omniroute', 'subq-savant-1.5'],
+  ])('a managed or kept-warm ping is sent: %s', async (_label, request, providerID, modelID) => {
+    const h = harness();
+    const c = { url: '', providerID, modelID, stream: '' };
+    const evt = await ping(h, c, request());
+    expect(evt.response).toBeUndefined();
+    expect(h.reports).toEqual(['sent']);
+  });
+
+  test('a session turn on an unmanaged route changes nothing, even with the ping prompt as its text', async () => {
+    const h = harness({ options: off });
+    const request = generate(CHAT_URL, 'claude-opus-5-5');
+    const evt = await h.duringPing('ses_a', () =>
+      h.dispatch(request, { providerID: 'omniroute', modelID: 'claude-opus-5-5' })
+    );
+    expect(evt.request).toBe(request);
+    expect(evt.response).toBeUndefined();
+    expect(h.reports).toEqual([]);
+  });
+
+  test('a failing engine or a failing answer never fails the request', async () => {
+    const c = { url: CHAT_URL, providerID: 'omniroute', modelID: 'claude-opus-5-5', stream: '' };
+    const answered = harness({ options: off });
+    answered.fake.failPingSkipped = true;
+    const first = await ping(answered, c, generate(CHAT_URL, c.modelID));
+    expect(first.response?.headers.get(SKIPPED_PING_HEADER)).toBe('unmanaged');
+
+    const sent = harness({ options: off });
+    sent.fake.failVerdict = true;
+    sent.fake.failRequestSent = true;
+    const request = generate(CHAT_URL, c.modelID);
+    const second = await ping(sent, c, request);
+    expect(second.response).toBeUndefined();
+    expect(second.request).toBe(request);
+    // Failing to mark the ping as sent does not keep the schedule alive.
+    expect(sent.reports).toEqual(['sent', 'unmanaged']);
   });
 });
 

@@ -4,6 +4,7 @@ import { PING_PROMPT, SKIPPED_PING_HEADER } from '../../src/constants/keepalive.
 import type { ResponseParsers, Wire } from '../../src/models/cache.ts';
 import {
   answerPing,
+  carriesPingPrompt,
   skippedPingReason,
   skippedPingResponse,
 } from '../../src/services/ping-answer.ts';
@@ -118,5 +119,41 @@ describe('answerPing', () => {
     expect(await named?.text()).toContain('"model":"claude-x"');
     const unnamed = await answer(makeRequest(JSON.stringify({ messages: [last] })));
     expect(await unnamed?.text()).toContain('"model":"fallback-model"');
+  });
+});
+
+describe('carriesPingPrompt', () => {
+  const carries = async (body: unknown) => carriesPingPrompt(makeRequest(JSON.stringify(body)));
+  const earlier = { parts: [{ text: 'earlier question' }], role: 'user' };
+  const ping = { parts: [{ text: PING_PROMPT }], role: 'user' };
+
+  test('a Gemini body whose last turn holds the ping prompt', async () => {
+    expect(await carries({ contents: [earlier, ping] })).toBe(true);
+    // The host merges consecutive user turns, so the prompt can be one part among others.
+    expect(
+      await carries({ contents: [{ parts: [...earlier.parts, ...ping.parts], role: 'user' }] })
+    ).toBe(true);
+  });
+
+  test('a Bedrock body whose last message is the ping prompt', async () => {
+    expect(await carries({ messages: [{ content: [{ text: PING_PROMPT }], role: 'user' }] })).toBe(
+      true
+    );
+  });
+
+  test("another caller's Gemini request, or an earlier ping prompt, does not count", async () => {
+    expect(await carries({ contents: [earlier] })).toBe(false);
+    expect(await carries({ contents: [ping, earlier] })).toBe(false);
+    expect(await carries({ contents: [] })).toBe(false);
+    expect(await carries({ contents: 'text' })).toBe(false);
+  });
+
+  test("Gemini's parts only count in a Gemini body", async () => {
+    expect(await carries({ messages: [ping] })).toBe(false);
+    expect(await carries({ input: [ping] })).toBe(false);
+  });
+
+  test('a body that is not JSON does not count', async () => {
+    expect(await carriesPingPrompt(makeRequest('not json'))).toBe(false);
   });
 });

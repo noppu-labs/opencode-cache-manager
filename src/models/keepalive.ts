@@ -21,9 +21,10 @@ type SkipReason =
 
 /**
  * Why a ping was answered locally instead of sent: a session turn went out after it was fired (`overtaken`), or it
- * would reach the provider later than `expiresAt - EXPIRY_MARGIN_MS` (`too-late`).
+ * would reach the provider later than `expiresAt - EXPIRY_MARGIN_MS` (`too-late`), or the plugin does not keep the model
+ * it goes to warm (`unmanaged`).
  */
-const PING_SKIPS = ['overtaken', 'too-late'] as const;
+const PING_SKIPS = ['overtaken', 'too-late', 'unmanaged'] as const;
 type PingSkip = (typeof PING_SKIPS)[number];
 
 const TTL_SOURCES = ['detected', 'requested', 'estimated'] as const;

@@ -1399,6 +1399,241 @@ describe('keepalive wiring', () => {
     });
   });
 
+  describe('pings the plugin no longer manages', () => {
+    const CHAT_URL = 'https://omni.example/v1/chat/completions';
+    const RESPONSES_URL = 'https://api.openai.com/v1/responses';
+    const CONTEXT = 60_000;
+    const HALF_MINUTE = 30_000;
+
+    interface Model {
+      providerID: string;
+      modelID: string;
+      url: string;
+    }
+    const CLAUDE: Model = {
+      modelID: 'claude-opus-5-5',
+      providerID: 'omniroute',
+      url: CHAT_URL,
+    };
+    const GPT: Model = { modelID: 'gpt-5.6', providerID: 'openai', url: RESPONSES_URL };
+    const SAVANT: Model = { modelID: 'subq-savant-1.5', providerID: 'omniroute', url: CHAT_URL };
+    const DEEPSEEK: Model = { modelID: 'deepseek-v4', providerID: 'omniroute', url: CHAT_URL };
+
+    /** A session turn, or a ping, on `model`, answered with `read` tokens from cache and the rest written. */
+    function call(model: Model, last: string, read: number): Turn {
+      const messages = [
+        { role: 'user', content: 'hello' },
+        { role: 'user', content: last },
+      ];
+      const details = { cache_write_tokens: CONTEXT - read, cached_tokens: read };
+      const responses = model.url === RESPONSES_URL;
+      return {
+        ...model,
+        body: {
+          model: model.modelID,
+          stream: true,
+          ...(responses ? { input: messages } : { messages }),
+        },
+        contentType: 'text/event-stream',
+        responseText: responses
+          ? responsesSse(
+              { input_tokens: CONTEXT, input_tokens_details: details, output_tokens: 5 },
+              { model: model.modelID }
+            )
+          : openaiSse(
+              { completion_tokens: 5, prompt_tokens: CONTEXT, prompt_tokens_details: details },
+              { model: model.modelID }
+            ),
+      };
+    }
+
+    /**
+     * Has the host send the session's pings to whatever model it is on, as OpenCode does. `reached` holds the requests
+     * that got to the provider. A host before 2.4.4 has no `response` field on its event.
+     */
+    function pingsGoTo(
+      host: MockCtx,
+      model: Model,
+      { legacyHost = false, read = CONTEXT }: { legacyHost?: boolean; read?: number } = {}
+    ) {
+      const reached: Request[] = [];
+      host.generate.mockImplementation(async (input: any) => {
+        const turn = call(model, PING_PROMPT, read);
+        const evt: Record<string, unknown> = {
+          kind: 'generate',
+          model: { id: model.modelID, providerID: model.providerID },
+          request: new Request(model.url, { body: JSON.stringify(turn.body), method: 'POST' }),
+          sessionID: input.sessionID,
+          ...(legacyHost ? {} : { response: undefined }),
+        };
+        await host.hook()(evt);
+        let response = evt.response as Response | undefined;
+        if (response === undefined) {
+          reached.push(evt.request as Request);
+          response = new Response(turn.responseText, {
+            headers: { 'content-type': 'text/event-stream' },
+          });
+        }
+        await host.responseHook()({ ...evt, response });
+        return {};
+      });
+      return reached;
+    }
+
+    /** Steps through `ms` so that every retry armed on the way fires. */
+    async function advance(ms: number) {
+      for (let passed = 0; passed < ms; passed += HALF_MINUTE) {
+        jest.advanceTimersByTime(HALF_MINUTE);
+        await flush();
+      }
+    }
+
+    /** Runs a turn on `model`, then restarts the plugin with `openaiCompatible` off. */
+    async function restartWithOptionOff(model: Model) {
+      const first = await start({ defaultMode: '1h' });
+      await roundTrip(first, call(model, 'again', 0));
+      await flush();
+      await shutDown(first);
+      expect(first.store.has('keepalive/ses_a')).toBe(true);
+      const second = await start(
+        { defaultMode: '1h', openaiCompatible: false },
+        { store: first.store }
+      );
+      await flush();
+      return second;
+    }
+
+    describe.each([
+      ['Claude on Chat Completions', CLAUDE],
+      ['GPT-5.6 on Responses', GPT],
+      [
+        'an Anthropic provider ID on Chat Completions',
+        { ...CLAUDE, providerID: 'omniroute-anthropic' },
+      ],
+    ])('%s, restarted with openaiCompatible off', (_label, model) => {
+      test.each([
+        ['a host that offers response sends no ping', false, 0],
+        ['an older host sends exactly one', true, 1],
+      ])('%s', async (_host, legacyHost, sent) => {
+        const host = await restartWithOptionOff(model);
+        const reached = pingsGoTo(host, model, { legacyHost });
+
+        // The first ping is due after 10 hours on GPT's 12h cache; every retry `maxPings` allows would follow within 50 minutes.
+        jest.advanceTimersByTime(lastSnapshot(host).nextPingAt - Date.now());
+        await flush();
+        await advance(FIFTY_MIN);
+
+        expect(host.generate).toHaveBeenCalledTimes(1);
+        expect(reached).toHaveLength(sent);
+        expect(lastSnapshot(host)).toMatchObject({
+          lastPing: null,
+          nextPingAt: null,
+          pingsUsed: sent,
+          skipReason: 'implicit',
+        });
+        expect(host.store.has('keepalive/ses_a')).toBe(false);
+      });
+    });
+
+    test.each([
+      [
+        'an Anthropic provider ID whose model was set to implicit',
+        { ...CLAUDE, providerID: 'omniroute-anthropic' },
+        {},
+        { 'claude-opus': 'implicit' },
+      ],
+      [
+        'a model whose anthropic entry was removed',
+        { ...CLAUDE, modelID: 'house-model' },
+        { 'house-model': 'anthropic' },
+        {},
+      ],
+    ])('a stored session on %s is not pinged', async (_label, model, before, after) => {
+      const first = await start({ cacheProfiles: before, defaultMode: '1h' });
+      await roundTrip(first, call(model, 'again', 0));
+      await flush();
+      await shutDown(first);
+      expect(first.store.has('keepalive/ses_a')).toBe(true);
+      const second = await start(
+        { cacheProfiles: after, defaultMode: '1h' },
+        { store: first.store }
+      );
+      const reached = pingsGoTo(second, model);
+      await flush();
+
+      await advance(2 * FIFTY_MIN);
+
+      expect(second.generate).toHaveBeenCalledTimes(1);
+      expect(reached).toEqual([]);
+      expect(lastSnapshot(second)).toMatchObject({ skipReason: 'implicit' });
+    });
+
+    describe('after a switch to an implicit model without a turn', () => {
+      test.each([
+        ['a host that offers response sends no ping', false, 0],
+        ['an older host sends one, which is charged', true, 1],
+      ])('%s', async (_host, legacyHost, sent) => {
+        const host = await start({ defaultMode: '1h' });
+        await roundTrip(host, call(CLAUDE, 'again', 0));
+        await flush();
+        const reached = pingsGoTo(host, DEEPSEEK, { legacyHost, read: 0 });
+
+        await advance(2 * FIFTY_MIN);
+
+        expect(host.generate).toHaveBeenCalledTimes(1);
+        expect(reached).toHaveLength(sent);
+        expect(lastSnapshot(host)).toMatchObject({ lastPing: null, skipReason: 'implicit' });
+        const totals = host.store.get('ledger/ses_a') as { pings: number } | undefined;
+        expect(totals?.pings ?? 0).toBe(sent);
+      });
+
+      test('the next turn on the managed model is pinged again', async () => {
+        const host = await start({ defaultMode: '1h' });
+        await roundTrip(host, call(CLAUDE, 'again', 0));
+        await flush();
+        pingsGoTo(host, DEEPSEEK);
+        await advance(FIFTY_MIN);
+        expect(lastSnapshot(host)).toMatchObject({ skipReason: 'implicit' });
+
+        await roundTrip(host, call(CLAUDE, 'once more', CONTEXT));
+        await flush();
+        const reached = pingsGoTo(host, CLAUDE);
+        expect(lastSnapshot(host)).toMatchObject({ skipReason: null });
+        await advance(FIFTY_MIN);
+
+        expect(reached).toHaveLength(1);
+        expect(lastSnapshot(host)).toMatchObject({ lastPing: 'hit', pingsUsed: 1 });
+      });
+    });
+
+    /*
+     * The ping goes to the session's own model, which stays managed, so it is sent. The mock host answers it with a
+     * small read, as if only the system prompt and tools were still cached.
+     */
+    test.each([
+      ['Savant in a Claude session', CLAUDE, SAVANT],
+      ['Claude in a Savant session', SAVANT, CLAUDE],
+    ])(
+      'compaction on %s costs at most one missed ping, and the next turn has its own schedule',
+      async (_label, session, compactor) => {
+        const host = await start({ defaultMode: '1h' });
+        await roundTrip(host, call(session, 'again', 0));
+        await flush();
+        const own = lastSnapshot(host).ttl;
+        await roundTrip(host, { ...call(compactor, 'compact', 0), kind: 'compaction' });
+        await flush();
+        const reached = pingsGoTo(host, session, { read: 10_000 });
+
+        await advance(2 * FIFTY_MIN);
+        expect(reached).toHaveLength(1);
+        expect(lastSnapshot(host)).toMatchObject({ lastPing: 'miss', skipReason: 'missed' });
+
+        await roundTrip(host, call(session, 'after', 0));
+        await flush();
+        expect(lastSnapshot(host)).toMatchObject({ skipReason: null, ttl: own });
+      }
+    );
+  });
   describe('kept-warm models', () => {
     const CHAT_URL = 'https://omni.example/v1/chat/completions';
     const MESSAGES_URL = 'https://proxy.example/v1/messages';

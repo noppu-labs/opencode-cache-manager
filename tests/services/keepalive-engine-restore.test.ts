@@ -209,6 +209,24 @@ describe('keepalive engine: surviving a plugin reload', () => {
     });
   });
 
+  test('an unmanaged ping of a resumed session removes its record, so no later start resumes it', async () => {
+    const w = world();
+    const first = w.boot();
+    await first.request('s1');
+    const second = await first.reload();
+    expect(w.records.has('s1')).toBe(true);
+
+    second.engine.pingSkipped('s1', 'unmanaged');
+
+    expect(second.engine.snapshot('s1')).toMatchObject({
+      nextPingAt: null,
+      skipReason: 'implicit',
+    });
+    expect(w.records.has('s1')).toBe(false);
+    await second.advance(TTL_MS['1h']);
+    expect(second.pings).toEqual([]);
+  });
+
   test('a ping that fell due during the reload goes out straight away', async () => {
     const w = world();
     const first = w.boot();

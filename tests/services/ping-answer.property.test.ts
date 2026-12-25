@@ -4,6 +4,7 @@ import * as fc from 'fast-check';
 
 import { PING_PROMPT } from '../../src/constants/keepalive.ts';
 import type { ResponseParsers, Wire } from '../../src/models/cache.ts';
+import { PING_SKIPS } from '../../src/models/keepalive.ts';
 import { answerPing, skippedPingResponse } from '../../src/services/ping-answer.ts';
 import { observeResponseUsage } from '../../src/services/response-observer.ts';
 import { OPENAI_PARSERS } from '../../src/services/usage-openai.ts';
@@ -18,7 +19,7 @@ const PARSERS: Record<Wire, ResponseParsers> = {
   'openai-responses': RESPONSES_PARSERS,
 };
 
-const reason = fc.constantFrom('overtaken' as const, 'too-late' as const);
+const reason = fc.constantFrom(...PING_SKIPS);
 
 /** A message carrying the ping prompt, as a string or as one part among others. */
 const pingMessage = fc.oneof(
