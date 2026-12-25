@@ -1191,6 +1191,44 @@ describe('createRequestHook unmanaged pings', () => {
       }
     });
 
+    test.each(['too-late', 'overtaken'] as const)(
+      'its %s ping is answered locally, for that reason only',
+      async (verdict) => {
+        const h = harness();
+        h.fake.keptModel = kept;
+        h.fake.verdict = verdict;
+        const evt = await ping(h, c, generate(MESSAGES_URL, kept.id));
+        expect(evt.response?.headers.get(SKIPPED_PING_HEADER)).toBe(verdict);
+        // The response hook reports the skip, as for any late or overtaken ping.
+        expect(h.reports).toEqual([]);
+      }
+    );
+
+    test('its late ping goes out on a host that offers no response, or when the verdict fails', async () => {
+      const legacy = harness();
+      legacy.fake.keptModel = kept;
+      legacy.fake.verdict = 'too-late';
+      await ping(legacy, c, generate(MESSAGES_URL, kept.id), true);
+      expect(legacy.reports).toEqual(['sent']);
+
+      const failing = harness();
+      failing.fake.keptModel = kept;
+      failing.fake.failVerdict = true;
+      const evt = await ping(failing, c, generate(MESSAGES_URL, kept.id));
+      expect(evt.response).toBeUndefined();
+      expect(failing.reports).toEqual(['sent']);
+    });
+
+    test("another caller's generate made while a late ping is pending goes out", async () => {
+      const h = harness();
+      h.fake.keptModel = kept;
+      h.fake.verdict = 'too-late';
+      const request = generate(MESSAGES_URL, kept.id, { last: 'summarise this' });
+      const evt = await ping(h, c, request);
+      expect(evt.response).toBeUndefined();
+      expect(evt.request).toBe(request);
+    });
+
     test.each([
       ['a pattern sets it to implicit', MESSAGES_URL, { combo: 'implicit' }],
       [

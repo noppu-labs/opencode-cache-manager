@@ -125,27 +125,28 @@ function endSchedule(
 }
 
 /**
- * A ping on a route that cannot keep the session warm. One to the model being kept warm is not, when only that model's
- * learned profile may have changed: it goes out, and its hit or miss decides. The prompt tells a ping from another
- * caller's `generate` made while one is pending, which must go out and leave the schedule alone.
+ * Sorts out a ping on a route that cannot keep the session warm; null for any other request. One to the model being
+ * kept warm is `excepted` when only that model's learned profile may have changed: unless it is late or overtaken it
+ * goes out, and its hit or miss decides. The prompt tells an `unmanaged` ping from another caller's `generate` made
+ * while one is pending, which must go out and leave the schedule alone.
  */
-async function isUnmanagedPing(
+async function unpingable(
   { kind, model, request, sessionID }: HttpRequestEvent,
   route: Route,
   { engine, options, pings }: Pick<RequestHookDeps, 'engine' | 'options' | 'pings'>
-): Promise<boolean> {
-  if (!pings.isPing(kind, sessionID) || canBePinged(route, options.openaiCompatible)) return false;
+): Promise<'excepted' | 'unmanaged' | null> {
+  if (!pings.isPing(kind, sessionID) || canBePinged(route, options.openaiCompatible)) return null;
   try {
     if (
       dependsOnLearning(route, model, options.cacheProfiles) &&
       engine.isKeepingWarm(sessionID, model)
     ) {
-      return false;
+      return 'excepted';
     }
   } catch {
-    return false;
+    return null;
   }
-  return carriesPingPrompt(request);
+  return (await carriesPingPrompt(request)) ? 'unmanaged' : null;
 }
 
 /** Marks a ping on a route whose requests the engine is not told of as sent, so ending its schedule does not refund it. */
@@ -355,8 +356,12 @@ function createRequestHook({
       openaiCompatible: options.openaiCompatible,
     };
     const route = routeRequest(input);
-    if (!(await isUnmanagedPing(evt, route, { engine, options, pings }))) {
-      await send(evt, input, route);
+    const ping = await unpingable(evt, route, { engine, options, pings });
+    if (ping !== 'unmanaged') {
+      // `send` asks for the verdict only on a route that can be pinged, so an excepted ping gets it here.
+      const skipped =
+        ping === 'excepted' ? await answerLocally(evt, { engine, pings }, route.wire) : null;
+      if (skipped === null) await send(evt, input, route);
       return;
     }
 

@@ -1466,15 +1466,21 @@ describe('keepalive wiring', () => {
 
     /**
      * Has the host send the session's pings to whatever model it is on, as OpenCode does. `reached` holds the requests
-     * that got to the provider. A host before 2.4.4 has no `response` field on its event.
+     * that got to the provider. A host before 2.4.4 has no `response` field on its event. `beforeBuilt` runs between a
+     * ping firing and its HTTP request being built.
      */
     function pingsGoTo(
       host: MockCtx,
       model: Model,
-      { legacyHost = false, read = CONTEXT }: { legacyHost?: boolean; read?: number } = {}
+      {
+        beforeBuilt,
+        legacyHost = false,
+        read = CONTEXT,
+      }: { beforeBuilt?: () => Promise<void>; legacyHost?: boolean; read?: number } = {}
     ) {
       const reached: Request[] = [];
       host.generate.mockImplementation(async (input: any) => {
+        await beforeBuilt?.();
         const turn = call(model, PING_PROMPT, read);
         const evt: Record<string, unknown> = {
           kind: 'generate',
@@ -1660,6 +1666,49 @@ describe('keepalive wiring', () => {
 
         expect(reached).toHaveLength(1);
         expect(lastSnapshot(host)).toMatchObject({ lastPing: 'miss', skipReason: 'missed' });
+      });
+
+      test('ends keepalive when its ping is built too late', async () => {
+        const host = await armed(ALIAS);
+        await roundTrip(host, { ...call(elsewhere, 'x', 0), sessionID: 'ses_b' });
+        await flush();
+        const reached = pingsGoTo(host, ALIAS, {
+          beforeBuilt: async () => {
+            jest.setSystemTime(Date.now() + 10 * 60_000 - 14_000);
+          },
+        });
+
+        await advance(FIFTY_MIN);
+
+        expect(host.generate).toHaveBeenCalledTimes(1);
+        expect(reached).toEqual([]);
+        expect(lastSnapshot(host)).toMatchObject({
+          lastPing: null,
+          nextPingAt: null,
+          pingsUsed: 0,
+          skipReason: 'too-late',
+        });
+      });
+
+      test('keeps the schedule of a turn that overtook its ping', async () => {
+        const host = await armed(ALIAS);
+        const reached = pingsGoTo(host, ALIAS, {
+          beforeBuilt: async () => {
+            await roundTrip(host, call(ALIAS, 'third', CONTEXT));
+            await flush();
+            await roundTrip(host, { ...call(elsewhere, 'x', 0), sessionID: 'ses_b' });
+            await flush();
+          },
+        });
+
+        await advance(FIFTY_MIN);
+        await host.generate.mock.results[0]?.value;
+        await flush();
+
+        expect(host.generate).toHaveBeenCalledTimes(1);
+        expect(reached).toEqual([]);
+        expect(lastSnapshot(host)).toMatchObject({ pingsUsed: 0, skipReason: null });
+        expect(lastSnapshot(host).nextPingAt).toBeGreaterThan(Date.now());
       });
 
       test('is not pinged on Chat Completions, where the plugin adds the breakpoints', async () => {
