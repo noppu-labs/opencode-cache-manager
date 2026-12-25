@@ -14,7 +14,7 @@ import { createResponseHook } from './middleware/response.ts';
 import { createWsHandshakeHook } from './middleware/ws-handshake.ts';
 import { createWsReceiveHook } from './middleware/ws-receive.ts';
 import { createWsSendHook } from './middleware/ws-send.ts';
-import type { KeepaliveSnapshot } from './models/keepalive.ts';
+import type { KeepaliveSnapshot, PrimaryMessages } from './models/keepalive.ts';
 import { CacheTtlRpc } from './rpc.ts';
 import { resumeUnderConfig } from './services/classify.ts';
 import { fetchJson } from './services/fetch-json.ts';
@@ -84,7 +84,7 @@ export default Plugin.define({
      */
     let rpcRegistration: RpcRegistration<typeof CacheTtlRpc> | undefined;
     const pings = new PingTracker();
-    const primaryMessages = new Map<string, unknown[]>();
+    const primaryMessages = new Map<string, PrimaryMessages>();
     const turns = new SocketTurns({ backOff: PROCESS_BACK_OFF, now: () => Date.now() });
     const answeredElsewhere = new WeakSet<Request>();
 

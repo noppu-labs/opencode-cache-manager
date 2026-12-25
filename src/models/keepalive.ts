@@ -63,6 +63,13 @@ interface KeptWarm {
   wire: Wire;
 }
 
+/** The messages of a session's last primary turn as they were sent, which its pings are aligned with. */
+interface PrimaryMessages {
+  /** Whether the turn's model was kept warm. If not, the messages may carry the cache fields of a rewrite. */
+  keptWarm: boolean;
+  messages: unknown[];
+}
+
 /** What a session's schedule needs to carry on after the plugin reloads; the rest of its state is rebuilt by the next request. */
 interface KeepaliveRecord {
   contextTokens: number | null;
@@ -92,6 +99,7 @@ export type {
   RequestKind,
   KeepaliveSnapshot,
   KeptWarm,
+  PrimaryMessages,
   KeepaliveRecord,
 };
 export { PING_SKIPS, TTL_SOURCES };

@@ -170,7 +170,8 @@ class KeepaliveStore {
     if (!this.mayClaim(parsed)) return null;
     const record = resume(parsed.record);
     if (record === null || isExpired(record, now)) {
-      await this.kv.remove(key);
+      // A record that stays stored is only asked about again at the next start; the ones after it still restore.
+      await this.kv.remove(key).catch(() => {});
       return null;
     }
     const isOwn = parsed.pid === this.owner.pid;

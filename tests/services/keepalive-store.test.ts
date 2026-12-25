@@ -387,6 +387,24 @@ describe('KeepaliveStore.restorable under the current config', () => {
     expect(restored).toEqual(['a', 'b', 'c'].map((sessionID) => ({ record: adjusted, sessionID })));
   });
 
+  test('a failed remove of a rejected record costs neither the records after it nor its rejection', async () => {
+    const kv = storage();
+    for (const id of ['a', 'b', 'c']) {
+      kv.data.set(`${KEEPALIVE_KEY_PREFIX}${id}`, stored('/repo', MY_PID));
+    }
+    const rejected: KeepaliveRecord = { ...record, model: { id: 'kimi-k3', providerID: 'omni' } };
+    kv.data.set(`${KEEPALIVE_KEY_PREFIX}b`, stored('/repo', MY_PID, rejected));
+    kv.remove = async () => {
+      throw new Error('disk full');
+    };
+
+    const restored = await new KeepaliveStore(kv, owner()).restorable(NOW, (candidate) =>
+      candidate.model?.id === 'kimi-k3' ? null : candidate
+    );
+
+    expect(restored).toEqual(['a', 'c'].map((sessionID) => ({ record, sessionID })));
+  });
+
   test("a gone process's record that cannot be claimed is not restored", async () => {
     const kv = storage();
     kv.data.set(KEY, stored('/repo', OTHER_PID));

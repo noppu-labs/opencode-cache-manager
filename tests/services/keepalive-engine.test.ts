@@ -2762,6 +2762,7 @@ describe('keepalive engine: estimated lifetimes', () => {
 
     test.each([
       ['GPT, whose own 12h cache is still warm, is no rescue', GPT, '12h' as const, false],
+      ['Claude is no rescue', MODEL, '1h' as const, false],
       ['Savant is a rescue', SAVANT, '30m' as const, true],
     ])(
       'a warm return after a GPT turn and 91m of Savant pings to %s',
@@ -2801,14 +2802,15 @@ describe('keepalive engine: estimated lifetimes', () => {
     );
 
     test.each([
-      ['Claude is no rescue', '5m' as const, MODEL, false],
-      ['GPT is a rescue', '30m' as const, GPT, true],
-    ])('a warm return after pings on GPT to %s', async (_name, ttl, model, rescued) => {
+      ['Claude is no rescue', '5m' as const, MODEL, undefined, false],
+      ['Savant is no rescue', '30m' as const, SAVANT, KEPT_WARM, false],
+      ['GPT is a rescue', '30m' as const, GPT, undefined, true],
+    ])('a warm return after pings on GPT to %s', async (_name, ttl, model, keptWarm, rescued) => {
       const h = harness({ requestedTtl: '30m' });
       await h.request('s1', writeNoBreakdown, '30m', { model: GPT });
       await h.advance(31 * MIN);
       expect(h.engine.snapshot('s1')).toMatchObject({ lastPing: 'hit', pingsUsed: 1 });
-      await h.request('s1', warm, ttl, { model });
+      await h.request('s1', warm, ttl, { keptWarm, model });
       const gpt = { ref: GPT, reportedModel: undefined };
       expect(callsOf(h, 'stretchRescued')).toEqual(
         rescued ? [['stretchRescued', 's1', gpt, 80_000, '30m', 80_100]] : []

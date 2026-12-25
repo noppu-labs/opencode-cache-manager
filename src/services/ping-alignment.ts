@@ -1,4 +1,9 @@
-import type { KeepaliveSnapshot, RequestKind, SkipReason } from '../models/keepalive.ts';
+import type {
+  KeepaliveSnapshot,
+  PrimaryMessages,
+  RequestKind,
+  SkipReason,
+} from '../models/keepalive.ts';
 import { isRecord } from '../utils/is-record.ts';
 import { latestBreakpoint, stripBreakpoints } from './openai-breakpoints.ts';
 
@@ -59,6 +64,18 @@ async function readMessages(
   }
 }
 
+/**
+ * The stored messages, unless one of the ping and the turn is on a kept-warm model and the other is not: a kept-warm
+ * ping would carry the cache fields of a turn rewritten for Claude or GPT. Model IDs cannot tell the two apart, since
+ * an alias learned as Claude keeps its ID when a response names a kept-warm model.
+ */
+function messagesToAlign(
+  primary: PrimaryMessages | undefined,
+  keptWarm: boolean
+): unknown[] | undefined {
+  return primary?.keptWarm === keptWarm ? primary.messages : undefined;
+}
+
 /** The ping request with its history replaced by the stored primary messages, or unchanged. */
 async function alignPingRequest(
   request: Request,
@@ -107,6 +124,7 @@ export {
   alignPingMessages,
   keepLatestBreakpoint,
   keepsMessages,
+  messagesToAlign,
   readMessages,
   alignPingRequest,
   releasesMessages,

@@ -1,7 +1,7 @@
 import type { PluginOptions } from '../config/settings.ts';
 import { BETA_HEADER, SENTINEL_HEADER } from '../constants/anthropic.ts';
 import type { CacheTtlMode, ModelRef, Wire } from '../models/cache.ts';
-import type { KeptWarm, RequestKind } from '../models/keepalive.ts';
+import type { KeptWarm, PrimaryMessages, RequestKind } from '../models/keepalive.ts';
 import type { CacheProfile } from '../models/profile.ts';
 import { resolveActiveMode, sentinelMode, transformHttpRequest } from '../services/cache-ttl.ts';
 import {
@@ -15,7 +15,12 @@ import {
 } from '../services/classify.ts';
 import type { KeepaliveEngine, RequestInfo } from '../services/keepalive-engine.ts';
 import { openCodeMode } from '../services/opencode-ttl.ts';
-import { alignPingRequest, keepsMessages, readMessages } from '../services/ping-alignment.ts';
+import {
+  alignPingRequest,
+  keepsMessages,
+  messagesToAlign,
+  readMessages,
+} from '../services/ping-alignment.ts';
 import { answerPing, carriesPingPrompt } from '../services/ping-answer.ts';
 import type { PingTracker } from '../services/ping-tracker.ts';
 import type { ProfileStore } from '../services/profile-store.ts';
@@ -46,7 +51,7 @@ interface RequestHookDeps {
   options: PluginOptions;
   profiles: Pick<ProfileStore, 'get'>;
   /** Latest primary request messages per session, in memory only, kept while a ping may still use them. */
-  primaryMessages: Map<string, unknown[]>;
+  primaryMessages: Map<string, PrimaryMessages>;
   /** Requests an earlier plugin answered, so the response hook leaves their answers alone; shared with it. */
   answeredElsewhere: WeakSet<Request>;
 }
@@ -206,6 +211,7 @@ function createRequestHook({
     );
     const isPing = observed && pings.isPing(evt.kind, sessionID);
     const pinged = observed && profile.pings;
+    const keptWarm = keptWarmBy(route);
 
     /*
      * Alignment runs before the TTL rewrite so the copied primary messages
@@ -217,7 +223,7 @@ function createRequestHook({
         evt,
         { engine, pings },
         route.wire,
-        primaryMessages.get(sessionID)
+        messagesToAlign(primaryMessages.get(sessionID), keptWarm !== undefined)
       );
       if (prepared === null) return;
       request = prepared;
@@ -263,13 +269,18 @@ function createRequestHook({
       if (evt.kind === 'compaction') primaryMessages.delete(sessionID);
       if (pinged && keepsMessages(evt.kind, engine.snapshot(sessionID))) {
         const parsed = await readMessages(request);
-        if (parsed) primaryMessages.set(sessionID, parsed.messages);
+        if (parsed) {
+          primaryMessages.set(sessionID, {
+            keptWarm: keptWarm !== undefined,
+            messages: parsed.messages,
+          });
+        }
       }
       engine.requestSent(
         sessionID,
         await sentInfo(original, mode, profile, {
           isPing,
-          keptWarm: keptWarmBy(route),
+          keptWarm,
           kind: evt.kind,
           ref,
         })

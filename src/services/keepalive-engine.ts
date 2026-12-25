@@ -81,7 +81,7 @@ interface PendingReturn {
   contextBefore: number;
   /** What the rescued stretch's cache writes are priced as. */
   basis: WriteBasis;
-  /** The model the stretch's pings kept warm; null when unknown, which counts a return to any model. */
+  /** The model of the stretch's last turn; null when unknown, which counts a return to any model. */
   model: ModelRef | null;
   /** Tokens of the long-lived prefix on a split cache; null when unknown. */
   prefix: number | null;
@@ -593,7 +593,7 @@ class KeepaliveEngine {
 
   /**
    * Reports the rescue when the return read the cache warm; a split cache counts only the part past the prefix. A
-   * return to a model other than the pinged one read a cache the pings did not keep warm, so it counts nothing.
+   * return to a model other than that of the stretch's last turn counts nothing: its cache is not the one that turn left.
    */
   private resolveReturn(
     sessionID: string,

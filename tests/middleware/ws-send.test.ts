@@ -4,7 +4,7 @@ import { parseCacheProfiles } from '../../src/config/model-patterns.ts';
 import type { PluginOptions } from '../../src/config/settings.ts';
 import { createWsSendHook } from '../../src/middleware/ws-send.ts';
 import type { CacheProfileId, CacheTtlMode, ModelRef } from '../../src/models/cache.ts';
-import type { SkipReason } from '../../src/models/keepalive.ts';
+import type { PrimaryMessages, SkipReason } from '../../src/models/keepalive.ts';
 import type { WsSendEvent } from '../../src/models/socket.ts';
 import type { KeepaliveEngine, RequestInfo } from '../../src/services/keepalive-engine.ts';
 import { openaiProfile } from '../../src/services/profiles/openai.ts';
@@ -57,7 +57,7 @@ function harness(
   const profiles = { get: (ref: ModelRef) => learned.get(`${ref.providerID}/${ref.id}`) };
   const store = new SettingsStore(memoryKv().kv, { mode: config.mode ?? 'hybrid' });
   const turns = new SocketTurns();
-  const primaryMessages = new Map<string, unknown[]>();
+  const primaryMessages = new Map<string, PrimaryMessages>();
   const sent: { sessionID: string; info: RequestInfo }[] = [];
   const fake = { skipReason: null as SkipReason | null, failRequestSent: false };
   const engine = {
@@ -124,7 +124,7 @@ describe('createWsSendHook on a managed GPT-5.6 turn', () => {
         sessionID: 'ses_a',
       },
     ]);
-    expect(h.primaryMessages.get('ses_a')).toEqual(sentItems(evt));
+    expect(h.primaryMessages.get('ses_a')?.messages).toEqual(sentItems(evt));
     expect(h.turns.rewrote('ses_a')).toBe(true);
   });
 
@@ -186,7 +186,7 @@ describe('createWsSendHook on a managed GPT-5.6 turn', () => {
       })
     );
 
-    const stored = h.primaryMessages.get('ses_a') as (Rec | undefined)[];
+    const stored = h.primaryMessages.get('ses_a')?.messages as (Rec | undefined)[];
     expect(stored).toHaveLength(4);
     expect(stored[2]).toBeUndefined();
     expect(parts(stored[1])[0].prompt_cache_breakpoint).toBeUndefined();
@@ -217,7 +217,7 @@ describe('createWsSendHook on a managed GPT-5.6 turn', () => {
 
   test('a turn that cannot extend the record drops the stored messages', async () => {
     const h = harness();
-    h.primaryMessages.set('ses_a', [user('old')]);
+    h.primaryMessages.set('ses_a', { keptWarm: false, messages: [user('old')] });
 
     await h.hook(event(continuation('resp_unknown')));
 
@@ -278,7 +278,7 @@ describe('createWsSendHook on a managed GPT-5.6 turn', () => {
 
   test('a compaction turn drops the stored messages', async () => {
     const h = harness();
-    h.primaryMessages.set('ses_a', [user('old')]);
+    h.primaryMessages.set('ses_a', { keptWarm: false, messages: [user('old')] });
 
     await h.hook(event(fullFrame(), { kind: 'compaction' }));
 
@@ -295,7 +295,7 @@ describe('createWsSendHook on a managed GPT-5.6 turn', () => {
 
     expect(writes).toEqual([]);
     expect(h.sent[0].info).toMatchObject({ requestedTtl: '30m', split: false });
-    expect(h.primaryMessages.get('ses_a')).toEqual(fullFrame().input as unknown[]);
+    expect(h.primaryMessages.get('ses_a')?.messages).toEqual(fullFrame().input as unknown[]);
     expect(h.turns.rewrote('ses_a')).toBe(false);
   });
 
