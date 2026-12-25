@@ -7,7 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-No setting has to change. [Upgrading](docs/UPGRADE.md#from-012x) has the details.
+## [1.0.0] - 2026-12-25
+
+No setting has to change. If your `plugins` entry has a version range, change it to `^1.0.0`, because
+`^0.12.0` does not pick up 1.0. See [Upgrading](docs/UPGRADE.md#from-012x).
 
 ### Changed
 

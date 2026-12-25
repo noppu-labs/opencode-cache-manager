@@ -2,6 +2,10 @@
 
 ## From 0.12.x
 
+Update the version range in your `plugins` entry to `^1.0.0`: `^0.12.0` does not pick up 1.0. No setting has to change for 1.0.0.
+
+1.0.0 keeps more models warm and counts savings more strictly.
+
 **SubQ Savant sessions are now pinged.** Savant on Chat Completions is kept warm by default, with nothing to configure. A session of 50,000 tokens or more gets up to 5 paid pings per idle stretch (your `maxPings`), 25 minutes apart. A ping costs about a tenth of the prompt's input price. To turn it off:
 
 ```jsonc
