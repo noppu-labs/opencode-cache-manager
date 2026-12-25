@@ -113,7 +113,7 @@ describe('KeepaliveStore', () => {
       stretchHits: 2,
       ttl: '30m',
       ttlSource: 'requested',
-    };
+    } satisfies KeepaliveRecord;
     kv.data.set(`${KEEPALIVE_KEY_PREFIX}s1`, {
       ...fields,
       directory: '/repo',
@@ -123,7 +123,7 @@ describe('KeepaliveStore', () => {
 
     const restored = await new KeepaliveStore(kv, owner()).restorable(NOW);
 
-    expect(restored).toStrictEqual([{ record: fields as KeepaliveRecord, sessionID: 's1' }]);
+    expect(restored).toStrictEqual([{ record: fields, sessionID: 's1' }]);
   });
 
   test('another directory does not restore it, and leaves it stored', async () => {

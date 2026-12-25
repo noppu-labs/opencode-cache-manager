@@ -148,7 +148,8 @@ class KeepaliveStore {
 
   /**
    * True when the record is this process's to resume: its own, or its directory's from a process that has gone. No other
-   * record is asked about or changed, since another directory or process may be configured differently.
+   * unexpired record is passed to `resume` or rewritten, since another directory or process may be configured
+   * differently.
    */
   private mayClaim({ directory, pid }: StoredRecord): boolean {
     return (

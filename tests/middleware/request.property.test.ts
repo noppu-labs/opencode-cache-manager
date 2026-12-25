@@ -5,10 +5,14 @@ import * as fc from 'fast-check';
 import { parseCacheProfiles } from '../../src/config/model-patterns.ts';
 import { SENTINEL_HEADER } from '../../src/constants/anthropic.ts';
 import { PING_PROMPT } from '../../src/constants/keepalive.ts';
-import { createRequestHook, type HttpRequestEvent } from '../../src/middleware/request.ts';
-import type { KeepaliveEngine } from '../../src/services/keepalive-engine.ts';
+import {
+  createRequestHook,
+  type HttpRequestEvent,
+  type RequestHookDeps,
+} from '../../src/middleware/request.ts';
 import { PingTracker } from '../../src/services/ping-tracker.ts';
 import { SettingsStore } from '../../src/services/settings-store.ts';
+import { isRecord } from '../../src/utils/is-record.ts';
 import { kind, messagesBody, mode, responsesBody, sentinel } from '../helpers/arbitraries.ts';
 import { memoryKv } from '../helpers/memory-kv.ts';
 import { withoutKey } from '../helpers/properties.ts';
@@ -21,7 +25,8 @@ const withoutCacheFields = (body: unknown): Record<string, unknown> => {
   for (const key of ['cache_control', 'prompt_cache_breakpoint', 'prompt_cache_options']) {
     out = withoutKey(out, key);
   }
-  return out as Record<string, unknown>;
+  if (!isRecord(out)) throw new TypeError('not a body');
+  return out;
 };
 
 /** The ping the host builds after a turn: the turn's history, the reply and the ping prompt. */
@@ -43,9 +48,10 @@ const pingAfter = (turn: Record<string, unknown>): Record<string, unknown> => {
 describe('createRequestHook properties on a kept-warm model', () => {
   test('the body text is unchanged and only x-cache-ttl is removed', async () => {
     const engine = {
+      pingVerdict: () => null,
       requestSent: () => {},
       snapshot: () => ({ skipReason: null }),
-    } as unknown as KeepaliveEngine;
+    } satisfies RequestHookDeps['engine'];
 
     await fc.assert(
       fc.property(
@@ -103,7 +109,7 @@ describe('createRequestHook properties on a kept-warm model', () => {
         pingVerdict: () => null,
         requestSent: () => {},
         snapshot: () => ({ skipReason: null }),
-      } as unknown as KeepaliveEngine;
+      } satisfies RequestHookDeps['engine'];
       const post = (body: unknown): Request =>
         new Request(url, { method: 'POST', body: JSON.stringify(body) });
 

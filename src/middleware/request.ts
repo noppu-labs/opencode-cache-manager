@@ -1,7 +1,12 @@
 import type { PluginOptions } from '../config/settings.ts';
 import { BETA_HEADER, SENTINEL_HEADER } from '../constants/anthropic.ts';
 import type { CacheTtlMode, ModelRef, Wire } from '../models/cache.ts';
-import type { KeptWarm, PrimaryMessages, RequestKind } from '../models/keepalive.ts';
+import type {
+  KeepaliveSnapshot,
+  KeptWarm,
+  PrimaryMessages,
+  RequestKind,
+} from '../models/keepalive.ts';
 import type { CacheProfile } from '../models/profile.ts';
 import { resolveActiveMode, sentinelMode, transformHttpRequest } from '../services/cache-ttl.ts';
 import {
@@ -25,7 +30,7 @@ import { answerPing, carriesPingPrompt } from '../services/ping-answer.ts';
 import type { PingTracker } from '../services/ping-tracker.ts';
 import type { ProfileStore } from '../services/profile-store.ts';
 import { profileFor } from '../services/profiles/index.ts';
-import { buildRequestInfo } from '../services/request-info.ts';
+import { type SentTurn, buildRequestInfo } from '../services/request-info.ts';
 import type { SettingsStore } from '../services/settings-store.ts';
 import { dbg, dbgUrl } from '../utils/debug-log.ts';
 import { isRecord } from '../utils/is-record.ts';
@@ -46,7 +51,9 @@ interface HttpRequestEvent {
 
 interface RequestHookDeps {
   store: SettingsStore;
-  engine: KeepaliveEngine;
+  engine: Pick<KeepaliveEngine, 'pingVerdict' | 'requestSent'> & {
+    snapshot: (sessionID: string) => Pick<KeepaliveSnapshot, 'skipReason'>;
+  };
   pings: PingTracker;
   options: PluginOptions;
   profiles: Pick<ProfileStore, 'get'>;
@@ -143,7 +150,6 @@ async function resolveMode(
   return { mode: await store.modeFor(sessionID), source: 'plugin' };
 }
 
-/** What keeps a routed request's model warm, or `undefined` when nothing does. */
 function keptWarmBy({ keepWarm, wire }: Route): KeptWarm | undefined {
   return keepWarm === undefined || wire === undefined ? undefined : { by: keepWarm.by, wire };
 }
@@ -153,7 +159,7 @@ async function sentInfo(
   original: Request,
   mode: CacheTtlMode,
   profile: CacheProfile,
-  turn: { isPing: boolean; keptWarm?: KeptWarm; kind: RequestKind; ref: ModelRef }
+  turn: SentTurn
 ): Promise<RequestInfo> {
   const info = buildRequestInfo(resolveActiveMode(original, mode), profile, turn);
   if (turn.isPing) info.pingPrompt = await carriesPingPrompt(original);

@@ -3,16 +3,18 @@ import type { KeptWarm, RequestKind } from '../models/keepalive.ts';
 import type { CacheProfile } from '../models/profile.ts';
 import type { RequestInfo } from './keepalive-engine.ts';
 
+interface SentTurn {
+  isPing: boolean;
+  keptWarm?: KeptWarm;
+  kind: RequestKind;
+  ref: ModelRef;
+}
+
 /** What the engine is told of a turn that went out at `activeMode` through `profile`; `pingPrompt` is the caller's to add. */
 function buildRequestInfo(
   activeMode: CacheTtlMode,
   profile: CacheProfile,
-  {
-    isPing,
-    keptWarm,
-    kind,
-    ref,
-  }: { isPing: boolean; keptWarm?: KeptWarm; kind: RequestKind; ref: ModelRef }
+  { isPing, keptWarm, kind, ref }: SentTurn
 ): RequestInfo {
   const requestedTtl = profile.ttlForMode(activeMode);
   return {
@@ -25,4 +27,5 @@ function buildRequestInfo(
   };
 }
 
+export type { SentTurn };
 export { buildRequestInfo };
