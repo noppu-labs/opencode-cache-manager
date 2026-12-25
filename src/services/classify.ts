@@ -245,7 +245,10 @@ function currentKeepWarm(
   return savant ? SAVANT_RULE : undefined;
 }
 
-/** True when the user's patterns set `model` to `implicit` with no `keepWarm`; an Anthropic provider ignores them. */
+/**
+ * True when the user's patterns set `model` to `implicit` with no `keepWarm`. False for any Anthropic provider: it
+ * ignores the patterns on the Messages wire only, but the record does not name its wire.
+ */
 function isSetToImplicit(model: ModelRef, patterns: readonly ProfilePattern[]): boolean {
   if (isAnthropicProvider(model.providerID)) return false;
   const user = matchProfilePatterns(patterns, model);

@@ -1,7 +1,7 @@
 import type { PluginOptions } from '../config/settings.ts';
 import { SOCKET_CREATE_EVENT } from '../constants/openai.ts';
 import type { CacheTtlMode, ModelRef } from '../models/cache.ts';
-import type { PrimaryMessages } from '../models/keepalive.ts';
+import type { KeepaliveSnapshot, PrimaryMessages } from '../models/keepalive.ts';
 import type { WsSendEvent } from '../models/socket.ts';
 import { classifySocketTurn } from '../services/classify.ts';
 import type { KeepaliveEngine } from '../services/keepalive-engine.ts';
@@ -17,7 +17,9 @@ import { isRecord } from '../utils/is-record.ts';
 
 interface WsSendHookDeps {
   store: SettingsStore;
-  engine: KeepaliveEngine;
+  engine: Pick<KeepaliveEngine, 'requestSent'> & {
+    snapshot: (sessionID: string) => Pick<KeepaliveSnapshot, 'skipReason'>;
+  };
   options: PluginOptions;
   profiles: Pick<ProfileStore, 'get'>;
   turns: SocketTurns;

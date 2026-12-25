@@ -5,16 +5,15 @@ import { parseCacheProfiles } from '../../src/config/model-patterns.ts';
 import { BUILTIN_DEFAULTS, type PluginOptions } from '../../src/config/settings.ts';
 import { EXTENDED_CACHE_BETA, SENTINEL_HEADER } from '../../src/constants/anthropic.ts';
 import { PING_PROMPT, SKIPPED_PING_HEADER } from '../../src/constants/keepalive.ts';
-import { createRequestHook, type HttpRequestEvent } from '../../src/middleware/request.ts';
+import {
+  createRequestHook,
+  type HttpRequestEvent,
+  type RequestHookDeps,
+} from '../../src/middleware/request.ts';
 import { createWsSendHook } from '../../src/middleware/ws-send.ts';
 import type { CacheProfileId, ModelRef, CacheUsage } from '../../src/models/cache.ts';
-import type {
-  KeptWarm,
-  PingSkip,
-  PrimaryMessages,
-  SkipReason,
-} from '../../src/models/keepalive.ts';
-import { KeepaliveEngine } from '../../src/services/keepalive-engine.ts';
+import type { PingSkip, PrimaryMessages, SkipReason } from '../../src/models/keepalive.ts';
+import { KeepaliveEngine, type RequestInfo } from '../../src/services/keepalive-engine.ts';
 import { PingTracker } from '../../src/services/ping-tracker.ts';
 import { openaiProfile } from '../../src/services/profiles/openai.ts';
 import { SettingsStore } from '../../src/services/settings-store.ts';
@@ -46,18 +45,7 @@ function harness(
   const store = new SettingsStore(kv, {});
   const pings = new PingTracker();
   const primaryMessages = new Map<string, PrimaryMessages>();
-  const sent: {
-    sessionID: string;
-    info: {
-      requestedTtl: string | null;
-      isPing: boolean;
-      keptWarm?: KeptWarm;
-      kind: string;
-      split: boolean;
-      model: ModelRef;
-      pingPrompt?: boolean;
-    };
-  }[] = [];
+  const sent: { sessionID: string; info: RequestInfo }[] = [];
   const fake = {
     skipReason: null as SkipReason | null,
     failRequestSent: false,
@@ -65,7 +53,6 @@ function harness(
     verdict: null as PingSkip | null,
     failVerdict: false,
     verdictCalls: 0,
-    skippedCalls: 0,
   };
   const engine = {
     snapshot: () => {
@@ -77,14 +64,11 @@ function harness(
       if (fake.failVerdict) throw new Error('verdict failed');
       return fake.verdict;
     },
-    pingSkipped: () => {
-      fake.skippedCalls++;
-    },
-    requestSent: (sessionID: string, info: (typeof sent)[number]['info']) => {
+    requestSent: (sessionID: string, info: RequestInfo) => {
       sent.push({ sessionID, info });
       if (fake.failRequestSent) throw new Error('engine down');
     },
-  } as unknown as KeepaliveEngine;
+  } satisfies RequestHookDeps['engine'];
   const answeredElsewhere = new WeakSet<Request>();
   const hook = createRequestHook({
     answeredElsewhere,
@@ -264,9 +248,10 @@ describe('createRequestHook TTL rewrite', () => {
       answeredElsewhere: new WeakSet(),
       store,
       engine: {
+        pingVerdict: () => null,
         snapshot: () => ({ skipReason: null }),
         requestSent: () => {},
-      } as unknown as KeepaliveEngine,
+      } satisfies RequestHookDeps['engine'],
       pings: new PingTracker(),
       options: {
         openaiCompatible: true,
@@ -854,7 +839,6 @@ describe('createRequestHook pings answered locally', () => {
     );
     expect(evt.response).toBe(foreign);
     expect(h.fake.verdictCalls).toBe(0);
-    expect(h.fake.skippedCalls).toBe(0);
     expect(h.sent).toEqual([]);
   });
 
@@ -2079,9 +2063,9 @@ describe('createRequestHook on kept-warm models', () => {
       headers: { 'content-type': 'application/json', ...headers },
       body: raw,
     });
-  const keptWarmInfo = {
+  const keptWarmInfo: RequestInfo = {
     requestedTtl: '30m',
-    keptWarm: { by: 'savant', wire: 'openai-chat' } as const,
+    keptWarm: { by: 'savant', wire: 'openai-chat' },
     isPing: false,
     kind: 'primary',
     split: false,
