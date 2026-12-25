@@ -46,13 +46,9 @@ highlights:
     - label: keepalive
       title: Keepalive pings
       body: >-
-        A hidden ping goes out shortly before the cache expires and restarts its TTL. Nothing is
-        added to the conversation, and a ping costs about one cache read.
-    - label: limits
-      title: Pings that stop themselves
-      body: >-
-        Keepalive stops after 5 pings in one idle stretch by default, and stops early when a ping
-        misses the cache, so a provider that doesn't reuse it can't run up paid pings.
+        A hidden ping goes out shortly before the cache expires and restarts its TTL, for about the
+        cost of a cache read. Nothing is added to the conversation. Pings stop after 5 in one idle
+        stretch by default, or as soon as one misses the cache.
     - label: sidebar
       title: Cache status in the sidebar
       body: >-
@@ -98,11 +94,10 @@ howItWorks:
     caption: The sidebar's Cache section during an idle stretch.
 requirements:
   items:
-    - OpenCode V2 2.0.22 or later (tested with 2.6.4)
+    - OpenCode V2 2.0.22 or later (tested with 2.6.7)
     - >-
       A Claude, GPT-5.6+ or SubQ Savant model, through its official API or a proxy such as
-      OpenRouter. Other models get only the cache readout unless `cacheProfiles` maps them to the
-      `anthropic` or `openai` profile, or gives them a `keepWarm` lifetime.
+      OpenRouter. Other models get only the cache readout unless you map them in `cacheProfiles`.
   config:
     path: ~/.config/opencode/opencode.jsonc
     language: jsonc
@@ -153,8 +148,8 @@ faq:
       Claude and OpenAI GPT-5.6+, through their official APIs or proxies such as OpenRouter.
       Another model that takes Claude- or OpenAI-style cache breakpoints can be managed the same
       way through the `cacheProfiles` option. SubQ Savant, and models you give a `keepWarm`
-      lifetime, are pinged but their requests are not rewritten. For the rest it only shows how
-      much of each prompt was cached, and never pings.
+      lifetime, are pinged but their requests are not rewritten. For the rest it shows how much of
+      each prompt was cached, and never pings.
   - q: Does it work with the built-in `openai` provider's WebSocket?
     a: >-
       Yes. Socket turns get the same 12-hour breakpoints, sidebar readout and keepalive as HTTP
