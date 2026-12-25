@@ -1676,6 +1676,22 @@ describe('keepalive wiring', () => {
       expect(host.generate).not.toHaveBeenCalled();
     });
 
+    test('a stored Claude session is dropped once its model is set to implicit', async () => {
+      const turn = savantTurn({
+        modelID: 'claude-sonnet-4.5',
+        body: { model: 'claude-sonnet-4.5', messages: [] },
+        responseText: openaiSse(HIT),
+      });
+      const host = await restartAfter(turn, {
+        after: { cacheProfiles: { sonnet: 'implicit' }, defaultMode: '1h' },
+        before: { defaultMode: '1h' },
+      });
+
+      expect(host.store.has('keepalive/ses_a')).toBe(false);
+      await advance(FIFTY_MIN);
+      expect(host.generate).not.toHaveBeenCalled();
+    });
+
     test('a stored Savant session is dropped once the user opts Savant out', async () => {
       const first = await start();
       await roundTrip(first, savantTurn());

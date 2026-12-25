@@ -2693,6 +2693,47 @@ describe('keepalive engine: estimated lifetimes', () => {
     ]);
   });
 
+  describe('a detected 30m under one model key', () => {
+    const ALIAS: ModelRef = { providerID: 'omniroute', id: 'auto' };
+    const reported30m: CacheUsage = {
+      ...uncached,
+      inputTokens: 100,
+      cacheWriteTokens: 79_900,
+      write30mTokens: 79_900,
+    };
+    const turn = async (h: H, keptWarm?: KeptWarm): Promise<void> => {
+      await h.request('s1', reported30m, '30m', { keptWarm, model: ALIAS });
+      expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'detected' });
+    };
+    const sendAlias = (h: H, keptWarm?: KeptWarm): void => {
+      h.engine.requestSent('s1', { isPing: false, keptWarm, model: ALIAS, requestedTtl: '30m' });
+    };
+
+    test('of a GPT turn gives way to the estimate of a kept-warm one', async () => {
+      const h = harness();
+      await turn(h);
+      sendAlias(h, KEPT_WARM);
+      expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'estimated' });
+    });
+
+    test('of a kept-warm turn gives way to the one a GPT turn requests', async () => {
+      const h = harness();
+      await turn(h, KEPT_WARM);
+      sendAlias(h);
+      expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'requested' });
+    });
+
+    test.each([
+      ['kept-warm', KEPT_WARM],
+      ['GPT', undefined],
+    ])('stays on a second %s turn', async (_name, keptWarm) => {
+      const h = harness();
+      await turn(h, keptWarm);
+      sendAlias(h, keptWarm);
+      expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'detected' });
+    });
+  });
+
   describe('switching away', () => {
     test.each([
       ['Claude', '5m' as const, MODEL],

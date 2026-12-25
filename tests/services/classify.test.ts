@@ -1,7 +1,8 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 
 import { parseCacheProfiles } from '../../src/config/model-patterns.ts';
-import type { Wire } from '../../src/models/cache.ts';
+import { ANTHROPIC_PROVIDER_IDS } from '../../src/constants/anthropic.ts';
+import type { ModelRef, Wire } from '../../src/models/cache.ts';
 import type { KeepaliveRecord } from '../../src/models/keepalive.ts';
 import {
   classifyRequest,
@@ -856,15 +857,53 @@ describe('resumeUnderConfig', () => {
     openaiWires = true
   ) => resumeUnderConfig(record, { openaiWires, patterns: parseCacheProfiles(cacheProfiles) });
 
-  test.each(['detected', 'requested', null] as const)(
-    'a session that is not kept warm, on TTL source %p, resumes as stored whatever the config',
-    (ttlSource) => {
-      const { keptWarm: _, ...claude } = estimated;
-      const record: KeepaliveRecord = { ...claude, ttlSource };
-      expect(resume(record, { kimi: 'implicit' }, false)).toBe(record);
-      expect(resume(record, { kimi: { keepWarm: '5m' } })).toBe(record);
-    }
-  );
+  describe('a session that is not kept warm', () => {
+    const { keptWarm: _, ...unkept } = estimated;
+    const claude: ModelRef = { providerID: 'omniroute', id: 'claude-sonnet-4.5' };
+    const gpt: ModelRef = { providerID: 'omniroute', id: 'gpt-5.6' };
+    const managed = (
+      model: ModelRef,
+      ttlSource: KeepaliveRecord['ttlSource']
+    ): KeepaliveRecord => ({
+      ...unkept,
+      model,
+      ttlSource,
+    });
+
+    test.each([
+      ['Claude on a requested TTL', managed(claude, 'requested')],
+      ['Claude on a detected TTL', managed(claude, 'detected')],
+      ['GPT on a requested TTL', managed(gpt, 'requested')],
+      ['GPT on a detected TTL', managed(gpt, 'detected')],
+    ])('is dropped once its model is set to implicit: %s', (_name, record) => {
+      expect(resume(record, { '/claude|gpt/': 'implicit' })).toBeNull();
+    });
+
+    test.each(ANTHROPIC_PROVIDER_IDS)('resumes on %s, which ignores the entry', (providerID) => {
+      const record = managed({ ...claude, providerID }, 'requested');
+      expect(resume(record, { claude: 'implicit' })).toBe(record);
+    });
+
+    test.each([
+      ['no entry matches', { kimi: 'implicit' }],
+      ['the first match is anthropic', { claude: 'anthropic', sonnet: 'implicit' }],
+      ['the first match is openai', { claude: 'openai', sonnet: 'implicit' }],
+      ['the first match has a keepWarm', { claude: { keepWarm: '5m' }, sonnet: 'implicit' }],
+    ])('resumes as stored when %s', (_name, cacheProfiles) => {
+      const record = managed(claude, 'detected');
+      expect(resume(record, cacheProfiles)).toBe(record);
+    });
+
+    test('resumes with the OpenAI wires off, since its record does not name its wire', () => {
+      const record = managed(claude, 'requested');
+      expect(resume(record, {}, false)).toBe(record);
+    });
+
+    test('resumes with no model to match', () => {
+      const record: KeepaliveRecord = { ...unkept, model: null, ttlSource: 'requested' };
+      expect(resume(record, { claude: 'implicit' })).toBe(record);
+    });
+  });
 
   test('an estimate that does not say why it was kept warm is dropped', () => {
     const { keptWarm: _, ...record } = estimated;

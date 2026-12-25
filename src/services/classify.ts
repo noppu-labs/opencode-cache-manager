@@ -245,11 +245,19 @@ function currentKeepWarm(
   return savant ? SAVANT_RULE : undefined;
 }
 
+/** True when the user's patterns set `model` to `implicit` with no `keepWarm`; an Anthropic provider ignores them. */
+function isSetToImplicit(model: ModelRef, patterns: readonly ProfilePattern[]): boolean {
+  if (isAnthropicProvider(model.providerID)) return false;
+  const user = matchProfilePatterns(patterns, model);
+  return user?.profile === 'implicit' && user.keepWarm === undefined;
+}
+
 /**
- * A stored session as today's config resumes it, or null to drop it. Only a kept-warm one depends on the config: it is
- * dropped when nothing keeps its model warm any more, or when it is on an OpenAI wire with `openaiWires` off. An
- * estimated TTL moves to today's lifetime, a detected one stays. An estimate with no `keptWarm` is dropped, since
- * nothing says what kept it warm.
+ * A stored session as today's config resumes it, or null to drop it.
+ * A kept-warm one is dropped when nothing keeps its model warm any more, or when it is on an OpenAI wire with
+ * `openaiWires` off. An estimated TTL moves to today's lifetime, a detected one stays.
+ * Any other is dropped when its model is now set to `implicit`. `openaiWires` does not count there, since the record
+ * does not name its wire. An estimate with no `keptWarm` is dropped too: nothing says what kept it warm.
  */
 function resumeUnderConfig(
   record: KeepaliveRecord,
@@ -257,7 +265,10 @@ function resumeUnderConfig(
 ): KeepaliveRecord | null {
   const { keptWarm, model, originalExpiry, ttlSource } = record;
   const estimated = ttlSource === 'estimated';
-  if (keptWarm === undefined) return estimated ? null : record;
+  if (keptWarm === undefined) {
+    const dropped = estimated || (model !== null && isSetToImplicit(model, patterns));
+    return dropped ? null : record;
+  }
   if (model === null || (isOpenAiWire(keptWarm.wire) && !openaiWires)) return null;
   const today = currentKeepWarm(model, keptWarm, patterns);
   if (today === undefined) return null;

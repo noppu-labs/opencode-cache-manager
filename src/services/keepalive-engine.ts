@@ -196,23 +196,26 @@ function switchesCache(
 }
 
 /**
- * Takes the model and requested TTL of a session turn, and drops a TTL in use that no longer describes its cache. A
- * detected one goes on a model switch, or when the requested TTL moves to the other family (5m/1h vs 30m/12h). An
- * estimate is the turn's own lifetime, so it goes on the next turn that asks for a TTL, and a requested TTL gives way
- * to it. An unmanaged turn (`requestedTtl: null`) asks for none and leaves the TTL in use as it is.
+ * Takes the model and requested TTL of a session turn, and drops a TTL in use that no longer describes its cache: a
+ * detected one when the session starts or stops being kept warm, or as `switchesCache` says; an estimate, or a
+ * requested TTL on a kept-warm turn, on the next turn that asks for a TTL. An unmanaged turn (`requestedTtl: null`)
+ * leaves it as it is.
  */
 function followRequest(state: SessionState, info: RequestInfo): void {
   const { model, requestedTtl: requested } = info;
   const previousTtl = state.requestedTtl;
   const previousModel = state.model;
+  const wasKeptWarm = state.keptWarm !== undefined;
   if (model) state.model = model;
   state.requestedTtl = requested;
   state.keptWarm = info.keptWarm;
   if (requested === null) return;
+  const isKeptWarm = state.keptWarm !== undefined;
   const outdated =
     state.ttlSource === 'detected'
-      ? switchesCache(requested, previousTtl ?? state.ttl, model, previousModel)
-      : isOnEstimate(state) || (state.keptWarm !== undefined && state.ttlSource === 'requested');
+      ? wasKeptWarm !== isKeptWarm ||
+        switchesCache(requested, previousTtl ?? state.ttl, model, previousModel)
+      : isOnEstimate(state) || (isKeptWarm && state.ttlSource === 'requested');
   if (!outdated) return;
   state.ttl = requested;
   state.ttlSource = requestedSource(state);
