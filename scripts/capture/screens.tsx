@@ -220,6 +220,17 @@ const STATES: readonly Block[] = [
     }),
   },
   {
+    caption: 'Kept-warm model past its estimated expiry',
+    snapshot: snapshot({
+      expiresAt: CAPTURE_NOW - 12 * MINUTE,
+      nextPingAt: null,
+      pingsUsed: 5,
+      skipReason: 'exhausted',
+      ttl: '30m',
+      ttlSource: 'estimated',
+    }),
+  },
+  {
     caption: 'Savings in dollars',
     snapshot: snapshot({
       pingsUsed: 1,

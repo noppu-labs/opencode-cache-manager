@@ -202,6 +202,18 @@ describe('renderScreen', () => {
     }
   });
 
+  test('a kept-warm model past its estimated expiry reads as maybe expired', async () => {
+    const rows = (await screens.renderScreen('sidebar-states')).map((row) => stripAnsi(row));
+    const start = rows.indexOf('# Kept-warm model past its estimated expiry');
+    expect(rows.slice(start, rows.indexOf('', start))).toEqual([
+      '# Kept-warm model past its estimated expiry',
+      'Cache',
+      '• status      may have expired',
+      '  cached      92% · 141k / 153k',
+      '  ttl         30m (estimated)',
+    ]);
+  });
+
   test('the savings rows show only when the setting is on', async () => {
     const rows = (await screens.renderScreen('sidebar-states')).map((row) => stripAnsi(row));
     const off = rows.slice(rows.indexOf('# Savings turned off'));

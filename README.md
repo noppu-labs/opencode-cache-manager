@@ -358,7 +358,7 @@ Inside a session, the sidebar shows a Cache section. It ticks once a second from
 Other states:
 
 <p align="center">
-  <img src="docs/images/sidebar-states.svg" alt="Fifteen captioned Cache sections: before the first response; a 5m cache with the first ping pending; an OpenAI GPT-5.6+ 30m cache (ttl 30m (requested), cached 90% · 88k / 97k, next ping 14:21 (21m)); a ping that failed and retries in 30s; pings used up with next ping none; last ping missed with keepalive stopped; waiting on a tool call; context below the minimum (off · 31k < 50k); keepalive turned off; a provider-managed cache with cached 87% · 14k / 16k and keepalive n/a · implicit cache; an expired cache (expired 12m ago); savings in dollars; savings without a model price (saved 2 rewrites · 282k); nothing saved yet (saved nothing yet); and savings turned off (no saved or return rows)" width="520">
+  <img src="docs/images/sidebar-states.svg" alt="Sixteen captioned Cache sections: before the first response; a 5m cache with the first ping pending; an OpenAI GPT-5.6+ 30m cache (ttl 30m (requested), cached 90% · 88k / 97k, next ping 14:21 (21m)); a ping that failed and retries in 30s; pings used up with next ping none; last ping missed with keepalive stopped; waiting on a tool call; context below the minimum (off · 31k < 50k); keepalive turned off; a provider-managed cache with cached 87% · 14k / 16k and keepalive n/a · implicit cache; an expired cache (expired 12m ago); a kept-warm model past its estimated expiry (may have expired, ttl 30m (estimated)); savings in dollars; savings without a model price (saved 2 rewrites · 282k); nothing saved yet (saved nothing yet); and savings turned off (no saved or return rows)" width="520">
 </p>
 
 A kept-warm model's section looks like this:
