@@ -341,17 +341,9 @@ A valid `x-cache-ttl` model-variant header (see [Per-model override](#per-model-
 
 Inside a session, the sidebar shows a Cache section. It ticks once a second from timestamps the server sends, so countdowns stay live without server traffic.
 
-```
-Cache
-• status      warm
-  cached      92% · 141k / 153k
-  expires     14:52 (52m)
-  ttl         1h (detected)
-  next ping   14:42 (42m)
-  pings       2/5 ✓ hit ($0.05)
-  saved       $0.42 · 2 rewrites
-  return      9× ping cost
-```
+<p align="center">
+  <img src="docs/images/sidebar.svg" alt="The Cache section of the OpenCode sidebar: status warm, cached 92% · 141k / 153k, expires 14:52 (52m), ttl 1h (detected), next ping 14:42 (42m), pings 2/5 ✓ hit ($0.05), saved $0.42 · 2 rewrites, return 9× ping cost" width="420">
+</p>
 
 - `status` is `warm` with a green bullet, amber once the pings are used up, and `expired` with a red bullet once the cache has expired (then `expired 12m ago` replaces the `expires` row). On an estimated lifetime it reads `may have expired` with an amber bullet instead, and has no `expires` or `expired … ago` row, since the cache may still be there.
 - `expires` is the clock time and time left until the cache expires. An estimate has a `~` before the time.
@@ -377,20 +369,15 @@ A kept-warm model's section looks like this:
 
 For an observed-only model (see [Supported providers and endpoints](docs/SUPPORTED_PROVIDERS.md)) there's no TTL or expiry to show, so the section is the `cached` row and a keepalive row:
 
-```
-Cache
-  cached      92% · 14.8k / 16.1k
-  keepalive   n/a · implicit cache
-```
+<p align="center">
+  <img src="docs/images/sidebar-observed.svg" alt="The Cache section for an observed-only model: cached 92% · 14.8k / 16.1k, keepalive n/a · implicit cache" width="420">
+</p>
 
 A Claude Agent session (the `claude-agent` provider) runs through the `claude` CLI, which manages its own cache, so the plugin can't change the TTL or send pings. The section shows what it can read:
 
-```text
-Cache
-• status      managed by Claude Code
-  cached      84% · 27.7k / 32.8k
-  ttl         1h (detected)
-```
+<p align="center">
+  <img src="docs/images/sidebar-claude-agent.svg" alt="The Cache section for a Claude Agent session: status managed by Claude Code, cached 84% · 27.7k / 32.8k, ttl 1h (detected)" width="420">
+</p>
 
 The section is hidden for subagent sessions and for sessions with no cache activity.
 

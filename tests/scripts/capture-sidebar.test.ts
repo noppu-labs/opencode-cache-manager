@@ -147,6 +147,25 @@ describe('renderScreen', () => {
     ]);
   });
 
+  test('the observed screen shows the cached row and why nothing is pinged', async () => {
+    const rows = (await screens.renderScreen('sidebar-observed')).map((row) => stripAnsi(row));
+    expect(rows).toEqual([
+      'Cache',
+      '  cached      92% · 14.8k / 16.1k',
+      '  keepalive   n/a · implicit cache',
+    ]);
+  });
+
+  test('the Claude Agent screen shows what the plugin can read', async () => {
+    const rows = (await screens.renderScreen('sidebar-claude-agent')).map((row) => stripAnsi(row));
+    expect(rows).toEqual([
+      'Cache',
+      '• status      managed by Claude Code',
+      '  cached      84% · 27.7k / 32.8k',
+      '  ttl         1h (detected)',
+    ]);
+  });
+
   test('the states screen captions every other state once', async () => {
     const rows = (await screens.renderScreen('sidebar-states')).map((row) => stripAnsi(row));
     const captions = rows.filter((row) => row.startsWith('# '));
