@@ -78,7 +78,7 @@ Known limitations:
 - If OpenAI rejects a socket frame over the cache breakpoint, that one turn fails. The plugin then stops adding breakpoints to socket frames until OpenCode restarts, even if the plugin reloads; usage, the sidebar and keepalive keep working.
 - The setting matches a provider's models by their key in the provider's model list, not by the upstream model ID. An alias key such as `fast` mapped to `gpt-5.6` doesn't switch its provider to HTTP unless a `cacheProfiles` entry maps the alias to `"openai"`.
 - A mode change in the middle of a chain applies from the next frame and doesn't open a new socket, so that frame is still a continuation. Switching to `hybrid` adds no prefix breakpoint until the next full frame, which comes with the next socket (at the latest after OpenAI's 60-minute connection limit). Switching to `5m` leaves the earlier 12h breakpoints in the chain, which costs nothing more.
-- Once a session's cache has expired, keepalive is turned off, a ping misses, the pings run out, or the session turns out to be a subagent's, later continuation turns on the same socket are no longer tracked for pings, so pings go out without the copied breakpoint until the next full frame. As the probe above shows, such pings still read the cache.
+- Once a session's cache has expired, keepalive is turned off, a ping misses or was about to go to a model the plugin doesn't keep warm, the pings run out, or the session turns out to be a subagent's, later continuation turns on the same socket are no longer tracked for pings, so pings go out without the copied breakpoint until the next full frame. As the probe above shows, such pings still read the cache.
 
 ### OmniRoute and other proxies
 

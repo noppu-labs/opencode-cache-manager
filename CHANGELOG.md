@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- After you turn `openaiCompatible` off and restart, a stored Claude or GPT-5.6+ session on Chat
+  Completions or Responses no longer gets paid pings. Before, it could get up to `maxPings`, 30 seconds
+  apart.
+- If you switch an idle session to a model the plugin only observes, the ping already scheduled no longer
+  goes to that model's cold cache. Pings start again with your next turn on a model the plugin keeps warm.
+- In both cases one paid ping can still go out before they stop: on OpenCode older than 2.4.4, or if the
+  new model uses another API, such as Gemini's.
+
 ## [1.0.0] - 2026-12-26
 
 No setting has to change. If your `plugins` entry has a version range, change it to `^1.0.0`, because
