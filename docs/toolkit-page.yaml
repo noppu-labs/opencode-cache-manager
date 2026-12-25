@@ -74,8 +74,8 @@ howItWorks:
   heading: What happens to each request.
   steps:
     - >-
-      OpenCode builds the request. On Claude it marks its own cache breakpoints, always with a
-      5-minute TTL.
+      OpenCode builds the request. On Claude it marks its own cache breakpoints, with a 5-minute
+      TTL by default.
     - >-
       On Claude and GPT-5.6+ only, the plugin rewrites the outgoing request to the session's mode.
       On Claude it also adds the extended-TTL header that `1h` and `hybrid` need.

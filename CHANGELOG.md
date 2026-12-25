@@ -39,6 +39,8 @@ No setting has to change. If your `plugins` entry has a version range, change it
 
 - A stored Claude or GPT-5.6+ session is no longer pinged after a restart or config reload if you have
   set its model to `"implicit"` in `cacheProfiles`. Before, pings could go on until its next turn.
+  Sessions on the `anthropic` and `omniroute-anthropic` providers still resume, because these ignore
+  that setting on `/messages`.
 
 ## [0.12.2] - 2026-12-22
 

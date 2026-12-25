@@ -40,7 +40,7 @@ The `debug` plugin option writes a trace of what the plugin does to a JSONL file
 That writes to `~/opencode-cache-manager-debug.jsonl`. Give an object to set either of these, or both:
 
 - `path` chooses the file. It must be absolute or start with `~/`, and anything else leaves logging off. The file's folder must already exist. If the path can't be written to, nothing is written and the plugin carries on as normal.
-- `bodies: true` adds response excerpts and error messages. Without it, no part of a response body is written, except the model name and stop reason a response reports, capped at 128 characters. Errors are logged by name only, except one raised while the plugin switches a provider to HTTP, whose message is written in full.
+- `bodies: true` adds response excerpts and error messages. Without it, no part of a response body is written, except the model name and stop reason a response reports, capped at 128 characters, and the response ID of a WebSocket turn. Errors are logged by name only, except one raised while the plugin switches a provider to HTTP, whose message is written in full.
 
 ```jsonc
 "debug": { "path": "~/trace.jsonl", "bodies": true }
