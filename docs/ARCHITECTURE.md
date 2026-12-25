@@ -76,7 +76,16 @@ A ping is never sent later than `expiresAt - EXPIRY_MARGIN_MS`. The engine check
 
 The engine never pings a child session, a session below `minContextTokens`, a session waiting on a tool call, or a session that has used `maxPings` pings since its last real request. A failed real request moves the expiry back to the last confirmed one. While the latest request failed and the session's current model (provider ID or model ID) differs from the model of the last primary or compaction response answered ok, the engine skips the session as `no-cache-seen` and arms no ping, since the ping would go to the new model's cold cache. The next session turn sent clears that, so a failure back on the confirmed model falls back and pings as before; a title or other one-off call answered ok does not. The first ok response on a model other than the last confirmed one decides on its own whether cache activity has been seen, so a route that never caches does not inherit the previous model's; on a kept-warm model that response counts as cached. [The README](../README.md#keepalive) has the full rules.
 
-Each armed session has a record in plugin storage, so a schedule survives a plugin reload or a restart (`src/services/keepalive-store.ts`). A record names the process and directory that wrote it, and only that owner, or its directory's next process once the owner has exited, resumes it. Two OpenCode processes therefore never ping the same session. A record on an `estimated` lifetime is also checked against the current config: it resumes only with `openaiCompatible` on and its model still kept warm, by a `keepWarm` entry that matches it or, when no entry matches, by a Savant model ID. The check reads the OpenCode model ID, not the request body, so Savant configured under another name resumes only from its next turn. A record the owner's check rejects is removed. With `openaiCompatible` off no estimated record resumes, on the Messages wire either.
+Each armed session has a record in plugin storage, so a schedule survives a plugin reload or a restart (`src/services/keepalive-store.ts`). A record names the process and directory that wrote it, and only that owner, or its directory's next process once the owner has exited, resumes it. Two OpenCode processes therefore never ping the same session. A record that has expired is removed.
+
+When a session's latest turn was on a kept-warm model, its record also says what keeps the model warm (a `keepWarm` entry or the Savant default) and on which wire. At startup the owner checks such a record against the current config (`resumeUnderConfig` in `src/services/classify.ts`):
+
+- On an OpenAI wire it resumes only with `openaiCompatible` on.
+- A `cacheProfiles` entry that matches its model decides first: it resumes on a `keepWarm` entry and is removed on any other.
+- With no matching entry it resumes on the Savant default if that kept it warm, or if it is on Chat Completions and its model ID is a Savant name. Any other record is removed.
+- An `estimated` TTL moves to the current lifetime, and the record is removed if it has expired on that one. A `detected` TTL stays.
+
+A record this changes is stored again, so the next restart starts from the current lifetime. The record holds the OpenCode model ID, not the name sent upstream. A Savant session under another name that an entry kept warm is therefore dropped at the reload that removes the entry, and is kept warm again from its next turn.
 
 ### Changing settings
 
@@ -97,7 +106,7 @@ The TUI subscribes to `keepalive.updated` events and also fetches snapshots with
 
 ### Counting savings
 
-The engine tells the savings ledger about each ping and each idle stretch a ping rescued (`src/services/savings-ledger.ts`). The ledger prices them from OpenCode's model catalog (`src/services/model-prices.ts`) and stores totals per session. With `modelsDevPrices` on, a model the catalog has no price for is looked up in a copy of the models.dev list, fetched at most once a day (`src/services/models-dev.ts`). This is the only network request the plugin makes itself.
+The engine tells the savings ledger about each ping and each idle stretch a ping rescued (`src/services/savings-ledger.ts`). A stretch counts as rescued only when the session returns on the model that was pinged (same provider ID and model ID). The ledger prices them from OpenCode's model catalog (`src/services/model-prices.ts`) and stores totals per session. With `modelsDevPrices` on, a model the catalog has no price for is looked up in a copy of the models.dev list, fetched at most once a day (`src/services/models-dev.ts`). This is the only network request the plugin makes itself.
 
 ### Starting and stopping
 
@@ -167,14 +176,14 @@ With `websocket` off and `openaiCompatible` on, the plugin's `ctx.provider.trans
 
 ### Plugin storage
 
-| Key                     | Value                                                                    |
-| ----------------------- | ------------------------------------------------------------------------ |
-| `global`                | The stored global settings, `websocket` included                         |
-| `session/<sessionID>`   | A session's setting overrides                                            |
-| `learned-models`        | A map from `<providerID>/<modelID>` to the profile a response revealed   |
-| `keepalive/<sessionID>` | An armed session's schedule: TTL, its source, last request, pings, owner |
-| `ledger/<sessionID>`    | A session's savings totals                                               |
-| `models-dev`            | The cached price list, when `modelsDevPrices` is on                      |
+| Key                     | Value                                                                                               |
+| ----------------------- | --------------------------------------------------------------------------------------------------- |
+| `global`                | The stored global settings, `websocket` included                                                    |
+| `session/<sessionID>`   | A session's setting overrides                                                                       |
+| `learned-models`        | A map from `<providerID>/<modelID>` to the profile a response revealed                              |
+| `keepalive/<sessionID>` | An armed session's schedule: TTL, its source, what keeps its model warm, last request, pings, owner |
+| `ledger/<sessionID>`    | A session's savings totals                                                                          |
+| `models-dev`            | The cached price list, when `modelsDevPrices` is on                                                 |
 
 `mode` is a legacy key that is still read. Every value is validated when it is read, and a malformed one is ignored or removed. No prompt or response content is stored.
 

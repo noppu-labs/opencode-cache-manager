@@ -249,14 +249,15 @@ For a kept-warm model:
 - The other keepalive rules apply as above, including the 50,000-token minimum.
 - If a response reports a TTL, the session uses that one and is treated like any other with a detected TTL.
 
-A `keepWarm` entry works on all three HTTP wires. On WebSocket turns a model with an entry is only observed, so it isn't pinged and a GPT-5.6+ model loses its breakpoints there; set `"transport": "http"` on the provider to keep the model warm. Use an entry only for models that cache on their own: it wins over the built-in Claude and GPT-5.6+ name checks, so such a model is no longer rewritten. Requests to the `anthropic` and `omniroute-anthropic` providers on `/messages` stay Claude whatever the entry says.
+A `keepWarm` entry works on all three HTTP wires. On WebSocket turns a model with an entry is only observed, so it isn't pinged and a GPT-5.6+ model loses its breakpoints there; set `"transport": "http"` on the provider to keep the model warm. Use an entry only for models that cache on their own: it wins over the built-in Claude and GPT-5.6+ name checks, so such a model is no longer rewritten. On `/messages`, the providers that are [always treated as Claude](#proxies-and-other-provider-ids) stay Claude whatever the entry says.
 
 A wrong entry costs money. If the provider doesn't cache the prompt, the first ping of every idle stretch is billed at the full input price, and then the pings stop until your next turn. With a 100,000-token context at $3 per million tokens, that is about $0.30 each time.
 
-Two limits after a plugin reload or an OpenCode restart:
+After a plugin reload or an OpenCode restart, a kept-warm session resumes under the current options:
 
-- A stored session on an estimated lifetime resumes only if `openaiCompatible` is on and its model is still kept warm: a `cacheProfiles` pattern with `keepWarm` matches it, or no pattern matches it and its OpenCode model ID is a `subq-savant-…` name. Savant configured under another name is not resumed until its next turn.
-- With `openaiCompatible` off, no session on an estimated lifetime resumes, including one on `/messages`.
+- It resumes only if its model is still kept warm, by a `keepWarm` entry or by the Savant default. Otherwise its schedule is dropped.
+- An estimated lifetime follows the current `keepWarm` value, so the next ping can move. A TTL that a response reported stays.
+- With `openaiCompatible` off, only sessions on `/messages` resume.
 
 ## Settings
 
@@ -313,7 +314,14 @@ The value is one of three profiles, or a `keepWarm` object:
 - `"implicit"`: observed only (sidebar `cached` row), never rewritten or pinged. `"gpt": "implicit"` keeps every model with `gpt` in its name out of management.
 - `{ "keepWarm": "30m" }` (or `"5m"`, `"1h"`, `"12h"`): never rewritten, pinged on that estimated lifetime. See [Keeping automatically cached models warm](#keeping-automatically-cached-models-warm).
 
-Entries that are empty, aren't valid regexes, name another profile or give another `keepWarm` value are ignored. Patterns win over the built-in name check and over what the plugin has learned from responses. They apply on all three wires, WebSocket turns included, with three limits: `"openai"` has no effect on the Messages wire, `"anthropic"` has none on the Responses wire, and `keepWarm` doesn't keep a WebSocket turn warm. `cacheProfiles` and `openaiCompatible` aren't in the picker and have no typed command; they're read at startup.
+Entries that are empty, aren't valid regexes, name another profile or give another `keepWarm` value are ignored. Patterns win over the built-in name check and over what the plugin has learned from responses. They apply on all three wires, WebSocket turns included, with these limits:
+
+- On the Messages wire, the providers that are [always treated as Claude](#proxies-and-other-provider-ids) ignore them, and `"openai"` leaves a model only observed.
+- On the Responses wire, `"anthropic"` leaves a model only observed.
+- On WebSocket turns, `keepWarm` leaves a model only observed.
+- With `openaiCompatible` off, they apply only on the Messages wire.
+
+`cacheProfiles` and `openaiCompatible` aren't in the picker and have no typed command; they're read at startup.
 
 The effective value of each setting is the first one set, in this order:
 
@@ -397,18 +405,19 @@ The section is hidden for subagent sessions and for sessions with no cache activ
 
 Below `pings`, the sidebar shows what keepalive has saved in this session. The first ping creates the rows; before that they are absent. They are also absent for observed-only models, which are never pinged.
 
-A rewrite counts as saved when all three hold:
+A rewrite counts as saved when all four hold:
 
 - at least one ping in the idle stretch was a hit;
-- your next prompt (or a compaction) came more than 30 seconds after the cache would have expired without pings. On an estimated lifetime the cache may well outlive it, so the return must come later than three times the lifetime (90 minutes for Savant), plus those 30 seconds, and a return on another model isn't counted;
-- that request read at least 90% of the context from cache.
+- your next prompt (or a compaction) came more than 30 seconds after the cache would have expired without pings. On an estimated lifetime the cache may well outlive it, so the return must come later than three times the lifetime (90 minutes for Savant), plus those 30 seconds;
+- that request went to the model that was pinged;
+- it read at least 90% of the context from cache.
 
-Anything else is ping cost only: a session you never came back to, a return before the cache would have expired, a return after it expired anyway, a return on a different model, which usually doesn't read the old cache. The count errs low on purpose; when a case is unclear, it counts less. The avoided amount is what writing the cached tokens at the stretch's TTL would have cost, minus what reading them cost. On `hybrid`, only the message tail would have expired, so only the tokens past the long-lived prefix count. A stretch that crosses a restart still counts if its ping was armed at the time; otherwise its return isn't counted. Pings already paid stay paid, and after a restart a session's totals reappear after its next request.
+Anything else is ping cost only: a session you never came back to, a return before the cache would have expired, a return after it expired anyway, a return on a different model, whose cache the pings didn't keep warm. The count errs low on purpose; when a case is unclear, it counts less. The avoided amount is what writing the cached tokens at the stretch's TTL would have cost, minus what reading them cost. On `hybrid`, only the message tail would have expired, so only the tokens past the long-lived prefix count. A stretch that crosses a restart still counts if its ping was armed at the time; otherwise its return isn't counted. Pings already paid stay paid, and after a restart a session's totals reappear after its next request.
 
 - `saved` is the session total. In dollars it is net: avoided cost minus the cost of every ping, wasted ones included. Without a price it is `2 rewrites · 282k`, the rewrites and the tokens they avoided. `saved nothing yet` shows once you've paid for a ping and nothing has been saved.
 - `return` is avoided cost divided by ping cost, such as `9× ping cost`. It appears after the first save. The label may change.
 
-Dollars need a price for every model the session used. OpenCode's catalog prices the models of known providers. For a model under a custom provider, add `cost` to the model in `opencode.jsonc` (`input`, `output`, `cache.read`, `cache.write`, in dollars per million tokens; `cache.write` prices 5m and 30m writes, while 1h and 12h writes are priced from `input` at 2x and 2.5x; on an estimated lifetime, writes have no surcharge: `cache.write` when above 0, else `input`); [the OpenAI-compatible example](docs/examples/opencode.openai-compatible.jsonc) shows where. Or set `modelsDevPrices` to `true` to look up models the catalog has no price for in models.dev. That is the only network call the plugin makes, once a day at most (within one run of OpenCode, a failed fetch is retried after 15 minutes at the earliest; that wait isn't kept across restarts), and a price from there is the list price at the model's base tier, with no long-context tier, which may differ from what a subscription-backed route charges you. A failed lookup, or a model with no clear match, leaves the model unpriced. If OpenCode's model catalog can't be loaded, events are unpriced and models.dev is not consulted.
+Dollars need a price for every model the session used. OpenCode's catalog prices the models of known providers. For a model under a custom provider, add `cost` to the model in `opencode.jsonc` (`input`, `output`, `cache.read`, `cache.write`, in dollars per million tokens; `cache.write` prices 5m and 30m writes, while 1h and 12h writes are priced from `input` at 2x and 2.5x; on an estimated lifetime, writes are priced at `cache.write` when above 0, else `input`); [the OpenAI-compatible example](docs/examples/opencode.openai-compatible.jsonc) shows where. Or set `modelsDevPrices` to `true` to look up models the catalog has no price for in models.dev. That is the only network call the plugin makes, once a day at most (within one run of OpenCode, a failed fetch is retried after 15 minutes at the earliest; that wait isn't kept across restarts), and a price from there is the list price at the model's base tier, with no long-context tier, which may differ from what a subscription-backed route charges you. A failed lookup, or a model with no clear match, leaves the model unpriced. If OpenCode's model catalog can't be loaded, events are unpriced and models.dev is not consulted.
 
 If any event in a session has no price, the whole session shows the unit-free form, since a partial dollar figure would mislead. Each event is priced with the model that served it, so a session that switches models still adds up. Dollar amounts round to the cent, with `<$0.01` for a non-zero amount below a cent and a minus sign (`-$0.02`) for a negative net.
 

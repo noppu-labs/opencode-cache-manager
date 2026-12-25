@@ -19,7 +19,6 @@ const patternKey = fc.oneof(
 
 const lifetime = fc.constantFrom('5m', '30m', '1h', '12h');
 
-/** Valid and invalid object entries, profile names and junk. */
 const entry = fc.oneof(
   profile,
   fc.record({ keepWarm: fc.oneof(lifetime, fc.string(), fc.anything()) }, { requiredKeys: [] }),

@@ -84,10 +84,7 @@ function classifyRequest(
     : { ...match, wire };
 }
 
-/**
- * The model-based precedence: user patterns, built-in Claude regex, built-in OpenAI regex (the OpenAI wires),
- * built-in Savant regex (`openai-chat`), learned, implicit.
- */
+/** The part of `classifyRequest`'s precedence that depends on the model, from the user patterns down. */
 function modelProfile(
   ref: ModelRef,
   deps: ClassifyDeps,
@@ -123,9 +120,10 @@ function learnedProfile(
 /**
  * `classifyRequest` plus `body.model` as a second look: OpenCode's model ID is its own key, while the
  * body carries the upstream ID. The body is read from a clone, and only when the first pass is
- * `implicit` with no keep-warm lifetime, on the Messages wire, or on an OpenAI wire with `openaiWires`,
- * and no user pattern matched, so a pattern, an Anthropic provider ID, a Claude, GPT or Savant ID or a
- * learned `anthropic` never costs a parse.
+ * `implicit` with no keep-warm lifetime, no user pattern matched, and the wire is the Messages one or,
+ * with `openaiWires`, an OpenAI one.
+ * A learned `anthropic` therefore wins over a Savant or GPT name in the body until a response names the
+ * new model. Looking first would cost a parse of every request of a learned Claude alias.
  */
 async function classifyRequestWithBody(
   request: Request,

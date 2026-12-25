@@ -2,7 +2,7 @@ import type { Ttl } from './cache.ts';
 
 /**
  * What a cache write is priced as: the granted TTL, or `estimated` for a model that caches
- * automatically, whose lifetime is a guess and whose writes carry no surcharge.
+ * automatically, whose lifetime is a guess.
  */
 type WriteBasis = Ttl | 'estimated';
 

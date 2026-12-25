@@ -55,10 +55,10 @@ src/
 │   ├── subq.ts                # SubQ Savant: model-name regex and assumed cache lifetime
 │   └── units.ts               # time units, THOUSAND, MILLION, PERCENT
 ├── models/
-│   ├── cache.ts               # CacheTtlMode, Ttl, CacheUsage, Wire, CacheProfileId, ModelRef, ResponseIdentity, ObservedResponse, ResponseParsers, ProfileMatch, ProfilePattern
+│   ├── cache.ts               # CacheTtlMode, Ttl, CacheUsage, Wire, CacheProfileId, ModelRef, ResponseIdentity, ObservedResponse, ResponseParsers, KeepWarmReason, KeepWarm, ProfileMatch, ProfilePattern
 │   ├── profile.ts             # CacheProfile interface and RewriteContext
 │   ├── savings.ts             # WriteBasis, ModelPrice, LedgerTotals, SavingsReadout
-│   ├── keepalive.ts           # KeepaliveSnapshot, KeepaliveRecord, CacheReadout, SkipReason, PingSkip, RequestKind
+│   ├── keepalive.ts           # KeepaliveSnapshot, KeepaliveRecord, KeptWarm, CacheReadout, SkipReason, PingSkip, TtlSource, RequestKind
 │   ├── socket.ts              # WsHandshakeEvent, WsSendEvent, WsReceiveEvent: the socket hook events' fields the plugin uses
 │   └── storage.ts             # KV and ScannableKV plugin storage interfaces
 ├── controllers/
@@ -78,7 +78,7 @@ src/
 │   ├── models-dev.ts          # ModelsDevPrices: opt-in models.dev prices, cached daily in plugin storage
 │   ├── fetch-json.ts          # fetchJson: GET with a timeout, parsed as JSON (the models.dev fetch)
 │   ├── ledger-store.ts        # storage-backed per-session ledger totals
-│   ├── keepalive-store.ts     # storage-backed records of armed sessions, so a schedule outlives a plugin reload; each owned by the process and directory that wrote it
+│   ├── keepalive-store.ts     # storage-backed records of armed sessions, so a schedule outlives a plugin reload; each owned by the process and directory that wrote it; one adjusted at startup is stored again
 │   ├── savings-ledger.ts      # SavingsLedger: records ping costs and rescued stretches per session
 │   ├── ping-tracker.ts        # which generate calls are pings, their response promises, and the record of pings answered locally
 │   ├── ping-answer.ts         # local answer to a skipped ping: per-wire SSE stream, marker header, ping-prompt check
@@ -89,11 +89,11 @@ src/
 │   ├── openai-breakpoints.ts  # stripBreakpoints: prompt_cache_breakpoint removal on both OpenAI wires
 │   ├── openai-responses-cache.ts # openai-responses input walking: breakpoint targets on messages and tool output
 │   ├── profiles/              # one CacheProfile per provider: anthropic.ts, openai.ts, implicit.ts; index.ts maps profile ID -> profile
-│   ├── classify.ts            # wire + cache profile (anthropic/openai/implicit) classification on all three wires (Messages-wire requests from non-Anthropic provider IDs are classified by model), Anthropic endpoint detection, request routing (routeRequest, shouldInject), socket turn classification (classifySocketTurn)
+│   ├── classify.ts            # wire + cache profile (anthropic/openai/implicit) classification on all three wires (Messages-wire requests from non-Anthropic provider IDs are classified by model), Anthropic endpoint detection, request routing (routeRequest, shouldInject), socket turn classification (classifySocketTurn), stored kept-warm sessions checked against the current config (resumeUnderConfig)
 │   ├── model-patterns.ts      # matchProfilePatterns: first pattern matching <providerID>/<id> gives the profile
 │   ├── profile-store.ts       # profiles learned from responses, kept in memory and plugin storage
 │   ├── ping-alignment.ts      # aligning a ping's messages (or Responses input) with the last primary request; holes keep the ping's own item
-│   ├── request-info.ts        # buildRequestInfo: what the engine is told of a sent turn (requested TTL, split), shared by HTTP and socket
+│   ├── request-info.ts        # buildRequestInfo: what the engine is told of a sent turn (requested TTL, split, what keeps the model warm), shared by HTTP and socket
 │   ├── response-report.ts     # reportResponse: traces a parsed response and tells the engine, shared by HTTP and socket
 │   ├── socket-frame.ts        # rewriteSocketFrame (breakpoints on a response.create frame; none on hybrid continuations) and isBreakpointRejection
 │   ├── socket-turns.ts        # SocketTurns: per-session socket state (handshake mode, turn in flight, alignment record) and the back-off flag

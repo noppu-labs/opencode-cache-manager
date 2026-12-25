@@ -68,7 +68,7 @@ What remains: the background copy is read into memory in full, as the host's own
 
 Impact: low to medium. Likelihood: low; it needs code already running as the user.
 
-Stored settings pass the same validation as typed ones. A keepalive record is checked field by field and dropped when malformed or expired, and a resumed schedule is still subject to every keepalive rule. A learned profile must be one of the three known IDs, and a learned `openai` is never enough on its own to send OpenAI-only fields. Ledger totals must be finite, non-negative numbers.
+Stored settings pass the same validation as typed ones. A keepalive record is checked field by field and dropped when malformed or expired, and a resumed schedule is still subject to every keepalive rule. The record of a kept-warm session is also checked against `cacheProfiles` and `openaiCompatible`, but when no entry matches its model, a record that says the model is Savant is believed. A learned profile must be one of the three known IDs, and a learned `openai` is never enough on its own to send OpenAI-only fields. Ledger totals must be finite, non-negative numbers.
 
 What remains: a writer can change the TTL mode, switch keepalive on or off and set its limits within the allowed ranges; turn `websocket` off, which moves providers with a model the `openai` profile manages to HTTP at the next plugin load; forge a keepalive record so a session's pings resume on a schedule of the writer's choosing; mark a model on a non-Anthropic provider as Claude, so its next request carries Claude's cache fields; and change the savings figures the sidebar shows.
 

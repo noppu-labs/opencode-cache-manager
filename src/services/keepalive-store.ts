@@ -117,7 +117,7 @@ class KeepaliveStore {
   /**
    * This directory's records whose cache may still be alive, each as `resume` returns it; an adjusted one is stored
    * again. Drops malformed and expired ones, and its own for which `resume` gives null or an expired one. Leaves out a
-   * session this store has already saved or removed, whose live state is newer. Never rejects.
+   * session this store has already written or removed, whose live state is newer. Never rejects.
    */
   public async restorable(
     now: number,
