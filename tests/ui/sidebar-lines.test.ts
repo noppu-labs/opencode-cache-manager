@@ -423,3 +423,86 @@ describe('claudeAgentLines', () => {
     ]);
   });
 });
+
+describe('sidebarLines: estimated lifetimes', () => {
+  const estimated = { ttl: '30m', ttlSource: 'estimated' } as const;
+  const PINGS: SidebarLine = { text: 'pings', tone: 'base', right: '0/5' };
+  const ESTIMATED_TTL: SidebarLine = { text: 'ttl', tone: 'base', right: '30m (estimated)' };
+  const MAYBE_EXPIRED: SidebarLine = {
+    text: 'status',
+    tone: 'base',
+    bullet: 'warning',
+    right: 'may have expired',
+  };
+
+  test('marks the expiry of a warm cache as approximate', () => {
+    expect(lines(snap(estimated))).toEqual([
+      TITLE,
+      WARM[0],
+      { text: 'expires', tone: 'base', right: '~HH:MM (4m)' },
+      ESTIMATED_TTL,
+      PINGS,
+    ]);
+  });
+
+  test('past the estimate only says the cache may have expired', () => {
+    const savings: SavingsReadout = {
+      priced: true,
+      pings: 2,
+      rescues: 2,
+      avoidedTokens: 282_000,
+      netUsd: 0.42,
+      returnRatio: 9,
+      stretchUsd: 0.05,
+    };
+    expect(
+      lines(
+        snap({
+          ...estimated,
+          expiresAt: NOW - 5 * MIN,
+          skipReason: 'missed',
+          nextPingAt: NOW + 1,
+          lastCache: { read: 14_000, total: 16_000 },
+          savings,
+        })
+      )
+    ).toEqual([
+      TITLE,
+      MAYBE_EXPIRED,
+      { text: 'cached', tone: 'base', right: '87% · 14k / 16k' },
+      ESTIMATED_TTL,
+      { text: 'saved', tone: 'base', right: '$0.42 · 2 rewrites' },
+      { text: 'return', tone: 'base', right: '9× ping cost' },
+    ]);
+  });
+
+  test('may have expired from the estimated instant on, with no cached row when unknown', () => {
+    expect(lines(snap({ ...estimated, expiresAt: NOW }))).toEqual([
+      TITLE,
+      MAYBE_EXPIRED,
+      ESTIMATED_TTL,
+    ]);
+  });
+
+  test('a requested lifetime keeps the exact expiry and the expired rows', () => {
+    const requested = { ttl: '1h', ttlSource: 'requested' } as const;
+    const ttl: SidebarLine = { text: 'ttl', tone: 'base', right: '1h (requested)' };
+    expect(lines(snap(requested))).toEqual([TITLE, ...WARM, ttl, PINGS]);
+    expect(lines(snap({ ...requested, expiresAt: NOW - MIN }))).toEqual([
+      TITLE,
+      { text: 'status', tone: 'base', bullet: 'error', right: 'expired' },
+      { text: 'expired', tone: 'base', right: '1m ago' },
+      ttl,
+    ]);
+  });
+
+  test.each([NOW + 4 * MIN, NOW - MIN])(
+    'an unmanaged model keeps the implicit rows over a leftover estimate (expiry %i)',
+    (expiresAt) => {
+      expect(lines(snap({ ...estimated, expiresAt, skipReason: 'implicit' }))).toEqual([
+        TITLE,
+        { text: 'keepalive', tone: 'base', right: 'n/a · implicit cache' },
+      ]);
+    }
+  );
+});

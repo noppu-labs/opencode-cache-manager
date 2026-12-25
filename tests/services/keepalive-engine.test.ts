@@ -9,7 +9,12 @@ import {
 } from '../../src/constants/keepalive.ts';
 import { SAVINGS_EXPIRY_MARGIN_MS } from '../../src/constants/savings.ts';
 import type { CacheUsage, ModelRef, Ttl } from '../../src/models/cache.ts';
-import type { KeepaliveSnapshot, PingSkip, RequestKind } from '../../src/models/keepalive.ts';
+import type {
+  KeepaliveSnapshot,
+  KeptWarm,
+  PingSkip,
+  RequestKind,
+} from '../../src/models/keepalive.ts';
 import type { SavingsReadout } from '../../src/models/savings.ts';
 import { type EngineDeps, KeepaliveEngine } from '../../src/services/keepalive-engine.ts';
 import { LedgerStore } from '../../src/services/ledger-store.ts';
@@ -366,7 +371,13 @@ function harness(
       sessionID: string,
       usage: CacheUsage | undefined,
       ttl: Ttl | null = requested,
-      extra: { kind?: RequestKind; stopReason?: string; split?: boolean; model?: ModelRef } = {}
+      extra: {
+        kind?: RequestKind;
+        stopReason?: string;
+        split?: boolean;
+        keptWarm?: KeptWarm;
+        model?: ModelRef;
+      } = {}
     ) {
       const model = extra.model ?? MODEL;
       engine.requestSent(sessionID, {
@@ -374,6 +385,7 @@ function harness(
         isPing: false,
         kind: extra.kind,
         split: extra.split,
+        keptWarm: extra.keptWarm,
         model,
       });
       await flush();
@@ -2158,6 +2170,14 @@ describe('keepalive engine: savings', () => {
       ]);
     });
 
+    test('a warm return to another Claude model is no rescue', async () => {
+      const other: ModelRef = { ...MODEL, id: 'claude-opus-5-5' };
+      const h = await pingedStretch();
+      await h.advance(3 * MIN);
+      await h.request('s1', pureRead, '5m', { model: other });
+      expect(rescues(h)).toEqual([]);
+    });
+
     test('a stretch whose only ping missed is no rescue', async () => {
       const h = harness({ requestedTtl: '5m' });
       await h.request('s1', write5m);
@@ -2510,6 +2530,352 @@ describe('keepalive engine: savings', () => {
       h.engine.refresh('nope');
       expect(h.changes).toEqual([]);
       expect(h.ledger.readoutCalls).toEqual([]);
+    });
+  });
+});
+
+describe('keepalive engine: estimated lifetimes', () => {
+  type H = ReturnType<typeof harness>;
+  const SAVANT: ModelRef = { providerID: 'omniroute', id: 'subq-savant-1.5' };
+  const KEPT_WARM: KeptWarm = { by: 'savant', wire: 'openai-chat' };
+  const GPT: ModelRef = { providerID: 'omniroute', id: 'gpt-5.6' };
+  const IMPLICIT: ModelRef = { providerID: 'omniroute', id: 'kimi-k3' };
+  /** A first turn: the provider caches it but reports neither reads nor writes. */
+  const uncached: CacheUsage = {
+    inputTokens: 80_000,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    outputTokens: 0,
+    write5mTokens: undefined,
+    write30mTokens: undefined,
+    write12hTokens: undefined,
+    write1hTokens: undefined,
+  };
+  const warm: CacheUsage = { ...uncached, inputTokens: 100, cacheReadTokens: 80_000 };
+  const reported5m: CacheUsage = {
+    ...uncached,
+    inputTokens: 100,
+    cacheWriteTokens: 79_900,
+    write5mTokens: 79_900,
+  };
+  const priced = { ref: SAVANT, reportedModel: undefined };
+  const callsOf = (h: H, name: string) => h.ledger.calls.filter(([call]) => call === name);
+  const savant = async (h: H, usage: CacheUsage | undefined): Promise<void> =>
+    h.request('s1', usage, '30m', { keptWarm: KEPT_WARM, model: SAVANT });
+  const send = (h: H, requestedTtl: Ttl | null, model: ModelRef): void => {
+    h.engine.requestSent('s1', { isPing: false, kind: 'primary', model, requestedTtl });
+  };
+
+  test('a first turn without cache activity counts as cached and is pinged at 25m', async () => {
+    const h = harness({ requestedTtl: '30m' });
+    await h.advance(MIN);
+    await savant(h, uncached);
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '30m',
+      ttlSource: 'estimated',
+      expiresAt: MIN + TTL_MS['30m'],
+      nextPingAt: MIN + 1_500_000,
+      skipReason: null,
+    });
+    await h.advance(1_500_000);
+    expect(h.pings).toEqual([{ sessionID: 's1', at: MIN + 1_500_000 }]);
+    expect(h.engine.snapshot('s1')).toMatchObject({ lastPing: 'hit', ttlSource: 'estimated' });
+  });
+
+  test.each([
+    ['detected 1h', write1h, '1h' as const],
+    ['requested 5m', writeNoBreakdown, '5m' as const],
+  ])('the first turn after a Claude session on a %s is estimated', async (_name, usage, ttl) => {
+    const h = harness({ requestedTtl: '30m' });
+    await h.request('s1', usage, ttl);
+    await h.advance(MIN);
+    h.engine.requestSent('s1', {
+      keptWarm: KEPT_WARM,
+      isPing: false,
+      kind: 'primary',
+      model: SAVANT,
+      requestedTtl: '30m',
+    });
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'estimated' });
+    await savant(h, uncached);
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '30m',
+      ttlSource: 'estimated',
+      nextPingAt: MIN + 1_500_000,
+      skipReason: null,
+    });
+  });
+
+  test('a first ping that reads nothing stops the pings until the next turn', async () => {
+    const h = harness({ requestedTtl: '30m' });
+    await savant(h, uncached);
+    expect(h.engine.snapshot('s1').ttlSource).toBe('estimated');
+    h.queue.push({ kind: 'respond', usage: uncached });
+    await h.advance(25 * MIN);
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      lastPing: 'miss',
+      nextPingAt: null,
+      skipReason: 'missed',
+      ttlSource: 'estimated',
+    });
+    await h.advance(5 * 60 * MIN);
+    expect(h.pings).toHaveLength(1);
+
+    await savant(h, uncached);
+    await h.advance(25 * MIN);
+    expect(h.pings).toHaveLength(2);
+    expect(h.engine.snapshot('s1')).toMatchObject({ lastPing: 'hit', skipReason: null });
+  });
+
+  test('switching between two estimated models takes the new lifetime', async () => {
+    const h = harness();
+    await savant(h, uncached);
+    h.engine.requestSent('s1', {
+      keptWarm: KEPT_WARM,
+      isPing: false,
+      kind: 'primary',
+      model: IMPLICIT,
+      requestedTtl: '5m',
+    });
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '5m', ttlSource: 'estimated' });
+  });
+
+  test('a title call between a turn and its response leaves the turn estimated', async () => {
+    const h = harness();
+    const turn = { isPing: false, kind: 'primary', model: SAVANT } as const;
+    h.engine.requestSent('s1', { ...turn, keptWarm: KEPT_WARM, requestedTtl: '30m' });
+    h.engine.requestSent('s1', {
+      isPing: false,
+      kind: 'title',
+      model: MODEL,
+      requestedTtl: '5m',
+    });
+    await h.engine.responseObserved('s1', { ...turn, ok: true, usage: uncached });
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'estimated' });
+  });
+
+  test.each([
+    ['a first turn', false],
+    ['the first turn after Claude', true],
+  ])('%s answered ok without usage arms no ping', async (_name, afterClaude) => {
+    const h = harness({ requestedTtl: '30m' });
+    if (afterClaude) await h.request('s1', write1h, '1h');
+    const turn = { isPing: false, kind: 'primary', model: SAVANT } as const;
+    h.engine.requestSent('s1', { ...turn, keptWarm: KEPT_WARM, requestedTtl: '30m' });
+    await h.engine.responseObserved('s1', { ...turn, ok: true, usage: undefined });
+    await h.flush();
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      nextPingAt: null,
+      skipReason: 'no-cache-seen',
+    });
+    await h.advance(60 * MIN);
+    expect(h.pings).toHaveLength(0);
+  });
+
+  test('a TTL the response reports wins, and the estimate rules stop applying', async () => {
+    const h = harness({ requestedTtl: '30m' });
+    await savant(h, uncached);
+    await savant(h, reported5m);
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ttl: '5m',
+      ttlSource: 'detected',
+      nextPingAt: 4 * MIN,
+    });
+    // A later turn that reports no write keeps the detected TTL.
+    await savant(h, warm);
+    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '5m', ttlSource: 'detected' });
+    await h.advance(4 * MIN);
+    expect(callsOf(h, 'pingCharged')).toEqual([['pingCharged', 's1', priced, hit, '5m', true]]);
+    await h.advance(2 * MIN);
+    await savant(h, warm);
+    expect(callsOf(h, 'stretchRescued')).toEqual([
+      ['stretchRescued', 's1', priced, 80_000, '5m', 80_100],
+    ]);
+  });
+
+  describe('a detected 30m under one model key', () => {
+    const ALIAS: ModelRef = { providerID: 'omniroute', id: 'auto' };
+    const reported30m: CacheUsage = {
+      ...uncached,
+      inputTokens: 100,
+      cacheWriteTokens: 79_900,
+      write30mTokens: 79_900,
+    };
+    const turn = async (h: H, keptWarm?: KeptWarm): Promise<void> => {
+      await h.request('s1', reported30m, '30m', { keptWarm, model: ALIAS });
+      expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'detected' });
+    };
+    const sendAlias = (h: H, keptWarm?: KeptWarm): void => {
+      h.engine.requestSent('s1', { isPing: false, keptWarm, model: ALIAS, requestedTtl: '30m' });
+    };
+
+    test('of a GPT turn gives way to the estimate of a kept-warm one', async () => {
+      const h = harness();
+      await turn(h);
+      sendAlias(h, KEPT_WARM);
+      expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'estimated' });
+    });
+
+    test('of a kept-warm turn gives way to the one a GPT turn requests', async () => {
+      const h = harness();
+      await turn(h, KEPT_WARM);
+      sendAlias(h);
+      expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'requested' });
+    });
+
+    test.each([
+      ['kept-warm', KEPT_WARM],
+      ['GPT', undefined],
+    ])('stays on a second %s turn', async (_name, keptWarm) => {
+      const h = harness();
+      await turn(h, keptWarm);
+      sendAlias(h, keptWarm);
+      expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'detected' });
+    });
+  });
+
+  describe('switching away', () => {
+    test.each([
+      ['Claude', '5m' as const, MODEL],
+      ['GPT on the same lifetime', '30m' as const, GPT],
+    ])('to %s drops the estimate when the request is sent', async (_name, ttl, model) => {
+      const h = harness();
+      await savant(h, uncached);
+      send(h, ttl, model);
+      expect(h.engine.snapshot('s1')).toMatchObject({ ttl, ttlSource: 'requested' });
+    });
+
+    test('through an unmanaged model drops the estimate on the next managed turn', async () => {
+      const h = harness();
+      await savant(h, uncached);
+      await h.request('s1', warm, null, { model: IMPLICIT });
+      expect(h.engine.snapshot('s1')).toMatchObject({ nextPingAt: null, skipReason: 'implicit' });
+      send(h, '30m', GPT);
+      expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'requested' });
+    });
+
+    test('to a model that reports no cache activity arms no ping', async () => {
+      const h = harness();
+      await savant(h, uncached);
+      await h.request('s1', uncached, '30m', { model: GPT });
+      expect(h.engine.snapshot('s1')).toMatchObject({
+        nextPingAt: null,
+        skipReason: 'no-cache-seen',
+      });
+    });
+  });
+
+  describe('savings', () => {
+    test('a ping is charged on the estimated basis', async () => {
+      const h = harness({ requestedTtl: '30m' });
+      await savant(h, uncached);
+      await h.advance(25 * MIN);
+      expect(callsOf(h, 'pingCharged')).toEqual([
+        ['pingCharged', 's1', priced, hit, 'estimated', true],
+      ]);
+    });
+
+    test('a ping answered after a switch keeps the basis it was sent on', async () => {
+      const h = harness({ requestedTtl: '30m' });
+      await savant(h, uncached);
+      h.queue.push({ kind: 'hold' });
+      await h.advance(25 * MIN);
+      send(h, '30m', GPT);
+      h.held.shift()?.();
+      await h.flush();
+      expect(callsOf(h, 'pingCharged').map((call) => call[4])).toEqual(['estimated']);
+    });
+
+    test.each([
+      ['89m', 89 * MIN, false],
+      ['the margin past 90m', 90 * MIN + SAVINGS_EXPIRY_MARGIN_MS, false],
+      ['91m', 91 * MIN, true],
+    ])('a warm return at %s', async (_name, at, rescued) => {
+      const h = harness({ requestedTtl: '30m' });
+      await savant(h, uncached);
+      await h.advance(at);
+      expect(h.engine.snapshot('s1')).toMatchObject({ lastPing: 'hit', pingsUsed: 3 });
+      await savant(h, warm);
+      expect(callsOf(h, 'stretchRescued')).toEqual(
+        rescued ? [['stretchRescued', 's1', priced, 80_000, 'estimated', 80_100]] : []
+      );
+    });
+
+    test.each([
+      ['GPT, whose own 12h cache is still warm, is no rescue', GPT, '12h' as const, false],
+      ['Claude is no rescue', MODEL, '1h' as const, false],
+      ['Savant is a rescue', SAVANT, '30m' as const, true],
+    ])(
+      'a warm return after a GPT turn and 91m of Savant pings to %s',
+      async (_name, model, ttl, rescued) => {
+        const h = harness({ requestedTtl: '30m' });
+        await h.request('s1', write12h, '12h', { model: GPT });
+        await h.advance(MIN);
+        await savant(h, uncached);
+        await h.advance(91 * MIN);
+        expect(h.engine.snapshot('s1')).toMatchObject({ lastPing: 'hit', pingsUsed: 3 });
+        await h.request('s1', warm, ttl, {
+          keptWarm: model === SAVANT ? KEPT_WARM : undefined,
+          model,
+        });
+        expect(callsOf(h, 'stretchRescued')).toEqual(
+          rescued ? [['stretchRescued', 's1', priced, 80_000, 'estimated', 80_100]] : []
+        );
+      }
+    );
+
+    test.each([
+      ['Savant', '30m' as const, SAVANT, KEPT_WARM],
+      ['an unmanaged model', null, IMPLICIT, undefined],
+      ['GPT', '30m' as const, GPT, undefined],
+    ])(
+      'a warm return to %s after pings on Claude is no rescue',
+      async (_name, ttl, model, keptWarm) => {
+        const h = harness({ requestedTtl: '5m' });
+        await h.request('s1', uncached, ttl, { keptWarm, model });
+        await h.advance(MIN);
+        await h.request('s1', write5m, '5m', { model: MODEL });
+        await h.advance(20 * MIN);
+        expect(h.engine.snapshot('s1')).toMatchObject({ lastPing: 'hit', pingsUsed: 5 });
+        await h.request('s1', warm, ttl, { keptWarm, model });
+        expect(callsOf(h, 'stretchRescued')).toEqual([]);
+      }
+    );
+
+    test.each([
+      ['Claude is no rescue', '5m' as const, MODEL, undefined, false],
+      ['Savant is no rescue', '30m' as const, SAVANT, KEPT_WARM, false],
+      ['GPT is a rescue', '30m' as const, GPT, undefined, true],
+    ])('a warm return after pings on GPT to %s', async (_name, ttl, model, keptWarm, rescued) => {
+      const h = harness({ requestedTtl: '30m' });
+      await h.request('s1', writeNoBreakdown, '30m', { model: GPT });
+      await h.advance(31 * MIN);
+      expect(h.engine.snapshot('s1')).toMatchObject({ lastPing: 'hit', pingsUsed: 1 });
+      await h.request('s1', warm, ttl, { keptWarm, model });
+      const gpt = { ref: GPT, reportedModel: undefined };
+      expect(callsOf(h, 'stretchRescued')).toEqual(
+        rescued ? [['stretchRescued', 's1', gpt, 80_000, '30m', 80_100]] : []
+      );
+    });
+
+    test('a second turn that reads the cache is still estimated and keeps the 90-minute rule', async () => {
+      const h = harness({ requestedTtl: '30m' });
+      await savant(h, uncached);
+      await h.advance(MIN);
+      await savant(h, warm);
+      expect(h.engine.snapshot('s1')).toMatchObject({
+        ttl: '30m',
+        ttlSource: 'estimated',
+        nextPingAt: MIN + 1_500_000,
+      });
+      await h.advance(89 * MIN);
+      await savant(h, warm);
+      expect(callsOf(h, 'stretchRescued')).toEqual([]);
+      await h.advance(91 * MIN);
+      await savant(h, warm);
+      expect(callsOf(h, 'stretchRescued')).toEqual([
+        ['stretchRescued', 's1', priced, 80_000, 'estimated', 80_100],
+      ]);
     });
   });
 });

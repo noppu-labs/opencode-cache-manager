@@ -17,6 +17,14 @@ const patternKey = fc.oneof(
     .map(([body, flags]) => `/${body}/${flags}`)
 );
 
+const lifetime = fc.constantFrom('5m', '30m', '1h', '12h');
+
+const entry = fc.oneof(
+  profile,
+  fc.record({ keepWarm: fc.oneof(lifetime, fc.string(), fc.anything()) }, { requiredKeys: [] }),
+  fc.anything()
+);
+
 const ref = fc.record({ id: binary, providerID: binary });
 
 describe('parseCacheProfiles properties', () => {
@@ -25,6 +33,20 @@ describe('parseCacheProfiles properties', () => {
       fc.property(fc.anything(), (value) => {
         for (const pattern of parseCacheProfiles(value)) {
           expect(isCacheProfileId(pattern.profile)).toBe(true);
+        }
+      })
+    );
+  });
+
+  test('every parsed keepWarm is a lifetime on an implicit entry', async () => {
+    await fc.assert(
+      fc.property(fc.dictionary(patternKey, entry, { noNullPrototype: true }), (entries) => {
+        for (const pattern of parseCacheProfiles(entries)) {
+          expect(isCacheProfileId(pattern.profile)).toBe(true);
+          if (pattern.keepWarm !== undefined) {
+            expect(['5m', '30m', '1h', '12h']).toContain(pattern.keepWarm.ttl);
+            expect(pattern.profile).toBe('implicit');
+          }
         }
       })
     );

@@ -133,6 +133,39 @@ describe('renderScreen', () => {
     ]);
   });
 
+  test('the kept-warm screen shows an estimated lifetime', async () => {
+    const rows = (await screens.renderScreen('sidebar-kept-warm')).map((row) => stripAnsi(row));
+    expect(rows).toEqual([
+      'Cache',
+      '• status      warm',
+      '  cached      99% · 812k / 816k',
+      '  expires     ~14:24 (24m)',
+      '  ttl         30m (estimated)',
+      '  next ping   14:19 (19m)',
+      '  pings       2/5 ✓ hit ($0.01)',
+      '  saved       nothing yet',
+    ]);
+  });
+
+  test('the observed screen shows the cached row and why nothing is pinged', async () => {
+    const rows = (await screens.renderScreen('sidebar-observed')).map((row) => stripAnsi(row));
+    expect(rows).toEqual([
+      'Cache',
+      '  cached      92% · 14.8k / 16.1k',
+      '  keepalive   n/a · implicit cache',
+    ]);
+  });
+
+  test('the Claude Agent screen shows what the plugin can read', async () => {
+    const rows = (await screens.renderScreen('sidebar-claude-agent')).map((row) => stripAnsi(row));
+    expect(rows).toEqual([
+      'Cache',
+      '• status      managed by Claude Code',
+      '  cached      84% · 27.7k / 32.8k',
+      '  ttl         1h (detected)',
+    ]);
+  });
+
   test('the states screen captions every other state once', async () => {
     const rows = (await screens.renderScreen('sidebar-states')).map((row) => stripAnsi(row));
     const captions = rows.filter((row) => row.startsWith('# '));
@@ -167,6 +200,18 @@ describe('renderScreen', () => {
     ]) {
       expect(rows).toContain(expected);
     }
+  });
+
+  test('a kept-warm model past its estimated expiry reads as maybe expired', async () => {
+    const rows = (await screens.renderScreen('sidebar-states')).map((row) => stripAnsi(row));
+    const start = rows.indexOf('# Kept-warm model past its estimated expiry');
+    expect(rows.slice(start, rows.indexOf('', start))).toEqual([
+      '# Kept-warm model past its estimated expiry',
+      'Cache',
+      '• status      may have expired',
+      '  cached      92% · 141k / 153k',
+      '  ttl         30m (estimated)',
+    ]);
   });
 
   test('the savings rows show only when the setting is on', async () => {

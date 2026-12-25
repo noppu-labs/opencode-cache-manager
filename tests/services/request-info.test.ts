@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { anthropicProfile } from '../../src/services/profiles/anthropic.ts';
-import { implicitProfile } from '../../src/services/profiles/implicit.ts';
+import { implicitProfile, keptWarmProfile } from '../../src/services/profiles/implicit.ts';
 import { openaiProfile } from '../../src/services/profiles/openai.ts';
 import { buildRequestInfo } from '../../src/services/request-info.ts';
 
@@ -36,6 +36,18 @@ describe('buildRequestInfo', () => {
   test('an implicit profile has nothing to keep warm, so it is never split', () => {
     expect(buildRequestInfo('hybrid', implicitProfile, primary)).toMatchObject({
       requestedTtl: null,
+      split: false,
+    });
+  });
+
+  test('a kept-warm turn says why it is one and is never split', () => {
+    const keptWarm = { by: 'entry', wire: 'anthropic-messages' } as const;
+    expect(buildRequestInfo('hybrid', keptWarmProfile('30m'), { ...primary, keptWarm })).toEqual({
+      isPing: false,
+      keptWarm,
+      kind: 'primary',
+      model: ref,
+      requestedTtl: '30m',
       split: false,
     });
   });

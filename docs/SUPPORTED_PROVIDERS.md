@@ -12,9 +12,9 @@ The plugin handles three wire formats: the Anthropic Messages API (`POST …/mes
 | One-off calls (titles and other one-off generate calls) | unchanged                                              | sent with `prompt_cache_options: { mode: "explicit" }` and no breakpoints, so they write nothing to the cache | unchanged                    |
 | `x-cache-ttl` sentinel header stripped                  | yes                                                    | yes                                                                                                           | yes                          |
 | Cache usage observed (sidebar `cached` row)             | yes                                                    | yes                                                                                                           | yes                          |
-| Keepalive pings                                         | yes (5m, 1h; hybrid follows its 5m tail)               | yes (30m, 12h; hybrid follows its 30m tail)                                                                   | never                        |
+| Keepalive pings                                         | yes (5m, 1h; hybrid follows its 5m tail)               | yes (30m, 12h; hybrid follows its 30m tail)                                                                   | only when kept warm          |
 
-The Claude column applies on the Anthropic Messages and Chat Completions wires, for any provider ID once the model is classified as Claude; a Claude model on the Responses API is only observed, like an implicit one. Claude models cache only where a request marks a breakpoint. OpenCode's `openrouter` provider marks them for `anthropic/*` models, but its `openai-compatible` provider marks none, so the plugin adds the same three (the last tool, the system prompt, the last message) when the request has no `cache_control` at all. Other models, such as DeepSeek's, cache on the provider's side with no breakpoints to rewrite. The plugin only reads the usage in their responses.
+The Claude column applies on the Anthropic Messages and Chat Completions wires, for any provider ID once the model is classified as Claude; a Claude model on the Responses API is only observed, like an implicit one. Claude models cache only where a request marks a breakpoint. OpenCode's `openrouter` provider marks them for `anthropic/*` models, but its `openai-compatible` provider marks none, so the plugin adds the same three (the last tool, the system prompt, the last message) when the request has no `cache_control` at all. Other models, such as DeepSeek's, cache on the provider's side with no breakpoints to rewrite. The plugin only reads the usage in their responses, and pings the ones it [keeps warm](../README.md#keeping-automatically-cached-models-warm): SubQ Savant by default, others through `cacheProfiles`.
 
 ### What the plugin sends to GPT-5.6+
 
@@ -36,22 +36,28 @@ On the Messages wire, requests to the `anthropic` and `omniroute-anthropic` prov
 | Endpoint, model                                                                                                        | Profile                                                               | Result                                                                      |
 | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | Claude model on a proxy's `/messages` (name contains `claude`, or starts with `anthropic/`)                            | `anthropic`                                                           | The session's TTL mode and the beta header are applied, and keepalive pings |
-| DeepSeek, Kimi, MiniMax or GLM on their `/messages` endpoint, or OpenRouter `/api/v1/messages` with a non-Claude model | `implicit`                                                            | Observed only: nothing is rewritten and no pings are sent                   |
+| DeepSeek, Kimi, MiniMax or GLM on their `/messages` endpoint, or OpenRouter `/api/v1/messages` with a non-Claude model | `implicit`                                                            | Nothing is rewritten, and no pings are sent without a `keepWarm` entry      |
 | A Claude alias without "claude" in its name (`auto/fast`)                                                              | `implicit` until a response or a `cacheProfiles` entry says otherwise | Learned from the `model` the latest response reported                       |
 
-A model counts as Claude or GPT-5.6+, in this order:
+A request's profile comes from the first of these that applies:
 
-1. Your `cacheProfiles` patterns (see [Settings](../README.md#settings)): `"anthropic"`, `"openai"` or `"implicit"`. On the Messages wire (`/messages`) an `"openai"` entry has no effect: the OpenAI profile doesn't apply to that wire, so the model falls back to `implicit` (observed only).
-2. Its name: the OpenCode model ID or the `model` in the request body contains `claude`, or has an `anthropic/` prefix (as in `openrouter/anthropic/…`) for Claude; matches the GPT-5.6+ pattern above for OpenAI.
-3. What the latest response said it ran on, for Claude only: the response's `model` or `provider` field names Anthropic or Claude (on the Messages wire, the `model` the response reports). This is how an alias such as `auto/opus-5` gets picked up. The result applies from the next request and is remembered across restarts, so a Claude alias is unmanaged for its first turn only. A router alias that switches models runs one turn behind, and on the Messages wire a request it rejects (status 400 or 422) drops the learned entry; rate-limit and server errors keep it. A response naming a GPT-5.6+ model never makes an alias `openai`: a router alias can send its next turn to an older model, which answers the OpenAI cache fields with a 400. Map an alias that always lands on GPT-5.6+ yourself with `"openai"` in `cacheProfiles`, for example `"auto/coding": "openai"`.
+1. Your `cacheProfiles` patterns (see [Settings](../README.md#settings)): `"anthropic"`, `"openai"`, `"implicit"` or `{ "keepWarm": … }`. An `"openai"` entry on the Messages wire (`/messages`) and an `"anthropic"` entry on the Responses API leave the model only observed, since those profiles don't apply there.
+2. Its name: the OpenCode model ID or the `model` in the request body contains `claude`, or has an `anthropic/` prefix (as in `openrouter/anthropic/…`) for Claude; matches the GPT-5.6+ pattern above for OpenAI (on the OpenAI wires).
+3. A SubQ Savant name, on Chat Completions only: `subq-savant-…`, alone or after a `/`, in the OpenCode model ID or the request's `model`. The model is `implicit` and [kept warm](#subq-savant).
+4. What the latest response said it ran on, for Claude only: the response's `model` or `provider` field names Anthropic or Claude (on the Messages wire, the `model` the response reports). This is how an alias such as `auto/opus-5` gets picked up. The result applies from the next request and is remembered across restarts, so a Claude alias is unmanaged for its first turn only.
+   - A router alias that switches models runs one turn behind: one last seen as Claude is treated as Claude, whatever `model` its request names, until a response names the new model.
+   - If you repoint it so that its requests name `subq-savant-…` on Chat Completions, turns get Claude's cache fields until a response names the new model, and Savant's keep-warm lifetime after that. Pings after that response don't carry those fields. An alias your router resolves to Savant, with no Savant name in the request, is not kept warm: give it a `keepWarm` entry.
+   - On the Messages wire a request the alias rejects (status 400 or 422) drops the learned entry; rate-limit and server errors keep it.
+   - A response naming a GPT-5.6+ model never makes an alias `openai`: a router alias can send its next turn to an older model, which answers the OpenAI cache fields with a 400. Map an alias that always lands on GPT-5.6+ yourself with `"openai"` in `cacheProfiles`, for example `"auto/coding": "openai"`.
+5. Otherwise it is `implicit`: observed only.
 
-Anything else is treated as implicit. A `-1h` variant on an implicit model has its `x-cache-ttl` header stripped and nothing else changed.
+A `-1h` variant on an implicit model, kept warm or not, has its `x-cache-ttl` header stripped and nothing else changed.
 
 On Chat Completions, Claude requests in `1h` and `hybrid` carry the same `anthropic-beta: extended-cache-ttl-2025-04-11` header as on the Anthropic wire. OpenRouter adds it itself, but some proxies need it before they honour the 1h TTL. GPT requests never get that header. For Claude the sidebar labels the TTL `(detected)` when the proxy passes Claude's `cache_creation` breakdown through (OmniRoute does), and `(requested)` otherwise (OpenRouter sends none). For GPT it shows `(detected)` when the proxy passes the TTL breakdown through (OmniRoute and OpenRouter do), and `(requested)` otherwise.
 
 ### Native `openai` provider and the WebSocket
 
-OpenCode's built-in `openai` provider sends your prompts and compaction over a WebSocket by default (`"transport": "websocket"`). The plugin works on that default transport: each socket turn gets the session's mode and the same 12h breakpoints as on HTTP, its usage shows in the sidebar, and the session is kept warm. A `-1h` variant's `x-cache-ttl` header is removed from the handshake and its mode applied. Titles and keepalive pings go over HTTP either way, and pings are aligned with the socket turns. Nothing needs to change in the provider config.
+OpenCode's built-in `openai` provider sends your prompts and compaction over a WebSocket by default (`"transport": "websocket"`). The plugin works on that default transport: each socket turn gets the session's mode and the same 12h breakpoints as on HTTP, its usage shows in the sidebar, and the session is kept warm. On socket turns a model with a `keepWarm` entry is only observed, so it isn't pinged and a GPT-5.6+ model loses its breakpoints there; set `"transport": "http"` on the provider to keep the model warm. The Savant default covers Chat Completions only, so it doesn't apply to socket turns either. A `-1h` variant's `x-cache-ttl` header is removed from the handshake and its mode applied. Titles and keepalive pings go over HTTP either way, and pings are aligned with the socket turns. Nothing needs to change in the provider config.
 
 A socket turn after the first one usually continues the previous response (`previous_response_id`) and sends only the new items. In `hybrid` such a frame gets no breakpoint, since the 12h prefix breakpoint is already in the chain from the first frame. In `1h` its last input text gets the 12h breakpoint.
 
@@ -85,6 +91,23 @@ Example provider configs with `-1h` variants:
 - [examples/opencode.openai-compatible.jsonc](examples/opencode.openai-compatible.jsonc): a generic OpenAI-compatible proxy
 - [examples/opencode.openai.jsonc](examples/opencode.openai.jsonc): GPT-5.6+ through OpenCode's native `openai` provider (Responses)
 
+## SubQ Savant
+
+SubQ's Savant models cache prompts automatically, by prefix, keyed by `prompt_cache_key` or an `x-session-id` header, which OpenCode sends. There is no breakpoint or lifetime to set, so the plugin changes nothing in the request body. On Chat Completions it keeps Savant warm by default on an estimated 30-minute lifetime: a ping every 25 minutes, up to the session's ping limit. The [README](../README.md#keeping-automatically-cached-models-warm) has the behaviour and the opt-out. On the Responses and Messages wires, which were not tested, Savant is pinged only with a `keepWarm` entry. With `openaiCompatible` off it is not pinged on either OpenAI wire.
+
+SubQ publishes no cache lifetime. Responses report cache reads but not writes. SubQ's price list has input, cached input and output prices but no write price. The plugin takes that to mean writes cost the same as input; this is inferred, not measured. Measured on 24 December 2026 with `subq-savant-1.5`, a small sample from one account:
+
+| Untouched prompt | Still cached                                              |
+| ---------------- | --------------------------------------------------------- |
+| 16k tokens       | every check up to 60 minutes; none from 90 minutes        |
+| 800k tokens      | 1 of 2 at 45 minutes, 3 of 3 at 60 minutes, 0 of 3 at 100 |
+
+In those measurements, sent straight to SubQ, every ping hit: 26 of 26 on the 16k prompt (every 25 or 50 minutes) and 15 of 15 on the 800k prompt (every 20 minutes).
+
+On 25 December 2026, 20 new sessions with a 60k prompt got one ping each after 25 idle minutes, 10 straight to SubQ and 10 through a proxy. One ping missed in each group, so 18 of 20 hit. Two OpenCode sessions through the proxy, on a 68k prompt, had one ping each after 25 minutes: one hit and one missed.
+
+So 3 of 22 pings on prompts of 60k to 68k missed, with and without a proxy. Each miss read almost nothing from cache and cost the full input price. It did store the prompt again: the next request, seconds or minutes later, read nearly all of it from cache. The cause is not known. Untouched 16k prompts were still cached after 60 minutes, so age alone doesn't explain it, and pinging more often may not prevent it.
+
 ## Claude Agent
 
 The `claude-agent` provider runs the `claude` CLI as a subprocess, so its requests skip OpenCode's HTTP layer and the plugin's hooks never fire. The plugin can't rewrite these requests, change their TTL or ping them, and `/cache-manager` has no effect on them.
@@ -93,7 +116,7 @@ The sidebar reads the session's model and token counts from OpenCode instead. Th
 
 ## How each provider caches
 
-Providers change their caching often. This table reflects their documentation as of October 2026; check the sources below for the current rules.
+Providers change their caching often. This table reflects their documentation as of October 2026 (the SubQ row as of December 2026); check the sources below for the current rules. A model marked "Observed only" that caches automatically can be kept warm with a `keepWarm` entry.
 
 | Provider                                               | How it caches                                                                                                                                              | Cache lifetime                                                                            | Cache writes cost                                                    | This plugin                                                                                                                 |
 | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
@@ -104,6 +127,7 @@ Providers change their caching often. This table reflects their documentation as
 | Google Gemini 2.5 and later                            | Automatic. On OpenRouter, a `cache_control` breakpoint also works, and only the last one is used                                                           | Automatic: 3 to 5 minutes on average. Breakpoint: 5m, not extended by reads               | Free (automatic). Input price plus 5 minutes of storage (breakpoint) | Observed only                                                                                                               |
 | DeepSeek                                               | Automatic, on disk                                                                                                                                         | Cleared when unused, usually within a few hours to a few days                             | Same as input                                                        | Observed only                                                                                                               |
 | Grok, Moonshot, Groq, Z.AI                             | Automatic                                                                                                                                                  | Not documented                                                                            | Free                                                                 | Observed only                                                                                                               |
+| SubQ Savant                                            | Automatic prefix caching, keyed by `prompt_cache_key` or `x-session-id`                                                                                    | Not published                                                                             | No write price listed; assumed same as input                         | Kept warm by default on Chat Completions, on an estimated 30m                                                               |
 
 A few details that matter for long agent sessions:
 
@@ -119,3 +143,4 @@ A few details that matter for long agent sessions:
 - [Google: Gemini context caching](https://ai.google.dev/gemini-api/docs/caching) and [implicit caching announcement](https://developers.googleblog.com/en/gemini-2-5-models-now-support-implicit-caching/)
 - [Z.AI: Context caching](https://docs.z.ai/guides/capabilities/cache)
 - [Groq: Prompt caching](https://console.groq.com/docs/prompt-caching)
+- [SubQ API docs](https://docs.subq.ai)

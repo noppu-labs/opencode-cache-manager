@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { CacheTtlMode } from '../../../src/models/cache.ts';
-import { implicitProfile } from '../../../src/services/profiles/implicit.ts';
+import { implicitProfile, keptWarmProfile } from '../../../src/services/profiles/implicit.ts';
 
 describe('implicit profile', () => {
   test('has no TTL, no pings, and every wire', () => {
@@ -31,5 +31,13 @@ describe('implicit profile', () => {
     }
     expect(body).toEqual(before);
     expect('headers' in implicitProfile).toBe(false);
+  });
+});
+
+describe('kept-warm profile', () => {
+  test('pings on the lifetime it was given', () => {
+    const profile = keptWarmProfile('12h');
+    expect(profile).toMatchObject({ id: 'implicit', pings: true });
+    expect(profile.ttlForMode('5m')).toBe('12h');
   });
 });

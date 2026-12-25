@@ -6,6 +6,7 @@ import {
   alignPingRequest,
   keepLatestBreakpoint,
   keepsMessages,
+  messagesToAlign,
   readMessages,
   releasesMessages,
 } from '../../src/services/ping-alignment.ts';
@@ -96,6 +97,23 @@ describe('readMessages', () => {
     await readMessages(request);
     expect(request.bodyUsed).toBe(false);
     expect(await parsedBodyOf(request)).toEqual(sampleBody());
+  });
+});
+
+describe('messagesToAlign', () => {
+  test.each([
+    ['a kept-warm ping after a kept-warm turn', true, true, true],
+    ['a rewritten ping after a rewritten turn', false, false, true],
+    ['a kept-warm ping after a rewritten turn', false, true, false],
+    ['a rewritten ping after a kept-warm turn', true, false, false],
+  ])('%s', (_name, turn, ping, aligns) => {
+    const messages = [{ role: 'user', content: 'hello' }];
+
+    expect(messagesToAlign({ keptWarm: turn, messages }, ping)).toBe(aligns ? messages : undefined);
+  });
+
+  test.each([true, false])('nothing is stored, kept warm %p', (keptWarm) => {
+    expect(messagesToAlign(undefined, keptWarm)).toBeUndefined();
   });
 });
 

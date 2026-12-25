@@ -932,6 +932,11 @@ describe('keepalive wiring', () => {
     );
   });
 
+  test('the keepalive snapshot schema accepts every TTL source', () => {
+    const schema = CacheTtlRpc.methods.getKeepalive.output;
+    expect(schema.properties.ttlSource.enum).toEqual(['detected', 'requested', 'estimated', null]);
+  });
+
   test('the keepalive snapshot schema requires showSavings and a nullable savings readout', () => {
     const schema = CacheTtlRpc.methods.getKeepalive.output as any;
     expect(schema.required).toEqual(expect.arrayContaining(['showSavings', 'savings']));
@@ -1394,6 +1399,318 @@ describe('keepalive wiring', () => {
     });
   });
 
+  describe('kept-warm models', () => {
+    const CHAT_URL = 'https://omni.example/v1/chat/completions';
+    const MESSAGES_URL = 'https://proxy.example/v1/messages';
+    const TWENTY_FIVE_MIN = 1_500_000;
+    /** No cache activity at all, as Savant reports the request that fills its cache. */
+    const COLD = { prompt_tokens: 60_000, completion_tokens: 5 };
+    const HIT = { ...COLD, prompt_tokens_details: { cached_tokens: 59_000 } };
+    const savantTurn = (turn: Turn = {}): Turn => ({
+      providerID: 'omniroute',
+      modelID: 'subq-savant-1.5',
+      url: CHAT_URL,
+      contentType: 'text/event-stream',
+      body: { model: 'subq-savant-1.5', messages: [{ role: 'user', content: 'hello' }] },
+      responseText: openaiSse(COLD),
+      ...turn,
+    });
+    const pingSavant = (host: MockCtx) => {
+      host.generate.mockImplementation(async (input: { sessionID: string }) => {
+        await roundTrip(
+          host,
+          savantTurn({
+            sessionID: input.sessionID,
+            kind: 'generate',
+            responseText: openaiSse(HIT),
+          })
+        );
+        return {};
+      });
+    };
+    const KEPT_WARM = {
+      ttl: '30m',
+      ttlSource: 'estimated',
+      skipReason: null,
+      nextPingAt: T0 + TWENTY_FIVE_MIN,
+    };
+
+    async function advance(ms: number) {
+      jest.advanceTimersByTime(ms);
+      await flush();
+    }
+
+    test('a first Savant turn with no cache activity is pinged at 25 minutes', async () => {
+      const host = await start();
+      pingSavant(host);
+      await roundTrip(host, savantTurn());
+      await flush();
+
+      expect(lastSnapshot(host)).toMatchObject(KEPT_WARM);
+      await advance(TWENTY_FIVE_MIN - 1);
+      expect(host.generate).not.toHaveBeenCalled();
+      await advance(1);
+      expect(host.generate).toHaveBeenCalledTimes(1);
+      expect(lastSnapshot(host)).toMatchObject({ lastPing: 'hit', pingsUsed: 1 });
+    });
+
+    test('so is the first turn after switching from Claude', async () => {
+      const host = await start();
+      pingSavant(host);
+      await roundTrip(host);
+      await flush();
+      await roundTrip(host, savantTurn());
+      await flush();
+
+      expect(lastSnapshot(host)).toMatchObject(KEPT_WARM);
+      await advance(TWENTY_FIVE_MIN);
+      expect(host.generate).toHaveBeenCalledTimes(1);
+      expect(lastSnapshot(host)).toMatchObject({ lastPing: 'hit', pingsUsed: 1 });
+    });
+
+    test('a keepWarm model on /messages is pinged after a response that names it', async () => {
+      const host = await start({ cacheProfiles: { kimi: { keepWarm: '30m' } } });
+      const turn: Turn = {
+        providerID: 'some-proxy',
+        modelID: 'kimi-k3',
+        url: MESSAGES_URL,
+        body: { ...sampleBody(), model: 'kimi-k3' },
+        responseText: JSON.stringify({ model: 'kimi-k3', usage: { input_tokens: 60_000 } }),
+      };
+      host.generate.mockImplementation(async (input: { sessionID: string }) => {
+        await roundTrip(host, { ...turn, sessionID: input.sessionID, kind: 'generate' });
+        return {};
+      });
+      await roundTrip(host, turn);
+      await flush();
+
+      expect(lastSnapshot(host)).toMatchObject(KEPT_WARM);
+      await advance(TWENTY_FIVE_MIN);
+      expect(host.generate).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([
+      ['openaiCompatible off', { openaiCompatible: false }],
+      ['an implicit entry', { cacheProfiles: { 'subq-savant': 'implicit' } }],
+    ])('with %s, Savant is never pinged', async (_label, options) => {
+      const host = await start(options);
+      await roundTrip(host, savantTurn({ responseText: openaiSse(HIT) }));
+      await flush();
+      await advance(FIFTY_MIN);
+      expect(host.generate).not.toHaveBeenCalled();
+    });
+
+    test('a stored keepWarm session is dropped once openaiCompatible is off', async () => {
+      const cacheProfiles = { kimi: { keepWarm: '30m' } };
+      const first = await start({ cacheProfiles });
+      await roundTrip(
+        first,
+        savantTurn({ modelID: 'kimi-k3', body: { model: 'kimi-k3', messages: [] } })
+      );
+      await flush();
+      await shutDown(first);
+      expect(first.store.has('keepalive/ses_a')).toBe(true);
+
+      const second = await start(
+        { cacheProfiles, openaiCompatible: false },
+        { store: first.store }
+      );
+      await flush();
+      await advance(FIFTY_MIN);
+
+      expect(second.generate).not.toHaveBeenCalled();
+      expect(first.store.has('keepalive/ses_a')).toBe(false);
+    });
+
+    test('a stored Savant session resumes and pings after a restart', async () => {
+      const first = await start();
+      await roundTrip(first, savantTurn());
+      await flush();
+      await shutDown(first);
+
+      const second = await start({}, { store: first.store });
+      pingSavant(second);
+      await flush();
+      await advance(TWENTY_FIVE_MIN);
+
+      expect(second.generate).toHaveBeenCalledTimes(1);
+      expect(lastSnapshot(second)).toMatchObject({ ttlSource: 'estimated', lastPing: 'hit' });
+    });
+
+    /** Answers every ping with `turn`, sent as the ping's own request. */
+    const pingWith = (host: MockCtx, turn: Turn) => {
+      host.generate.mockImplementation(async ({ sessionID }: { sessionID: string }) => {
+        await roundTrip(host, { ...turn, kind: 'generate', sessionID });
+        return {};
+      });
+    };
+    const kimiChat = savantTurn({ modelID: 'kimi-k3', body: { model: 'kimi-k3', messages: [] } });
+    const kimiMessages = (usage: Turn['usage']): Turn => ({
+      providerID: 'some-proxy',
+      modelID: 'kimi-k3',
+      url: MESSAGES_URL,
+      body: { ...sampleBody(), model: 'kimi-k3' },
+      responseText: JSON.stringify({ model: 'kimi-k3', usage }),
+    });
+    /** One turn under `before`, then a restart `away` ms later under `after`, whose pings hit. */
+    async function restartAfter(
+      turn: Turn,
+      {
+        after = {},
+        away = 0,
+        before = after,
+        ping = { ...turn, responseText: openaiSse(HIT) },
+      }: {
+        after?: Record<string, unknown>;
+        away?: number;
+        before?: Record<string, unknown>;
+        ping?: Turn;
+      }
+    ) {
+      const first = await start(before);
+      await roundTrip(first, turn);
+      await flush();
+      await shutDown(first);
+      expect(first.store.has('keepalive/ses_a')).toBe(true);
+      if (away > 0) jest.advanceTimersByTime(away);
+
+      const second = await start(after, { store: first.store });
+      pingWith(second, ping);
+      await flush();
+      return second;
+    }
+
+    test('a stored Savant session under another model key resumes and is pinged on time', async () => {
+      const host = await restartAfter(savantTurn({ modelID: 'fast' }), {});
+
+      await advance(TWENTY_FIVE_MIN - 1);
+      expect(host.generate).not.toHaveBeenCalled();
+      await advance(1);
+      expect(host.generate).toHaveBeenCalledTimes(1);
+      expect(lastSnapshot(host)).toMatchObject({ lastPing: 'hit', ttlSource: 'estimated' });
+    });
+
+    test('a stored /messages session resumes with openaiCompatible off', async () => {
+      const turn = kimiMessages({ input_tokens: 60_000 });
+      const host = await restartAfter(turn, {
+        after: { cacheProfiles: { kimi: { keepWarm: '30m' } }, openaiCompatible: false },
+        ping: kimiMessages(READ_HIT),
+      });
+
+      await advance(TWENTY_FIVE_MIN);
+      expect(host.generate).toHaveBeenCalledTimes(1);
+      expect(lastSnapshot(host)).toMatchObject({ lastPing: 'hit', ttl: '30m' });
+    });
+
+    test.each([
+      ['opted out', { cacheProfiles: { kimi: 'implicit' } }],
+      ['left without an entry', {}],
+    ])('a stored session on a detected TTL is not pinged once %s', async (_label, after) => {
+      const host = await restartAfter(
+        kimiMessages({
+          ...WRITE_1H,
+          cache_creation: { ephemeral_5m_input_tokens: 60_000, ephemeral_1h_input_tokens: 0 },
+        }),
+        {
+          after,
+          before: { cacheProfiles: { kimi: { keepWarm: '30m' } } },
+          ping: kimiMessages(READ_HIT),
+        }
+      );
+
+      expect(host.store.has('keepalive/ses_a')).toBe(false);
+      await advance(FIFTY_MIN);
+      expect(host.generate).not.toHaveBeenCalled();
+    });
+
+    test('a stored Savant session returns to 30 minutes once its entry is removed', async () => {
+      const host = await restartAfter(savantTurn(), {
+        after: {},
+        before: { cacheProfiles: { 'subq-savant': { keepWarm: '1h' } } },
+      });
+
+      expect(host.store.get('keepalive/ses_a')).toMatchObject({
+        keptWarm: { by: 'savant', wire: 'openai-chat' },
+      });
+      await advance(TWENTY_FIVE_MIN);
+      expect(host.generate).toHaveBeenCalledTimes(1);
+      expect(lastSnapshot(host)).toMatchObject({ lastPing: 'hit', ttl: '30m' });
+    });
+
+    describe('with keepWarm shortened from 1h to 5m', () => {
+      const shortened = {
+        after: { cacheProfiles: { kimi: { keepWarm: '5m' } } },
+        before: { cacheProfiles: { kimi: { keepWarm: '1h' } } },
+      };
+
+      test('a stored session is pinged at 4 minutes', async () => {
+        const host = await restartAfter(kimiChat, shortened);
+
+        expect(lastSnapshot(host)).toMatchObject({
+          expiresAt: T0 + FIVE_MIN,
+          nextPingAt: T0 + 240_000,
+          ttl: '5m',
+          ttlSource: 'estimated',
+        });
+        await advance(240_000);
+        expect(host.generate).toHaveBeenCalledTimes(1);
+      });
+
+      test('a stored session already past 5 minutes is dropped', async () => {
+        const host = await restartAfter(kimiChat, { ...shortened, away: FIVE_MIN });
+
+        expect(host.store.has('keepalive/ses_a')).toBe(false);
+        await advance(FIFTY_MIN);
+        expect(host.generate).not.toHaveBeenCalled();
+      });
+    });
+
+    test('a stored keepWarm session is dropped once its entry is removed', async () => {
+      const host = await restartAfter(kimiChat, {
+        after: {},
+        before: { cacheProfiles: { kimi: { keepWarm: '30m' } } },
+      });
+
+      expect(host.store.has('keepalive/ses_a')).toBe(false);
+      await advance(FIFTY_MIN);
+      expect(host.generate).not.toHaveBeenCalled();
+    });
+
+    test('a stored Claude session is dropped once its model is set to implicit', async () => {
+      const turn = savantTurn({
+        modelID: 'claude-sonnet-4.5',
+        body: { model: 'claude-sonnet-4.5', messages: [] },
+        responseText: openaiSse(HIT),
+      });
+      const host = await restartAfter(turn, {
+        after: { cacheProfiles: { sonnet: 'implicit' }, defaultMode: '1h' },
+        before: { defaultMode: '1h' },
+      });
+
+      expect(host.store.has('keepalive/ses_a')).toBe(false);
+      await advance(FIFTY_MIN);
+      expect(host.generate).not.toHaveBeenCalled();
+    });
+
+    test('a stored Savant session is dropped once the user opts Savant out', async () => {
+      const first = await start();
+      await roundTrip(first, savantTurn());
+      await flush();
+      await shutDown(first);
+      expect(first.store.has('keepalive/ses_a')).toBe(true);
+
+      const second = await start(
+        { cacheProfiles: { 'subq-savant': 'implicit' } },
+        { store: first.store }
+      );
+      await flush();
+      await advance(FIFTY_MIN);
+
+      expect(second.generate).not.toHaveBeenCalled();
+      expect(first.store.has('keepalive/ses_a')).toBe(false);
+    });
+  });
+
   describe('plugin reloads', () => {
     const RELOAD_AFTER = 300_000;
     const GONE_PID = 2_147_483_646;
@@ -1416,6 +1733,41 @@ describe('keepalive wiring', () => {
       await flush();
       expect(second.generate).toHaveBeenCalledTimes(1);
       expect(lastSnapshot(second)).toMatchObject({ lastPing: 'hit', pingsUsed: 1 });
+    });
+
+    test('a Claude session stored by 0.12.2 resumes unchanged', async () => {
+      const stored = {
+        contextTokens: 60_010,
+        directory: '/repo',
+        firstPrimaryContext: null,
+        lastCache: { read: 0, total: 60_010 },
+        lastPing: null,
+        lastRequestAt: T0,
+        model: { id: 'claude-sonnet-5-5', providerID: 'anthropic' },
+        originalExpiry: T0 + 3_600_000,
+        pid: process.pid,
+        pingsUsed: 0,
+        prefix1hTokens: null,
+        requestedTtl: '5m',
+        split: false,
+        stretchCharged: false,
+        stretchHits: 0,
+        ttl: '1h',
+        ttlSource: 'detected',
+        version: 1,
+      };
+      const store = new Map<string, unknown>([['keepalive/ses_a', stored]]);
+
+      const host = await start({}, { store });
+      pingingGenerate(host);
+      await flush();
+
+      expect(lastSnapshot(host)).toMatchObject({ nextPingAt: T0 + FIFTY_MIN, ttl: '1h' });
+      expect(store.get('keepalive/ses_a')).toBe(stored);
+      jest.advanceTimersByTime(FIFTY_MIN);
+      await flush();
+      expect(host.generate).toHaveBeenCalledTimes(1);
+      expect(lastSnapshot(host)).toMatchObject({ lastPing: 'hit', pingsUsed: 1 });
     });
 
     test('an instance for another directory does not ping the session', async () => {

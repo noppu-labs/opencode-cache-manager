@@ -1,5 +1,23 @@
 # Upgrading
 
+## From 0.12.x
+
+Update the version range in your `plugins` entry to `^1.0.0`: `^0.12.0` does not pick up 1.0. No setting has to change for 1.0.0.
+
+1.0.0 keeps more models warm and counts savings more strictly.
+
+**SubQ Savant sessions are now pinged.** Savant on Chat Completions is kept warm by default, with nothing to configure. A session of 50,000 tokens or more gets up to 5 paid pings per idle stretch (your `maxPings`), 25 minutes apart. A ping costs about a tenth of the prompt's input price, or the full price if the cache is already gone, and then the pings stop until your next turn. To turn it off:
+
+```jsonc
+"cacheProfiles": { "subq-savant": "implicit" }
+```
+
+The pattern matches your own `<providerID>/<modelID>`, so if you configured Savant under another key, such as `fast`, use a pattern for that key.
+
+`cacheProfiles` also takes `{ "keepWarm": "30m" }` to keep another automatically cached model warm. Claude and GPT-5.6+ are rewritten and pinged as before, with one fix: a session stored before a restart is no longer pinged once you have set its model to `"implicit"`. Sessions on the `anthropic` and `omniroute-anthropic` providers still resume, because these ignore that setting on `/messages`. See [Keeping automatically cached models warm](../README.md#keeping-automatically-cached-models-warm).
+
+On every model, Claude and GPT-5.6+ included, a saving now counts only when you return on the model that was pinged, so `saved` can grow more slowly if you switch models; totals already recorded are not recalculated.
+
 ## From 0.6.x
 
 Update the version range in your `plugins` entry to `^0.7.0`: on 0.x, `^0.6.0` does not pick up 0.7.

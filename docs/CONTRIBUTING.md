@@ -40,7 +40,7 @@ The `debug` plugin option writes a trace of what the plugin does to a JSONL file
 That writes to `~/opencode-cache-manager-debug.jsonl`. Give an object to set either of these, or both:
 
 - `path` chooses the file. It must be absolute or start with `~/`, and anything else leaves logging off. The file's folder must already exist. If the path can't be written to, nothing is written and the plugin carries on as normal.
-- `bodies: true` adds response excerpts and error messages. Without it, no part of a response body or error message is written, except the model name and stop reason a response reports, capped at 128 characters.
+- `bodies: true` adds response excerpts and error messages. Without it, no part of a response body is written, except the model name and stop reason a response reports, capped at 128 characters, and the response ID of a WebSocket turn. Errors are logged by name only, except one raised while the plugin switches a provider to HTTP, whose message is written in full.
 
 ```jsonc
 "debug": { "path": "~/trace.jsonl", "bodies": true }
@@ -61,6 +61,8 @@ The file holds metadata such as status, sizes, token counts, model, session IDs,
 A new file is created readable only by you, and an existing file keeps its permissions. The file grows until you delete it, so turn the option off when you're done.
 
 ## Before opening a pull request
+
+If users will notice the change, add an entry to [CHANGELOG.md](../CHANGELOG.md) under `[Unreleased]` in the same pull request. Write it for users of the plugin: what is different, what they have to do and which setting to change, in one to three short sentences. Breaking changes go first, marked `**Breaking:**`. CI, tests, refactors, dev dependencies and docs-only edits need no entry unless users notice them.
 
 Run the same checks CI runs (`.github/workflows/ci.yml`):
 
@@ -103,7 +105,7 @@ src/
 ├── tui.ts         # TUI entry: palette + slash command, sidebar
 ├── rpc.ts         # the RPC contract (settings, keepalive snapshot, events)
 ├── config/        # settings shape, defaults, option parsing, layer merging
-├── constants/     # Anthropic and OpenAI wire values, keepalive timings
+├── constants/     # Anthropic and OpenAI wire values, keepalive timings, SubQ Savant defaults
 ├── models/        # shared types (TTL modes, usage, keepalive snapshot)
 ├── controllers/   # /cache-manager command and RPC handlers
 ├── middleware/    # http.request / http.response / experimental.ws.handshake / ws.send / ws.receive hooks
@@ -129,13 +131,13 @@ Where things go:
 
 ## Sidebar images
 
-`docs/images/sidebar.svg` and `docs/images/sidebar-states.svg` in the README are rendered from `src/ui/sidebar.tsx`, not drawn by hand. `scripts/capture-sidebar.ts <screen>` renders one screen with OpenTUI's test renderer from sample snapshots (`scripts/capture/screens.tsx`) and OpenCode's default dark theme, and prints it as truecolor ANSI. Charm's [freeze](https://github.com/charmbracelet/freeze) turns that into an SVG. freeze is a contributor tool, not a package dependency, and CI does not run it:
+The `docs/images/sidebar*.svg` images in the README are rendered from `src/ui/sidebar.tsx`, not drawn by hand. `scripts/capture-sidebar.ts <screen>` renders one screen with OpenTUI's test renderer from sample snapshots (`scripts/capture/screens.tsx`) and OpenCode's default dark theme, and prints it as truecolor ANSI. Charm's [freeze](https://github.com/charmbracelet/freeze) turns that into an SVG. freeze is a contributor tool, not a package dependency, and CI does not run it:
 
 ```sh
 brew install charmbracelet/tap/freeze   # other package managers: see the freeze README
 ```
 
-After changing the sidebar component or a screen's samples, regenerate all three images (`sidebar.svg`, `sidebar-states.svg`, `picker.svg`) and commit them. A change to `src/ui/picker.ts` or `scripts/capture/picker-dialog.tsx` needs it too:
+After changing the sidebar component or a screen's samples, regenerate all the images (`sidebar*.svg` and `picker.svg`) and commit them. A change to `src/ui/picker.ts` or `scripts/capture/picker-dialog.tsx` needs it too:
 
 ```sh
 bun scripts/capture-sidebar.ts --all
@@ -156,7 +158,7 @@ Before a release, compare `picker.svg` with a real screenshot of the picker in O
 
 Releases are tagged by `.github/workflows/release.yml`; nobody runs `git tag` by hand.
 
-1. A pull request into `main` bumps `version` in `package.json`. Merging it is the decision to release.
+1. A pull request into `main` bumps `version` in `package.json` and moves the entries under `[Unreleased]` in `CHANGELOG.md` into a new `## [X.Y.Z] - YYYY-MM-DD` section, leaving `[Unreleased]` empty. Merging it is the decision to release.
 2. Every push to `main` triggers `release.yml`. That run reads the version from the pushed commit and stops after that check if `vX.Y.Z` already exists, so pushes that don't bump the version release nothing. Otherwise it runs the `quality` and `build` jobs against the merge commit as a pre-check. The `tag` job then creates the annotated tag `vX.Y.Z` on that commit and dispatches `release.yml` at the tag. This run publishes nothing.
 3. The dispatched run at the tag is the one that publishes. Provenance records `refs/tags/vX.Y.Z`.
 

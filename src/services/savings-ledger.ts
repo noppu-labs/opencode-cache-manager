@@ -1,5 +1,5 @@
-import type { CacheUsage, ModelRef, Ttl } from '../models/cache.ts';
-import type { LedgerTotals, ModelPrice, SavingsReadout } from '../models/savings.ts';
+import type { CacheUsage, ModelRef } from '../models/cache.ts';
+import type { LedgerTotals, ModelPrice, SavingsReadout, WriteBasis } from '../models/savings.ts';
 import type { LedgerStore } from './ledger-store.ts';
 import type { PriceBook } from './model-prices.ts';
 import { avoidedUnits, avoidedUsd, pingUnits, pingUsd, toReadout } from './savings-math.ts';
@@ -46,15 +46,15 @@ class SavingsLedger {
     sessionID: string,
     model: PricedModel,
     usage: CacheUsage,
-    ttl: Ttl,
+    basis: WriteBasis,
     inStretch = true
   ): Promise<void> {
     await this.enqueue(sessionID, async () => {
       const price = await this.lookupPrice(model, contextTokens(usage));
-      const usd = price === undefined ? 0 : pingUsd(usage, ttl, price);
+      const usd = price === undefined ? 0 : pingUsd(usage, basis, price);
       await this.deps.store.update(sessionID, (totals) => ({
         ...totals,
-        pingUnits: totals.pingUnits + pingUnits(usage, ttl),
+        pingUnits: totals.pingUnits + pingUnits(usage, basis),
         pingUsd: totals.pingUsd + usd,
         pings: totals.pings + 1,
         unpricedEvents: totals.unpricedEvents + (price === undefined ? 1 : 0),
@@ -70,16 +70,16 @@ class SavingsLedger {
     sessionID: string,
     model: PricedModel,
     avoidedTokens: number,
-    ttl: Ttl,
+    basis: WriteBasis,
     returnContextTokens: number
   ): Promise<void> {
     await this.enqueue(sessionID, async () => {
       const price = await this.lookupPrice(model, returnContextTokens);
-      const usd = price === undefined ? 0 : avoidedUsd(avoidedTokens, ttl, price);
+      const usd = price === undefined ? 0 : avoidedUsd(avoidedTokens, basis, price);
       await this.deps.store.update(sessionID, (totals): LedgerTotals => ({
         ...totals,
         avoidedTokens: totals.avoidedTokens + avoidedTokens,
-        avoidedUnits: totals.avoidedUnits + avoidedUnits(avoidedTokens, ttl),
+        avoidedUnits: totals.avoidedUnits + avoidedUnits(avoidedTokens, basis),
         avoidedUsd: totals.avoidedUsd + usd,
         rescues: totals.rescues + 1,
         unpricedEvents: totals.unpricedEvents + (price === undefined ? 1 : 0),

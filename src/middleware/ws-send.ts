@@ -1,6 +1,7 @@
 import type { PluginOptions } from '../config/settings.ts';
 import { SOCKET_CREATE_EVENT } from '../constants/openai.ts';
 import type { CacheTtlMode, ModelRef } from '../models/cache.ts';
+import type { KeepaliveSnapshot, PrimaryMessages } from '../models/keepalive.ts';
 import type { WsSendEvent } from '../models/socket.ts';
 import { classifySocketTurn } from '../services/classify.ts';
 import type { KeepaliveEngine } from '../services/keepalive-engine.ts';
@@ -16,12 +17,14 @@ import { isRecord } from '../utils/is-record.ts';
 
 interface WsSendHookDeps {
   store: SettingsStore;
-  engine: KeepaliveEngine;
+  engine: Pick<KeepaliveEngine, 'requestSent'> & {
+    snapshot: (sessionID: string) => Pick<KeepaliveSnapshot, 'skipReason'>;
+  };
   options: PluginOptions;
   profiles: Pick<ProfileStore, 'get'>;
   turns: SocketTurns;
   /** Latest primary request messages per session, shared with the request hook, which aligns pings with them. */
-  primaryMessages: Map<string, unknown[]>;
+  primaryMessages: Map<string, PrimaryMessages>;
 }
 
 /** The parsed frame when it is a `response.create`, the only frame that starts a turn. */
@@ -112,8 +115,8 @@ function createWsSendHook({
       if (sessionTurn) {
         const keep = keepsMessages(kind, engine.snapshot(sessionID));
         const items = turns.sent(sessionID, body, rewritten, keep);
-        // A turn that cannot extend the chain leaves pings no current prefix to align with.
-        if (items) primaryMessages.set(sessionID, items);
+        // A socket turn is never kept warm. One that cannot extend the chain leaves pings no current prefix to align with.
+        if (items) primaryMessages.set(sessionID, { keptWarm: false, messages: items });
         else primaryMessages.delete(sessionID);
       }
       const reported = sessionTurn ? appliedMode(mode, body, { backedOff, rewritten }) : mode;

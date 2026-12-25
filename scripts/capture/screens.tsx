@@ -6,6 +6,7 @@ import type { JSX } from 'solid-js';
 
 import { BUILTIN_DEFAULTS } from '../../src/config/settings.ts';
 import type { KeepaliveSnapshot } from '../../src/models/keepalive.ts';
+import type { ClaudeAgentSidebar } from '../../src/ui/claude-agent.ts';
 import {
   PICKER_PLACEHOLDER,
   PICKER_TITLE,
@@ -81,11 +82,58 @@ const snapshot = (overrides: Partial<KeepaliveSnapshot>): KeepaliveSnapshot => (
 interface Block {
   /** Drawn above the block in the caption colour; not part of the TUI. */
   caption?: string;
+  /** Set for a Claude Agent session, which has no snapshot. */
+  claudeAgent?: ClaudeAgentSidebar;
   snapshot: KeepaliveSnapshot | undefined;
 }
 
 /** The hero image: a 1h cache being kept warm, two pings in. */
 const HERO: readonly Block[] = [{ snapshot: BASE }];
+
+/** A large SubQ Savant session kept warm on its estimated lifetime. */
+const KEPT_WARM: readonly Block[] = [
+  {
+    snapshot: snapshot({
+      contextTokens: 816_000,
+      expiresAt: CAPTURE_NOW + 24 * MINUTE,
+      lastCache: { read: 812_000, total: 816_000 },
+      lastRequestAt: CAPTURE_NOW - 6 * MINUTE,
+      nextPingAt: CAPTURE_NOW + 19 * MINUTE,
+      savings: {
+        avoidedTokens: 0,
+        netUsd: -0.01,
+        pings: 2,
+        priced: true,
+        rescues: 0,
+        returnRatio: null,
+        stretchUsd: 0.01,
+      },
+      ttl: '30m',
+      ttlSource: 'estimated',
+    }),
+  },
+];
+
+/** A model that is only observed: no TTL, expiry or pings. */
+const OBSERVED: readonly Block[] = [
+  {
+    snapshot: snapshot({
+      expiresAt: null,
+      lastCache: { read: 14_840, total: 16_060 },
+      lastPing: null,
+      nextPingAt: null,
+      pingsUsed: 0,
+      skipReason: 'implicit',
+      ttl: null,
+      ttlSource: null,
+    }),
+  },
+];
+
+/** A Claude Agent session, whose cache the `claude` CLI manages. */
+const CLAUDE_AGENT: readonly Block[] = [
+  { claudeAgent: { cache: { read: 27_700, total: 32_800 } }, snapshot: undefined },
+];
 
 /** Every other state the section can show, in the order the README lists them. */
 const STATES: readonly Block[] = [
@@ -169,6 +217,17 @@ const STATES: readonly Block[] = [
       nextPingAt: null,
       pingsUsed: 5,
       skipReason: 'exhausted',
+    }),
+  },
+  {
+    caption: 'Kept-warm model past its estimated expiry',
+    snapshot: snapshot({
+      expiresAt: CAPTURE_NOW - 12 * MINUTE,
+      nextPingAt: null,
+      pingsUsed: 5,
+      skipReason: 'exhausted',
+      ttl: '30m',
+      ttlSource: 'estimated',
     }),
   },
   {
@@ -256,7 +315,14 @@ const PICKER: View = {
   width: DIALOG_WIDTH,
 };
 
-const SCREENS = { 'picker': PICKER, 'sidebar': HERO, 'sidebar-states': STATES } as const;
+const SCREENS = {
+  'picker': PICKER,
+  'sidebar': HERO,
+  'sidebar-claude-agent': CLAUDE_AGENT,
+  'sidebar-kept-warm': KEPT_WARM,
+  'sidebar-observed': OBSERVED,
+  'sidebar-states': STATES,
+} as const;
 type ScreenName = keyof typeof SCREENS;
 const SCREEN_NAMES: ScreenName[] = Object.keys(SCREENS).filter((name): name is ScreenName =>
   isScreenName(name)
@@ -285,7 +351,13 @@ async function renderScreen(name: ScreenName): Promise<string[]> {
     // @opentui/solid attaches its engine to the latest test renderer, so each block renders and is destroyed before the next starts.
     const body = await renderFrame({
       height: HEIGHT,
-      render: () => <CacheLines palette={() => PALETTE} snapshot={() => block.snapshot} />,
+      render: () => (
+        <CacheLines
+          claudeAgent={() => block.claudeAgent ?? null}
+          palette={() => PALETTE}
+          snapshot={() => block.snapshot}
+        />
+      ),
       width: COLUMNS,
     });
     if (rows.length > 0) rows.push('');

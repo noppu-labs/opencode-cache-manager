@@ -4,7 +4,7 @@ import { BUILTIN_DEFAULTS, type Settings } from '../../src/config/settings.ts';
 import { EXPIRY_MARGIN_MS, PING_OFFSET_MS, TTL_MS } from '../../src/constants/keepalive.ts';
 import { SAVINGS_EXPIRY_MARGIN_MS } from '../../src/constants/savings.ts';
 import type { CacheUsage, ModelRef, Ttl } from '../../src/models/cache.ts';
-import type { KeepaliveRecord } from '../../src/models/keepalive.ts';
+import type { KeepaliveRecord, KeptWarm } from '../../src/models/keepalive.ts';
 import { KeepaliveEngine } from '../../src/services/keepalive-engine.ts';
 import { useDebugTrace } from '../helpers/debug-log.ts';
 
@@ -123,18 +123,25 @@ function world(settings: Partial<Settings> = {}) {
       },
       engine,
       pings,
-      async request(sessionID: string, usage: CacheUsage = write, requestedTtl: Ttl = '5m') {
+      async request(
+        sessionID: string,
+        usage: CacheUsage = write,
+        requestedTtl: Ttl = '5m',
+        keptWarm?: KeptWarm,
+        model: ModelRef = MODEL
+      ) {
         engine.requestSent(sessionID, {
+          keptWarm,
           isPing: false,
           kind: 'primary',
-          model: MODEL,
+          model,
           requestedTtl,
         });
         await flush();
         await engine.responseObserved(sessionID, {
           isPing: false,
           kind: 'primary',
-          model: MODEL,
+          model,
           ok: true,
           usage,
         });
@@ -323,6 +330,119 @@ describe('keepalive engine: surviving a plugin reload', () => {
     expect(w.records.has('s1')).toBe(false);
   });
 
+  describe('kept warm', () => {
+    const KEPT_WARM: KeptWarm = { by: 'entry', wire: 'anthropic-messages' };
+    const uncached: CacheUsage = {
+      ...writeNoBreakdown,
+      cacheWriteTokens: 0,
+      inputTokens: CONTEXT,
+    };
+    const warm: CacheUsage = { ...writeNoBreakdown, cacheReadTokens: CONTEXT, cacheWriteTokens: 0 };
+
+    /** Two turns, then a reload before the first ping. */
+    async function reloaded() {
+      const w = world();
+      const first = w.boot();
+      await first.request('s1', uncached, '30m', KEPT_WARM);
+      await first.request('s1', warm, '30m', KEPT_WARM);
+      const sentAt = w.clock;
+      await first.advance(60_000);
+      return { second: await first.reload(), sentAt, w };
+    }
+
+    test('the session resumes as estimated and pings on schedule', async () => {
+      const { second, sentAt } = await reloaded();
+      const nextPingAt = sentAt + PING_OFFSET_MS['30m'];
+      expect(second.engine.snapshot('s1')).toMatchObject({
+        nextPingAt,
+        ttl: '30m',
+        ttlSource: 'estimated',
+      });
+      await second.advance(PING_OFFSET_MS['30m'] - 60_000);
+      expect(second.pings).toEqual([nextPingAt]);
+    });
+
+    test.each([
+      [89, 0],
+      [91, 1],
+    ])('a warm return after %i minutes gives %i rescues', async (minutes, count) => {
+      const { second, w } = await reloaded();
+      await second.advance((minutes - 1) * 60_000);
+      await second.request('s1', warm, '30m', KEPT_WARM);
+      expect(w.rescues.map((args) => args[3])).toEqual(
+        Array.from({ length: count }, () => 'estimated')
+      );
+    });
+
+    test('a warm return to another model after 91 minutes is no rescue', async () => {
+      const { second, w } = await reloaded();
+      await second.advance(90 * 60_000);
+      expect(second.engine.snapshot('s1').lastPing).toBe('hit');
+      await second.request('s1', warm, '12h', undefined, {
+        id: 'gpt-5.6',
+        providerID: 'omniroute',
+      });
+      expect(w.rescues).toEqual([]);
+    });
+
+    test('a turn answered after the reload, but sent before it, stays estimated', async () => {
+      const { second } = await reloaded();
+      await second.engine.responseObserved('s1', {
+        isPing: false,
+        kind: 'primary',
+        model: MODEL,
+        ok: true,
+        usage: warm,
+      });
+      expect(second.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'estimated' });
+    });
+
+    test.each([
+      ['an estimated', uncached, 'estimated'],
+      ['a detected', write, 'detected'],
+    ] as const)('the record says why on %s TTL', async (_name, usage, ttlSource) => {
+      const w = world();
+      await w.boot().request('s1', usage, '30m', KEPT_WARM);
+      expect(w.records.get('s1')).toMatchObject({ keptWarm: KEPT_WARM, ttlSource });
+    });
+
+    test('the record of a later Claude turn no longer says so', async () => {
+      const w = world();
+      const first = w.boot();
+      await first.request('s1', uncached, '30m', KEPT_WARM);
+      await first.request('s1');
+      expect(w.records.has('s1')).toBe(true);
+      expect('keptWarm' in w.records.get('s1')!).toBe(false);
+    });
+
+    test('a session on a detected TTL is still kept warm after the reload', async () => {
+      const w = world();
+      const first = w.boot();
+      await first.request('s1', write, '30m', KEPT_WARM);
+      const second = await first.reload();
+      expect(w.writes).toBe(1);
+      // Only a kept-warm session counts a response with no cache activity as cached.
+      await second.engine.responseObserved('s1', {
+        isPing: false,
+        kind: 'primary',
+        model: { id: 'kimi-k3', providerID: 'omniroute' },
+        ok: true,
+        usage: uncached,
+      });
+      expect(second.engine.snapshot('s1').skipReason).toBeNull();
+      expect(w.records.get('s1')?.keptWarm).toEqual(KEPT_WARM);
+    });
+
+    test('a reported TTL survives the reload and the next turn', async () => {
+      const w = world();
+      const first = w.boot();
+      await first.request('s1', write, '30m', KEPT_WARM);
+      const second = await first.reload();
+      await second.request('s1', warm, '30m', KEPT_WARM);
+      expect(second.engine.snapshot('s1')).toMatchObject({ ttl: '5m', ttlSource: 'detected' });
+    });
+  });
+
   test('a disposed engine restores nothing', async () => {
     const w = world();
     const first = w.boot();
@@ -349,6 +469,51 @@ describe('keepalive engine: surviving a plugin reload', () => {
     await second.request('s1', hit);
 
     expect(w.rescues).toHaveLength(1);
+  });
+
+  describe('a warm return past the original expiry, when the stretch crossed a reload', () => {
+    const GPT: ModelRef = { id: 'gpt-5.6', providerID: 'omniroute' };
+
+    /** Pings on `pinged` before a reload that rewrites the record with `change`, then a return on `model`. */
+    async function returnAfterReload(
+      ttl: '5m' | '30m',
+      pinged: ModelRef,
+      model: ModelRef,
+      change: Partial<KeepaliveRecord> = {}
+    ) {
+      const w = world();
+      const first = w.boot();
+      await first.request('s1', writeNoBreakdown, ttl, undefined, pinged);
+      await first.advance(PING_OFFSET_MS[ttl]);
+      expect(first.engine.snapshot('s1').lastPing).toBe('hit');
+      w.records.set('s1', { ...w.records.get('s1')!, ...change });
+      const second = await first.reload();
+      await second.advance(TTL_MS[ttl] + SAVINGS_EXPIRY_MARGIN_MS + 1000 - PING_OFFSET_MS[ttl]);
+      await second.request('s1', hit, ttl, undefined, model);
+      return w.rescues.map((args) => args[1]);
+    }
+
+    test.each([
+      ['Claude', '5m' as const, MODEL],
+      ['GPT', '30m' as const, GPT],
+    ])('to the pinged %s model is a rescue', async (_name, ttl, model) => {
+      expect(await returnAfterReload(ttl, model, model)).toEqual([
+        { ref: model, reportedModel: undefined },
+      ]);
+    });
+
+    test.each([
+      ['Claude to another Claude model', '5m' as const, MODEL, { ...MODEL, id: 'claude-opus-5-5' }],
+      ['GPT to Claude', '30m' as const, GPT, MODEL],
+    ])('from %s is no rescue', async (_name, ttl, pinged, model) => {
+      expect(await returnAfterReload(ttl, pinged, model)).toEqual([]);
+    });
+
+    test('is a rescue when the record does not name the pinged model', async () => {
+      expect(await returnAfterReload('5m', MODEL, GPT, { model: null })).toEqual([
+        { ref: GPT, reportedModel: undefined },
+      ]);
+    });
   });
 });
 

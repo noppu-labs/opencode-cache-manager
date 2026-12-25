@@ -5,13 +5,19 @@ import { parseCacheProfiles } from '../../src/config/model-patterns.ts';
 import { BUILTIN_DEFAULTS, type PluginOptions } from '../../src/config/settings.ts';
 import { EXTENDED_CACHE_BETA, SENTINEL_HEADER } from '../../src/constants/anthropic.ts';
 import { PING_PROMPT, SKIPPED_PING_HEADER } from '../../src/constants/keepalive.ts';
-import { createRequestHook, type HttpRequestEvent } from '../../src/middleware/request.ts';
+import {
+  createRequestHook,
+  type HttpRequestEvent,
+  type RequestHookDeps,
+} from '../../src/middleware/request.ts';
+import { createWsSendHook } from '../../src/middleware/ws-send.ts';
 import type { CacheProfileId, ModelRef, CacheUsage } from '../../src/models/cache.ts';
-import type { PingSkip, SkipReason } from '../../src/models/keepalive.ts';
-import { KeepaliveEngine } from '../../src/services/keepalive-engine.ts';
+import type { PingSkip, PrimaryMessages, SkipReason } from '../../src/models/keepalive.ts';
+import { KeepaliveEngine, type RequestInfo } from '../../src/services/keepalive-engine.ts';
 import { PingTracker } from '../../src/services/ping-tracker.ts';
 import { openaiProfile } from '../../src/services/profiles/openai.ts';
 import { SettingsStore } from '../../src/services/settings-store.ts';
+import { SocketTurns } from '../../src/services/socket-turns.ts';
 import { configureDebugLog } from '../../src/utils/debug-log.ts';
 import { useDebugTrace } from '../helpers/debug-log.ts';
 import {
@@ -38,18 +44,8 @@ function harness(
   const { kv } = memoryKv();
   const store = new SettingsStore(kv, {});
   const pings = new PingTracker();
-  const primaryMessages = new Map<string, unknown[]>();
-  const sent: {
-    sessionID: string;
-    info: {
-      requestedTtl: string | null;
-      isPing: boolean;
-      kind: string;
-      split: boolean;
-      model: ModelRef;
-      pingPrompt?: boolean;
-    };
-  }[] = [];
+  const primaryMessages = new Map<string, PrimaryMessages>();
+  const sent: { sessionID: string; info: RequestInfo }[] = [];
   const fake = {
     skipReason: null as SkipReason | null,
     failRequestSent: false,
@@ -57,7 +53,6 @@ function harness(
     verdict: null as PingSkip | null,
     failVerdict: false,
     verdictCalls: 0,
-    skippedCalls: 0,
   };
   const engine = {
     snapshot: () => {
@@ -69,14 +64,11 @@ function harness(
       if (fake.failVerdict) throw new Error('verdict failed');
       return fake.verdict;
     },
-    pingSkipped: () => {
-      fake.skippedCalls++;
-    },
-    requestSent: (sessionID: string, info: (typeof sent)[number]['info']) => {
+    requestSent: (sessionID: string, info: RequestInfo) => {
       sent.push({ sessionID, info });
       if (fake.failRequestSent) throw new Error('engine down');
     },
-  } as unknown as KeepaliveEngine;
+  } satisfies RequestHookDeps['engine'];
   const answeredElsewhere = new WeakSet<Request>();
   const hook = createRequestHook({
     answeredElsewhere,
@@ -129,7 +121,19 @@ function harness(
     }
   }
 
-  return { store, pings, primaryMessages, answeredElsewhere, sent, fake, dispatch, duringPing };
+  return {
+    store,
+    pings,
+    primaryMessages,
+    answeredElsewhere,
+    sent,
+    fake,
+    dispatch,
+    duringPing,
+    engine,
+    options,
+    profiles,
+  };
 }
 
 const body = (value: Record<string, unknown> = sampleBody()) => makeRequest(JSON.stringify(value));
@@ -244,9 +248,10 @@ describe('createRequestHook TTL rewrite', () => {
       answeredElsewhere: new WeakSet(),
       store,
       engine: {
+        pingVerdict: () => null,
         snapshot: () => ({ skipReason: null }),
         requestSent: () => {},
-      } as unknown as KeepaliveEngine,
+      } satisfies RequestHookDeps['engine'],
       pings: new PingTracker(),
       options: {
         openaiCompatible: true,
@@ -532,7 +537,7 @@ describe('createRequestHook ping alignment', () => {
   test("stores the primary request's messages", async () => {
     const h = harness();
     const evt = await h.dispatch(body());
-    expect(h.primaryMessages.get('ses_a')).toEqual(await messagesOf(evt.request));
+    expect(h.primaryMessages.get('ses_a')?.messages).toEqual(await messagesOf(evt.request));
   });
 
   test("keeps the latest primary's messages", async () => {
@@ -541,7 +546,7 @@ describe('createRequestHook ping alignment', () => {
     const later = sampleBody();
     later.messages = [userText('later')];
     await h.dispatch(body(later));
-    expect(h.primaryMessages.get('ses_a')).toEqual([userText('later')]);
+    expect(h.primaryMessages.get('ses_a')?.messages).toEqual([userText('later')]);
   });
 
   test('does not store messages from other kinds', async () => {
@@ -660,7 +665,7 @@ describe('createRequestHook ping alignment', () => {
   test('stored messages are kept across pings', async () => {
     const h = harness();
     await h.dispatch(body());
-    const stored = structuredClone(h.primaryMessages.get('ses_a'));
+    const stored = structuredClone(h.primaryMessages.get('ses_a')?.messages);
 
     const diverging = () => {
       const value = sampleBody();
@@ -673,7 +678,7 @@ describe('createRequestHook ping alignment', () => {
       );
       expect((await messagesOf(ping.request))[0]).toEqual(stored![0]);
     }
-    expect(h.primaryMessages.get('ses_a')).toEqual(stored);
+    expect(h.primaryMessages.get('ses_a')?.messages).toEqual(stored);
   });
 
   test('a compaction request drops the stored primary messages', async () => {
@@ -834,7 +839,6 @@ describe('createRequestHook pings answered locally', () => {
     );
     expect(evt.response).toBe(foreign);
     expect(h.fake.verdictCalls).toBe(0);
-    expect(h.fake.skippedCalls).toBe(0);
     expect(h.sent).toEqual([]);
   });
 
@@ -1095,7 +1099,7 @@ describe('createRequestHook on openai-chat', () => {
     const h = harness();
     const primary = await h.dispatch(chatRequest(chatBody('claude-opus-5-5')), claude);
     const primaryMessages = ((await parsedBodyOf(primary.request)) as any).messages as any[];
-    expect(h.primaryMessages.get('ses_a')).toEqual(primaryMessages);
+    expect(h.primaryMessages.get('ses_a')?.messages).toEqual(primaryMessages);
 
     const ping = chatRequest({
       ...chatBody('claude-opus-5-5'),
@@ -1462,7 +1466,7 @@ describe('createRequestHook with the openai profile', () => {
         },
       },
     ]);
-    expect(h.primaryMessages.get('ses_a')).toEqual(chatMessages());
+    expect(h.primaryMessages.get('ses_a')?.messages).toEqual(chatMessages());
   });
 
   test('1h puts a 12h breakpoint on the last user text and no cache options or beta header', async () => {
@@ -1474,7 +1478,7 @@ describe('createRequestHook with the openai profile', () => {
     expect(await parsedBodyOf(evt.request)).toEqual({ model: 'openai/gpt-6-luna', messages });
     expect(evt.request.headers.get('anthropic-beta')).toBeNull();
     expect(h.sent[0]?.info.requestedTtl).toBe('12h');
-    expect(h.primaryMessages.get('ses_a')).toEqual(messages);
+    expect(h.primaryMessages.get('ses_a')?.messages).toEqual(messages);
   });
 
   test('hybrid puts the 12h breakpoint on the system prefix', async () => {
@@ -1559,7 +1563,7 @@ describe('createRequestHook with the openai profile', () => {
       input: expected,
     });
     expect(h.sent[0]?.info.requestedTtl).toBe('12h');
-    expect(h.primaryMessages.get('ses_a')).toEqual(expected);
+    expect(h.primaryMessages.get('ses_a')?.messages).toEqual(expected);
   });
 
   test('on the Responses wire hybrid marks the leading developer system prompt', async () => {
@@ -1582,7 +1586,7 @@ describe('createRequestHook with the openai profile', () => {
       input: expected,
     });
     expect(h.sent[0]?.info.requestedTtl).toBe('30m');
-    expect(h.primaryMessages.get('ses_a')).toEqual(expected);
+    expect(h.primaryMessages.get('ses_a')?.messages).toEqual(expected);
   });
 
   test("a -1h variant's sentinel gives the 12h breakpoint and is stripped", async () => {
@@ -2037,4 +2041,300 @@ describe('createRequestHook with respectOpenCodeTtl', () => {
       off.request.headers.get('anthropic-beta')
     );
   });
+});
+
+describe('createRequestHook on kept-warm models', () => {
+  const CHAT_URL = 'https://omni.example/v1/chat/completions';
+  const savant = { providerID: 'omniroute', modelID: 'subq-savant-1.5' };
+  const SAVANT_REF = { providerID: 'omniroute', id: 'subq-savant-1.5' };
+  const chat = (model: string, last = 'again') => ({
+    model,
+    tools: [{ type: 'function', function: { name: 'tool_a' } }],
+    messages: [
+      { role: 'system', content: 'You are helpful.' },
+      { role: 'user', content: 'hello' },
+      { role: 'assistant', content: 'hi' },
+      { role: 'user', content: last },
+    ],
+  });
+  const post = (raw: string, headers: Record<string, string> = {}, url = CHAT_URL) =>
+    new Request(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: raw,
+    });
+  const keptWarmInfo: RequestInfo = {
+    requestedTtl: '30m',
+    keptWarm: { by: 'savant', wire: 'openai-chat' },
+    isPing: false,
+    kind: 'primary',
+    split: false,
+    model: SAVANT_REF,
+  };
+
+  test('a Savant chat turn leaves with a byte-identical body and no added headers', async () => {
+    const h = harness();
+    await h.store.setSession('ses_a', { mode: 'hybrid' });
+    const raw = JSON.stringify(chat('subq-savant-1.5'), null, 1);
+    const request = post(raw);
+    const headers = [...request.headers];
+
+    const evt = await h.dispatch(request, savant);
+
+    expect(await evt.request.text()).toBe(raw);
+    expect([...evt.request.headers]).toEqual(headers);
+  });
+
+  test('a Savant turn is reported on an estimated 30m, not split in hybrid', async () => {
+    const h = harness();
+    await h.store.setSession('ses_a', { mode: 'hybrid' });
+
+    await h.dispatch(post(JSON.stringify(chat('subq-savant-1.5'))), savant);
+
+    expect(h.sent).toEqual([{ sessionID: 'ses_a', info: keptWarmInfo }]);
+  });
+
+  test.each([
+    ['anthropic-messages', 'https://omni.example/v1/messages'],
+    ['openai-chat', CHAT_URL],
+    ['openai-responses', 'https://omni.example/v1/responses'],
+  ])("a keepWarm entry's turn is reported with its wire, %s", async (wire, url) => {
+    const h = harness({
+      options: { cacheProfiles: parseCacheProfiles({ kimi: { keepWarm: '1h' } }) },
+    });
+
+    await h.dispatch(post(JSON.stringify({ model: 'kimi-k3' }), {}, url), {
+      providerID: 'omniroute',
+      modelID: 'kimi-k3',
+    });
+
+    expect(h.sent[0]?.info).toMatchObject({ keptWarm: { by: 'entry', wire }, requestedTtl: '1h' });
+  });
+
+  test('a Claude turn is not reported as kept warm', async () => {
+    const h = harness();
+
+    await h.dispatch(post(JSON.stringify(chat('claude-opus-5-5'))), {
+      providerID: 'omniroute',
+      modelID: 'claude-opus-5-5',
+    });
+
+    expect(h.sent[0]?.info.keptWarm).toBeUndefined();
+  });
+
+  test('x-cache-ttl is the only thing removed, and the TTL stays 30m', async () => {
+    const h = harness();
+    const raw = JSON.stringify(chat('subq-savant-1.5'), null, 1);
+    const request = post(raw, { [SENTINEL_HEADER]: '1h' });
+    const headers = [...request.headers].filter(([name]) => name !== SENTINEL_HEADER);
+
+    const evt = await h.dispatch(request, savant);
+
+    expect(await evt.request.text()).toBe(raw);
+    expect([...evt.request.headers]).toEqual(headers);
+    expect(h.sent).toEqual([{ sessionID: 'ses_a', info: keptWarmInfo }]);
+  });
+
+  test("a Savant ping is aligned with the last turn's messages", async () => {
+    const h = harness();
+    await h.dispatch(post(JSON.stringify(chat('subq-savant-1.5'))), savant);
+    const drifted = chat('subq-savant-1.5', PING_PROMPT);
+    drifted.messages[1] = { role: 'user', content: 'rewritten by another plugin' };
+
+    const evt = await h.duringPing('ses_a', () =>
+      h.dispatch(post(JSON.stringify(drifted)), { ...savant, kind: 'generate' })
+    );
+
+    expect(await messagesOf(evt.request)).toEqual(chat('subq-savant-1.5', PING_PROMPT).messages);
+    expect(h.sent[1]?.info.isPing).toBe(true);
+  });
+
+  describe('a ping after a turn on the other kind of model', () => {
+    const RESPONSES_URL = 'https://omni.example/v1/responses';
+    const kimi = { providerID: 'omniroute', modelID: 'kimi-k3' };
+    const claude = { providerID: 'omniroute', modelID: 'claude-opus-5-5' };
+    const gpt = { providerID: 'omniroute', modelID: 'gpt-5.6' };
+    const keepKimi = {
+      options: { cacheProfiles: parseCacheProfiles({ kimi: { keepWarm: '30m' } }) },
+    };
+    const responses = (model: string) => ({
+      model,
+      input: [
+        { role: 'user', content: [{ type: 'input_text', text: 'hello' }] },
+        { role: 'assistant', content: [{ type: 'output_text', text: 'hi' }] },
+        { role: 'user', content: [{ type: 'input_text', text: 'again' }] },
+      ],
+    });
+    const PING_TAIL = [
+      { role: 'assistant', content: 'ok' },
+      { role: 'user', content: PING_PROMPT },
+    ];
+    /** The ping that follows `chat(model)`, with a changed first user message: an aligned one never equals its own body. */
+    const chatPing = (model: string) => {
+      const value = chat(model);
+      value.messages[1] = { role: 'user', content: 'rewritten by another plugin' };
+      return JSON.stringify({ ...value, messages: [...value.messages, ...PING_TAIL] });
+    };
+    const responsesPing = (model: string) =>
+      JSON.stringify({ model, input: [...responses(model).input, ...PING_TAIL] });
+    const CACHE_FIELDS = /cache_control|prompt_cache_/u;
+
+    /** Sends `raw` as a ping, and checks it leaves as the host built it. */
+    async function expectOwnBody(
+      h: ReturnType<typeof harness>,
+      raw: string,
+      target: { providerID: string; modelID: string },
+      url = CHAT_URL
+    ) {
+      const evt = await h.duringPing('ses_a', () =>
+        h.dispatch(post(raw, {}, url), { ...target, kind: 'generate' })
+      );
+      const sentBody = await evt.request.text();
+      expect(sentBody).not.toMatch(CACHE_FIELDS);
+      expect(sentBody).toBe(raw);
+      expect(evt.request.headers.get('anthropic-beta')).toBeNull();
+      expect(h.sent.at(-1)?.info).toMatchObject({ isPing: true, keptWarm: expect.anything() });
+    }
+
+    test.each([
+      ['Claude', 'Savant', claude, savant],
+      ['GPT-5.6', 'Savant', gpt, savant],
+      ['Claude', 'a keepWarm model', claude, kimi],
+      ['GPT-5.6', 'a keepWarm model', gpt, kimi],
+    ])('after a turn on %s, a ping to %s goes out as built', async (_a, _b, turn, target) => {
+      const h = harness(keepKimi);
+      await h.store.setSession('ses_a', { mode: '1h' });
+      const sentTurn = await h.dispatch(post(JSON.stringify(chat(turn.modelID))), turn);
+      expect(await sentTurn.request.text()).toMatch(CACHE_FIELDS);
+
+      await expectOwnBody(h, chatPing(target.modelID), target);
+    });
+
+    test('after a GPT-5.6 Responses turn, a ping to a keepWarm model goes out as built', async () => {
+      const h = harness(keepKimi);
+      await h.store.setSession('ses_a', { mode: '1h' });
+      const turn = await h.dispatch(
+        post(JSON.stringify(responses('gpt-5.6')), {}, RESPONSES_URL),
+        gpt
+      );
+      expect(await turn.request.text()).toMatch(CACHE_FIELDS);
+
+      await expectOwnBody(h, responsesPing('kimi-k3'), kimi, RESPONSES_URL);
+    });
+
+    test('an alias sent as Claude and answered by Savant pings as built, under the same model ID', async () => {
+      const profiles = new Map<string, CacheProfileId>([['omniroute/auto/fast', 'anthropic']]);
+      const alias = { providerID: 'omniroute', modelID: 'auto/fast' };
+      const h = harness({ profiles });
+      const turn = await h.dispatch(post(JSON.stringify(chat('subq-savant-1.5'))), alias);
+      expect(await turn.request.text()).toMatch(CACHE_FIELDS);
+      // What the response hook learns once the response names Savant.
+      profiles.set('omniroute/auto/fast', 'implicit');
+
+      await expectOwnBody(h, chatPing('subq-savant-1.5'), alias);
+      await expectOwnBody(h, chatPing('subq-savant-1.5'), alias);
+    });
+
+    test('after a GPT-5.6 WebSocket turn, a kept-warm ping over HTTP goes out as built', async () => {
+      const h = harness(keepKimi);
+      await h.store.setSession('ses_a', { mode: '1h' });
+      const send = createWsSendHook({
+        engine: h.engine,
+        options: h.options,
+        primaryMessages: h.primaryMessages,
+        profiles: h.profiles,
+        store: h.store,
+        turns: new SocketTurns(),
+      });
+      const frame = {
+        frame: JSON.stringify({ ...responses('gpt-5.6'), type: 'response.create' }),
+        kind: 'primary' as const,
+        model: { id: 'gpt-5.6', providerID: 'openai' },
+        sessionID: 'ses_a',
+      };
+      await send(frame);
+      expect(frame.frame).toMatch(CACHE_FIELDS);
+      expect(h.primaryMessages.size).toBe(1);
+
+      await expectOwnBody(h, responsesPing('kimi-k3'), kimi, RESPONSES_URL);
+    });
+
+    test.each([
+      ['Claude', claude],
+      ['GPT-5.6', gpt],
+    ])('a %s ping after a kept-warm turn keeps its own messages', async (_name, target) => {
+      const h = harness();
+      await h.dispatch(post(JSON.stringify(chat('subq-savant-1.5'))), savant);
+      const raw = chatPing(target.modelID);
+
+      const evt = await h.duringPing('ses_a', () =>
+        h.dispatch(post(raw), { ...target, kind: 'generate' })
+      );
+
+      expect(await messagesOf(evt.request)).toEqual(JSON.parse(raw).messages);
+    });
+
+    test.each([
+      ['Claude', claude],
+      ['GPT-5.6', gpt],
+    ])('a %s ping after its own turn is still aligned with it', async (_name, target) => {
+      const h = harness();
+      await h.store.setSession('ses_a', { mode: '1h' });
+      const turn = await h.dispatch(post(JSON.stringify(chat(target.modelID))), target);
+      const stored = await messagesOf(turn.request);
+
+      const evt = await h.duringPing('ses_a', () =>
+        h.dispatch(post(chatPing(target.modelID)), { ...target, kind: 'generate' })
+      );
+
+      expect(await messagesOf(evt.request)).toEqual([...stored, ...PING_TAIL]);
+    });
+  });
+
+  test('a keepWarm entry on a Claude-named model injects no cache_control and no beta header', async () => {
+    const h = harness({
+      options: { cacheProfiles: parseCacheProfiles({ claude: { keepWarm: '30m' } }) },
+    });
+    await h.store.setSession('ses_a', { mode: '1h' });
+    const raw = JSON.stringify(chat('claude-opus-5-5'));
+
+    const evt = await h.dispatch(post(raw), {
+      providerID: 'omniroute',
+      modelID: 'claude-opus-5-5',
+    });
+
+    expect(await evt.request.text()).toBe(raw);
+    expect(evt.request.headers.get('anthropic-beta')).toBeNull();
+  });
+
+  test("an implicit entry on an alias beats the body's Savant model", async () => {
+    const h = harness({ options: { cacheProfiles: parseCacheProfiles({ fast: 'implicit' }) } });
+    const raw = JSON.stringify(chat('subq-savant-1.5'));
+
+    const evt = await h.dispatch(post(raw), { providerID: 'omniroute', modelID: 'fast' });
+
+    expect(await evt.request.text()).toBe(raw);
+    expect(h.sent[0]?.info.requestedTtl).toBeNull();
+    expect(h.primaryMessages.size).toBe(0);
+  });
+
+  test.each(['anthropic', 'omniroute'])(
+    'with openaiCompatible off, a keepWarm /responses request from %s is not kept warm',
+    async (providerID) => {
+      const h = harness({
+        options: {
+          openaiCompatible: false,
+          cacheProfiles: parseCacheProfiles({ kimi: { keepWarm: '30m' } }),
+        },
+      });
+      const raw = JSON.stringify({ model: 'kimi-k3', input: [] });
+      const request = post(raw, { [SENTINEL_HEADER]: '1h' }, 'https://omni.example/v1/responses');
+
+      const evt = await h.dispatch(request, { providerID, modelID: 'kimi-k3' });
+
+      expect(await evt.request.text()).toBe(raw);
+      expect(h.sent.filter(({ info }) => info.requestedTtl !== null)).toEqual([]);
+      expect(h.primaryMessages.size).toBe(0);
+    }
+  );
 });

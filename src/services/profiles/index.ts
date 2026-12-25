@@ -1,7 +1,7 @@
-import type { CacheProfileId } from '../../models/cache.ts';
+import type { CacheProfileId, Ttl } from '../../models/cache.ts';
 import type { CacheProfile } from '../../models/profile.ts';
 import { anthropicProfile } from './anthropic.ts';
-import { implicitProfile } from './implicit.ts';
+import { implicitProfile, keptWarmProfile } from './implicit.ts';
 import { openaiProfile } from './openai.ts';
 
 /** Every cache profile by ID. */
@@ -11,7 +11,7 @@ const PROFILES: Record<CacheProfileId, CacheProfile> = {
   openai: openaiProfile,
 };
 
-/** The profile for an ID. */
-export function profileFor(id: CacheProfileId): CacheProfile {
-  return PROFILES[id];
+/** The profile for an ID; a keep-warm lifetime only applies to `implicit`. */
+export function profileFor(id: CacheProfileId, keepWarm?: Ttl): CacheProfile {
+  return id === 'implicit' && keepWarm !== undefined ? keptWarmProfile(keepWarm) : PROFILES[id];
 }

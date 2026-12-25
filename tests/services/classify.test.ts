@@ -1,7 +1,9 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 
 import { parseCacheProfiles } from '../../src/config/model-patterns.ts';
-import type { Wire } from '../../src/models/cache.ts';
+import { ANTHROPIC_PROVIDER_IDS } from '../../src/constants/anthropic.ts';
+import type { ModelRef, Wire } from '../../src/models/cache.ts';
+import type { KeepaliveRecord } from '../../src/models/keepalive.ts';
 import {
   classifyRequest,
   classifyRequestWithBody,
@@ -11,6 +13,7 @@ import {
   observedWireFor,
   profileForRoute,
   requestWire,
+  resumeUnderConfig,
   routeRequest,
   shouldInject,
   type Route,
@@ -690,6 +693,314 @@ describe('keepsWarm', () => {
       await keepsWarm(responses(), { providerID: 'omniroute', id: 'gpt-6-luna' }, noDeps)
     ).toBe(true);
     expect(await keepsWarm(chat('https://omni.example/v1/embeddings'), alias, noDeps)).toBe(false);
+  });
+});
+
+describe('keep-warm lifetime', () => {
+  const savant = { providerID: 'subq-llm', id: 'subq-llm/subq-savant-1.5' };
+  const fast = { providerID: 'subq-llm', id: 'fast' };
+  const post = (path: string, model?: string) =>
+    new Request(`https://api.example/v1${path}`, {
+      method: 'POST',
+      body: JSON.stringify(model === undefined ? {} : { model }),
+    });
+  const userDeps = { patterns: parseCacheProfiles({ kimi: { keepWarm: '1h' } }) };
+  const kimi = { providerID: 'some-proxy', id: 'kimi-k3' };
+
+  test('a Savant model ID on chat completions is kept warm, without a body parse', async () => {
+    for (const id of [savant.id, 'subq-savant-1.4']) {
+      const request = post('/chat/completions', 'claude-opus-5-5');
+      const clone = spyOn(request, 'clone');
+      expect(await classifyRequestWithBody(request, { ...savant, id }, noDeps, on)).toStrictEqual({
+        keepWarm: { by: 'savant', ttl: '30m' },
+        profile: 'implicit',
+        wire: 'openai-chat',
+      });
+      expect(clone).not.toHaveBeenCalled();
+    }
+  });
+
+  test("the body's model identifies Savant behind another ID", async () => {
+    expect(
+      await classifyRequestWithBody(post('/chat/completions', 'subq-savant-1.5'), fast, noDeps, on)
+    ).toStrictEqual({
+      keepWarm: { by: 'savant', ttl: '30m' },
+      profile: 'implicit',
+      wire: 'openai-chat',
+    });
+  });
+
+  test('Savant has no built-in lifetime on the other wires', async () => {
+    for (const path of ['/messages', '/responses']) {
+      const cls = await classifyRequestWithBody(post(path, 'subq-savant-1.5'), savant, noDeps, on);
+      expect(cls?.profile).toBe('implicit');
+      expect(cls?.keepWarm).toBeUndefined();
+    }
+    expect(classifySocketTurn(savant, noDeps, 'subq-savant-1.5')).toBe('implicit');
+    expect(await keepsWarm(post('/messages'), savant, noDeps)).toBe(false);
+  });
+
+  test('a name that only contains subq-savant- is not Savant', () => {
+    const cls = classifyRequest(chat(), { ...fast, id: 'my-subq-savant-1.5' }, noDeps);
+    expect(cls?.keepWarm).toBeUndefined();
+  });
+
+  test("a user's implicit entry opts Savant out", () => {
+    const deps = { patterns: parseCacheProfiles({ 'subq-savant': 'implicit' }) };
+    expect(classifyRequest(chat(), savant, deps)).toStrictEqual({
+      profile: 'implicit',
+      wire: 'openai-chat',
+    });
+  });
+
+  test('a learned profile does not beat a Savant model ID', () => {
+    const cls = classifyRequest(chat(), savant, { patterns: [], learned: () => 'anthropic' });
+    expect(cls).toStrictEqual({
+      keepWarm: { by: 'savant', ttl: '30m' },
+      profile: 'implicit',
+      wire: 'openai-chat',
+    });
+  });
+
+  test("a user's keepWarm entry applies on all three HTTP wires", () => {
+    for (const path of ['/messages', '/chat/completions', '/responses']) {
+      expect(classifyRequest(post(path), kimi, userDeps)).toMatchObject({
+        keepWarm: { by: 'entry', ttl: '1h' },
+        profile: 'implicit',
+      });
+    }
+    expect(
+      classifyRequest(post('/messages'), { ...kimi, providerID: 'anthropic' }, userDeps)
+    ).toStrictEqual({ profile: 'anthropic', wire: 'anthropic-messages' });
+  });
+
+  test("a user's keepWarm entry keeps a Messages-wire model warm", async () => {
+    expect(await keepsWarm(post('/messages'), kimi, userDeps)).toBe(true);
+  });
+
+  test('a socket turn of a keepWarm model stays implicit', () => {
+    expect(classifySocketTurn(kimi, userDeps)).toBe('implicit');
+  });
+
+  test('a kept-warm request is routed, neither managed nor rewritten', () => {
+    const route = routeRequest({
+      anthropicProvider: false,
+      cls: classifyRequest(chat(), savant, noDeps),
+      hasSentinel: false,
+      openaiCompatible: true,
+    });
+    expect(route).toMatchObject({
+      keepWarm: { by: 'savant', ttl: '30m' },
+      managed: false,
+      rewrites: false,
+    });
+  });
+});
+
+describe('openaiCompatible: false and the keep-warm lifetime', () => {
+  const keepWarm = { by: 'entry', ttl: '30m' } as const;
+  const route = (wire: Wire, openaiCompatible: boolean, anthropicProvider = false) =>
+    routeRequest({
+      anthropicProvider,
+      cls: { keepWarm, profile: 'implicit', wire },
+      hasSentinel: true,
+      openaiCompatible,
+    });
+
+  test.each(['openai-chat', 'openai-responses'] as const)('is dropped on %s', (wire) => {
+    for (const anthropicProvider of [false, true]) {
+      expect(route(wire, false, anthropicProvider).keepWarm).toBeUndefined();
+      expect(route(wire, true, anthropicProvider).keepWarm).toEqual(keepWarm);
+    }
+  });
+
+  test('stays on the Messages wire', () => {
+    expect(route('anthropic-messages', false).keepWarm).toEqual(keepWarm);
+  });
+});
+
+describe('resumeUnderConfig', () => {
+  const HOUR = 3_600_000;
+  const CONFIRMED_AT = 1_700_000_000_000;
+  const savant = { providerID: 'omniroute', id: 'subq-savant-1.5' };
+  const kimi = { providerID: 'omniroute', id: 'kimi-k3' };
+  /** A kept-warm session on an estimated 1h, confirmed at CONFIRMED_AT. */
+  const estimated: KeepaliveRecord = {
+    contextTokens: 80_000,
+    firstPrimaryContext: null,
+    keptWarm: { by: 'entry', wire: 'openai-chat' },
+    lastCache: null,
+    lastPing: null,
+    lastRequestAt: CONFIRMED_AT,
+    model: kimi,
+    originalExpiry: CONFIRMED_AT + 3 * HOUR,
+    pingsUsed: 0,
+    prefix1hTokens: null,
+    requestedTtl: '1h',
+    split: false,
+    stretchCharged: false,
+    stretchHits: 0,
+    ttl: '1h',
+    ttlSource: 'estimated',
+  };
+  const bySavant: KeepaliveRecord = {
+    ...estimated,
+    keptWarm: { by: 'savant', wire: 'openai-chat' },
+    model: savant,
+    originalExpiry: CONFIRMED_AT + 1.5 * HOUR,
+    requestedTtl: '30m',
+    ttl: '30m',
+  };
+  const resume = (
+    record: KeepaliveRecord,
+    cacheProfiles: Record<string, unknown> = {},
+    openaiWires = true
+  ) => resumeUnderConfig(record, { openaiWires, patterns: parseCacheProfiles(cacheProfiles) });
+
+  describe('a session that is not kept warm', () => {
+    const { keptWarm: _, ...unkept } = estimated;
+    const claude: ModelRef = { providerID: 'omniroute', id: 'claude-sonnet-4.5' };
+    const gpt: ModelRef = { providerID: 'omniroute', id: 'gpt-5.6' };
+    const managed = (
+      model: ModelRef,
+      ttlSource: KeepaliveRecord['ttlSource']
+    ): KeepaliveRecord => ({
+      ...unkept,
+      model,
+      ttlSource,
+    });
+
+    test.each([
+      ['Claude on a requested TTL', managed(claude, 'requested')],
+      ['Claude on a detected TTL', managed(claude, 'detected')],
+      ['GPT on a requested TTL', managed(gpt, 'requested')],
+      ['GPT on a detected TTL', managed(gpt, 'detected')],
+    ])('is dropped once its model is set to implicit: %s', (_name, record) => {
+      expect(resume(record, { '/claude|gpt/': 'implicit' })).toBeNull();
+    });
+
+    test.each(ANTHROPIC_PROVIDER_IDS)('resumes on %s, which ignores the entry', (providerID) => {
+      const record = managed({ ...claude, providerID }, 'requested');
+      expect(resume(record, { claude: 'implicit' })).toBe(record);
+    });
+
+    test.each([
+      ['no entry matches', { kimi: 'implicit' }],
+      ['the first match is anthropic', { claude: 'anthropic', sonnet: 'implicit' }],
+      ['the first match is openai', { claude: 'openai', sonnet: 'implicit' }],
+      ['the first match has a keepWarm', { claude: { keepWarm: '5m' }, sonnet: 'implicit' }],
+    ])('resumes as stored when %s', (_name, cacheProfiles) => {
+      const record = managed(claude, 'detected');
+      expect(resume(record, cacheProfiles)).toBe(record);
+    });
+
+    test('resumes with the OpenAI wires off, since its record does not name its wire', () => {
+      const record = managed(claude, 'requested');
+      expect(resume(record, {}, false)).toBe(record);
+    });
+
+    test('resumes with no model to match', () => {
+      const record: KeepaliveRecord = { ...unkept, model: null, ttlSource: 'requested' };
+      expect(resume(record, { claude: 'implicit' })).toBe(record);
+    });
+  });
+
+  test('an estimate that does not say why it was kept warm is dropped', () => {
+    const { keptWarm: _, ...record } = estimated;
+    expect(resume(record, { kimi: { keepWarm: '1h' } })).toBeNull();
+  });
+
+  test.each(['openai-chat', 'openai-responses'] as const)(
+    'with the OpenAI wires off, a session on %s is dropped',
+    (wire) => {
+      const record: KeepaliveRecord = { ...estimated, keptWarm: { by: 'entry', wire } };
+      const entry = { kimi: { keepWarm: '1h' } };
+      expect(resume(record, entry, false)).toBeNull();
+      expect(resume(record, entry)).toBe(record);
+    }
+  );
+
+  test('with the OpenAI wires off, one on the Messages wire resumes', () => {
+    const record: KeepaliveRecord = {
+      ...estimated,
+      keptWarm: { by: 'entry', wire: 'anthropic-messages' },
+    };
+    expect(resume(record, { kimi: { keepWarm: '1h' } }, false)).toBe(record);
+  });
+
+  test('Savant resumes with no entry, also under another model key', () => {
+    expect(resume(bySavant)).toBe(bySavant);
+    const alias = { ...bySavant, model: { providerID: 'omniroute', id: 'fast' } };
+    expect(resume(alias)).toBe(alias);
+  });
+
+  test("a user's entry decides over the Savant rule", () => {
+    expect(resume(bySavant, { 'subq-savant': 'implicit' })).toBeNull();
+    const byEntry = { keptWarm: { by: 'entry', wire: 'openai-chat' } } as const;
+    expect(resume(bySavant, { 'subq-savant': { keepWarm: '1h' } })).toMatchObject({
+      ...byEntry,
+      ttl: '1h',
+    });
+    expect(resume(bySavant, { 'subq-savant': { keepWarm: '30m' } })).toEqual({
+      ...bySavant,
+      ...byEntry,
+    });
+  });
+
+  test('a session kept warm by an entry is dropped once no entry keeps it warm', () => {
+    expect(resume(estimated)).toBeNull();
+    expect(resume(estimated, { kimi: 'implicit' })).toBeNull();
+  });
+
+  test('Savant falls back to its built-in lifetime once its entry is removed', () => {
+    expect(resume({ ...estimated, model: savant })).toEqual({ ...bySavant });
+  });
+
+  test.each(['anthropic-messages', 'openai-responses'] as const)(
+    'Savant on %s has no built-in lifetime to fall back to',
+    (wire) => {
+      const record = { ...estimated, keptWarm: { by: 'entry', wire }, model: savant } as const;
+      expect(resume(record, { 'subq-savant': { keepWarm: '1h' } })).toBe(record);
+      expect(resume(record)).toBeNull();
+    }
+  );
+
+  test('a kept-warm session with no model is dropped', () => {
+    expect(resume({ ...bySavant, model: null })).toBeNull();
+  });
+
+  test.each([
+    ['5m', 0.25],
+    ['12h', 36],
+  ] as const)('an estimate moves to a lifetime of %s', (ttl, hoursToExpiry) => {
+    expect(resume(estimated, { kimi: { keepWarm: ttl } })).toEqual({
+      ...estimated,
+      originalExpiry: CONFIRMED_AT + hoursToExpiry * HOUR,
+      requestedTtl: ttl,
+      ttl,
+    });
+  });
+
+  test('an estimate with no known expiry still has none', () => {
+    const record = { ...estimated, originalExpiry: null };
+    expect(resume(record, { kimi: { keepWarm: '5m' } })).toMatchObject({
+      originalExpiry: null,
+      ttl: '5m',
+    });
+  });
+
+  test('a detected TTL stays, and only the requested one follows the config', () => {
+    const detected: KeepaliveRecord = {
+      ...estimated,
+      originalExpiry: CONFIRMED_AT + 300_000,
+      ttl: '5m',
+      ttlSource: 'detected',
+    };
+    expect(resume(detected, { kimi: { keepWarm: '30m' } })).toEqual({
+      ...detected,
+      requestedTtl: '30m',
+    });
+    expect(resume(detected, { kimi: 'implicit' })).toBeNull();
   });
 });
 

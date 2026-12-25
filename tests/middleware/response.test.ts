@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
+import { parseCacheProfiles } from '../../src/config/model-patterns.ts';
 import type { PluginOptions } from '../../src/config/settings.ts';
 import { SKIPPED_PING_HEADER } from '../../src/constants/keepalive.ts';
 import { createResponseHook, type HttpResponseEvent } from '../../src/middleware/response.ts';
@@ -517,6 +518,21 @@ describe('createResponseHook on openai-chat', () => {
           identity: { model: 'claude-haiku-5-5' },
         },
       ]);
+    });
+
+    test('a keepWarm model whose response names it stays managed', async () => {
+      const { hook, observed } = harness({
+        options: { cacheProfiles: parseCacheProfiles({ kimi: { keepWarm: '30m' } }) },
+      });
+      await hook(
+        event({
+          model: { providerID: 'some-proxy', id: 'kimi-k3' },
+          request: new Request('https://proxy.example/v1/messages', { method: 'POST', body: '{}' }),
+          response: jsonResponse({ model: 'kimi-k3', usage: WRITE_1H }),
+        })
+      );
+      await flush();
+      expect(observed[0]?.info.unmanaged).toBe(false);
     });
 
     test('learns the model a streamed response reports', async () => {

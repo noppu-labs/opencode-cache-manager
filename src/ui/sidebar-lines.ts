@@ -182,8 +182,19 @@ function sidebarLines(
   };
   const cached: SidebarLine[] = snapshot.lastCache === null ? [] : [cachedLine(snapshot.lastCache)];
   if (snapshot.expiresAt === null) return [HEADER, ttl, ...cached];
+  // An estimated lifetime is a guess the cache may outlive, so it is never reported as expired.
+  const estimated = snapshot.ttlSource === 'estimated';
 
   if (now >= snapshot.expiresAt) {
+    if (estimated) {
+      return [
+        HEADER,
+        { bullet: 'warning', right: 'may have expired', text: 'status', tone: 'base' },
+        ...cached,
+        ttl,
+        ...savingsLines(snapshot),
+      ];
+    }
     return [
       HEADER,
       { bullet: 'error', right: 'expired', text: 'status', tone: 'base' },
@@ -203,7 +214,7 @@ function sidebarLines(
     },
     ...cached,
     {
-      right: `${formatClock(snapshot.expiresAt)} (${formatRemaining(snapshot.expiresAt - now)})`,
+      right: `${estimated ? '~' : ''}${formatClock(snapshot.expiresAt)} (${formatRemaining(snapshot.expiresAt - now)})`,
       text: 'expires',
       tone: 'base',
     },

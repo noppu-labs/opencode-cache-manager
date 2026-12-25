@@ -1,9 +1,9 @@
 import * as fc from 'fast-check';
 
 import { EXTENDED_CACHE_BETA, SENTINEL_HEADER } from '../../src/constants/anthropic.ts';
-import type { CacheTtlMode, CacheUsage, Ttl, Wire } from '../../src/models/cache.ts';
+import type { CacheTtlMode, CacheUsage, Wire } from '../../src/models/cache.ts';
 import type { RequestKind } from '../../src/models/keepalive.ts';
-import type { LedgerTotals, ModelPrice } from '../../src/models/savings.ts';
+import type { LedgerTotals, ModelPrice, WriteBasis } from '../../src/models/savings.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -218,7 +218,7 @@ const tokenish: fc.Arbitrary<unknown> = fc.oneof(
   fc.jsonValue().filter((value) => typeof value !== 'number')
 );
 
-const ttl = fc.constantFrom<Ttl>('5m', '1h', '30m', '12h');
+const writeBasis = fc.constantFrom<WriteBasis>('5m', '1h', '30m', '12h', 'estimated');
 const tokenCount = fc.integer({ max: 10_000_000, min: 0 });
 // Hundredths avoid denormals, where a ratio of two tiny floats overflows.
 const priceValue = fc.integer({ max: 100_000, min: 0 }).map((hundredths) => hundredths / 100);
@@ -259,7 +259,7 @@ export {
   handshakeHeaders,
   ledgerTotals,
   modelPrice,
-  ttl,
+  writeBasis,
   betaHeader,
   kind,
   looseBody,

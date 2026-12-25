@@ -7,17 +7,19 @@ import {
   TTL_MS,
 } from '../constants/keepalive.ts';
 import { OPENAI_TTLS } from '../constants/openai.ts';
-import { SAVINGS_EXPIRY_MARGIN_MS } from '../constants/savings.ts';
+import { ESTIMATED_RESCUE_FACTOR, SAVINGS_EXPIRY_MARGIN_MS } from '../constants/savings.ts';
 import type { CacheUsage, ModelRef, Ttl } from '../models/cache.ts';
 import type {
   CacheReadout,
   KeepaliveRecord,
   KeepaliveSnapshot,
+  KeptWarm,
   PingSkip,
   RequestKind,
   SkipReason,
+  TtlSource,
 } from '../models/keepalive.ts';
-import type { SavingsReadout } from '../models/savings.ts';
+import type { SavingsReadout, WriteBasis } from '../models/savings.ts';
 import { dbg } from '../utils/debug-log.ts';
 import type { KeepaliveStore } from './keepalive-store.ts';
 import type { SavingsLedger } from './savings-ledger.ts';
@@ -43,9 +45,11 @@ interface EngineDeps {
   persist?: Pick<KeepaliveStore, 'save' | 'remove'>;
 }
 
-/** `split`: the active mode is `hybrid` on a managed profile. */
+/** `split`: the active mode is `hybrid` on a profile that sets the TTL. */
 interface RequestInfo {
   requestedTtl: Ttl | null;
+  /** Set when `requestedTtl` is an assumed lifetime: the provider caches automatically and is asked for nothing. */
+  keptWarm?: KeptWarm;
   isPing: boolean;
   /** The request's last message is exactly the ping prompt; only such a request can be the host's retry of a ping. */
   pingPrompt?: boolean;
@@ -75,7 +79,10 @@ interface ResponseInfo {
 /** A return request that may rescue its stretch, decided by its response. */
 interface PendingReturn {
   contextBefore: number;
-  ttl: Ttl;
+  /** What the rescued stretch's cache writes are priced as. */
+  basis: WriteBasis;
+  /** The model of the stretch's last turn; null when unknown, which counts a return to any model. */
+  model: ModelRef | null;
   /** Tokens of the long-lived prefix on a split cache; null when unknown. */
   prefix: number | null;
   split: boolean;
@@ -83,9 +90,11 @@ interface PendingReturn {
 
 interface SessionState {
   ttl: Ttl | null;
-  ttlSource: 'detected' | 'requested' | null;
-  /** Null for sessions whose provider manages the cache itself. */
+  ttlSource: KeepaliveSnapshot['ttlSource'];
+  /** Null for sessions with nothing to keep warm. */
   requestedTtl: Ttl | null;
+  /** Set when the latest primary or compaction request had an assumed lifetime; `ttlSource` says whether that is the TTL in use. */
+  keptWarm: KeptWarm | undefined;
   lastRequestAt: number | null;
   /** Send time of the latest non-ping request, whether or not it has succeeded yet. */
   requestSentAt: number | null;
@@ -119,14 +128,17 @@ interface SessionState {
   childResult: boolean | null;
   lastEmitted: string;
   showSavings: boolean;
-  /** When the cache expires without pings: the latest real primary or compaction confirmation plus its TTL. */
+  /**
+   * When the cache is gone without pings: the latest real primary or compaction confirmation plus its TTL, or plus
+   * ESTIMATED_RESCUE_FACTOR times an estimated one, which the cache may well outlive.
+   */
   originalExpiry: number | null;
   /** Hit pings since the latest real request. */
   stretchHits: number;
   /** A ping was charged since the ledger last heard of a new stretch. */
   stretchCharged: boolean;
-  /** The TTL the latest ping was sent on, which its cost is charged at. */
-  pingTtl: Ttl | null;
+  /** What the latest ping's cost is charged at, set when it fires. */
+  pingBasis: WriteBasis | null;
   /** Bumped by every real request; a ping charged under another value was answered after its stretch ended. */
   stretch: number;
   pingStretch: number;
@@ -146,6 +158,31 @@ interface SessionState {
   lastPersisted: string | null;
 }
 
+/** The TTL in use is an assumed lifetime, not one asked for or reported. */
+function isOnEstimate(state: SessionState): boolean {
+  return state.ttlSource === 'estimated';
+}
+
+function writeBasis(state: SessionState): WriteBasis | null {
+  return isOnEstimate(state) ? 'estimated' : state.ttl;
+}
+
+/** The `ttlSource` of a TTL taken from the session's latest turn rather than from a response. */
+function requestedSource(state: SessionState): Exclude<TtlSource, 'detected'> {
+  return state.keptWarm === undefined ? 'requested' : 'estimated';
+}
+
+/** The response shows a cache, or comes from a provider that caches automatically and need not report its writes. */
+function countsAsCached(state: SessionState, usage: CacheUsage): boolean {
+  return state.keptWarm !== undefined || hasCacheActivity(usage);
+}
+
+function expiryWithoutPings(state: SessionState): number | null {
+  if (state.ttl === null || state.confirmedAt === null) return null;
+  const lifetimes = isOnEstimate(state) ? ESTIMATED_RESCUE_FACTOR : 1;
+  return state.confirmedAt + lifetimes * TTL_MS[state.ttl];
+}
+
 /** The turn moves to another model, or its requested TTL to the other family (5m/1h vs 30m/12h). */
 function switchesCache(
   requested: Ttl,
@@ -156,6 +193,32 @@ function switchesCache(
   if (before !== null && OPENAI_TTLS.has(requested) !== OPENAI_TTLS.has(before)) return true;
   if (model === undefined || previousModel === null) return false;
   return !sameModel(model, previousModel);
+}
+
+/**
+ * Takes the model and requested TTL of a session turn, and drops a TTL in use that no longer describes its cache: a
+ * detected one when the session starts or stops being kept warm, or as `switchesCache` says; an estimate, or a
+ * requested TTL on a kept-warm turn, on the next turn that asks for a TTL. An unmanaged turn (`requestedTtl: null`)
+ * leaves it as it is.
+ */
+function followRequest(state: SessionState, info: RequestInfo): void {
+  const { model, requestedTtl: requested } = info;
+  const previousTtl = state.requestedTtl;
+  const previousModel = state.model;
+  const wasKeptWarm = state.keptWarm !== undefined;
+  if (model) state.model = model;
+  state.requestedTtl = requested;
+  state.keptWarm = info.keptWarm;
+  if (requested === null) return;
+  const isKeptWarm = state.keptWarm !== undefined;
+  const outdated =
+    state.ttlSource === 'detected'
+      ? wasKeptWarm !== isKeptWarm ||
+        switchesCache(requested, previousTtl ?? state.ttl, model, previousModel)
+      : isOnEstimate(state) || (isKeptWarm && state.ttlSource === 'requested');
+  if (!outdated) return;
+  state.ttl = requested;
+  state.ttlSource = requestedSource(state);
 }
 
 function sameModel(left: ModelRef, right: ModelRef): boolean {
@@ -187,7 +250,7 @@ function confirmTurn(
   usage: CacheUsage | undefined
 ): void {
   if (model !== null && state.confirmedModel !== null && !sameModel(model, state.confirmedModel)) {
-    state.cacheSeen = usage !== undefined && hasCacheActivity(usage);
+    state.cacheSeen = usage !== undefined && countsAsCached(state, usage);
   }
   state.confirmedModel = model;
   state.lastTurnFailed = false;
@@ -242,20 +305,7 @@ class KeepaliveEngine {
       this.startStretch(sessionID, state);
       state.split = info.split === true;
       state.lastTurnFailed = false;
-      const previousTtl = state.requestedTtl;
-      const previousModel = state.model;
-      if (info.model) state.model = info.model;
-      state.requestedTtl = info.requestedTtl;
-      // A detected TTL describes one model's cache: a model switch, or a requested TTL moving to the other family (5m/1h vs 30m/12h), drops it.
-      const requested = info.requestedTtl;
-      if (
-        state.ttlSource === 'detected' &&
-        requested !== null &&
-        switchesCache(requested, previousTtl ?? state.ttl, info.model, previousModel)
-      ) {
-        state.ttl = requested;
-        state.ttlSource = 'requested';
-      }
+      followRequest(state, info);
     }
     state.pingsUsed = 0;
     state.lastPing = null;
@@ -490,10 +540,7 @@ class KeepaliveEngine {
     }
     if (sessionTurn) {
       confirmTurn(state, info.model ?? state.model, info.usage);
-      state.originalExpiry =
-        state.ttl === null || state.confirmedAt === null
-          ? null
-          : state.confirmedAt + TTL_MS[state.ttl];
+      state.originalExpiry = expiryWithoutPings(state);
     }
     if (info.kind === 'primary' && info.stopReason === 'tool_use') state.busy = true;
   }
@@ -521,7 +568,7 @@ class KeepaliveEngine {
 
   /**
    * A real primary or compaction request may rescue its stretch when the stretch had a hit
-   * ping and the request goes out past the margin after the cache would have expired without pings.
+   * ping and the request goes out past the margin after the cache would have been gone without pings.
    */
   private returnCheck(state: SessionState, now: number, split: boolean): PendingReturn | null {
     if (
@@ -531,21 +578,26 @@ class KeepaliveEngine {
     ) {
       return null;
     }
-    if (state.ttl === null || state.contextTokens === null) return null;
+    const basis = writeBasis(state);
+    if (basis === null || state.contextTokens === null) return null;
     const openai = state.requestedTtl !== null && OPENAI_TTLS.has(state.requestedTtl);
     return {
+      basis,
       contextBefore: state.contextTokens,
+      model: state.model,
       // Claude prefers the measured 1h write and falls back to the estimate when its wire reports no split.
       prefix: openai
         ? state.firstPrimaryContext
         : (state.prefix1hTokens ?? state.firstPrimaryContext),
       // Either side being split means the long-lived prefix may have stayed warm on its own.
       split: state.split || split,
-      ttl: state.ttl,
     };
   }
 
-  /** Reports the rescue when the return read the cache warm; a split cache counts only the part past the prefix. */
+  /**
+   * Reports the rescue when the return read the cache warm; a split cache counts only the part past the prefix. A
+   * return to a model other than that of the stretch's last turn counts nothing: its cache is not the one that turn left.
+   */
   private resolveReturn(
     sessionID: string,
     state: SessionState,
@@ -555,13 +607,14 @@ class KeepaliveEngine {
     const { usage } = info;
     const ref = info.model ?? state.model;
     if (!usage || !ref || usage.cacheReadTokens < HIT_RATIO * pending.contextBefore) return;
+    if (pending.model !== null && !sameModel(ref, pending.model)) return;
     let avoided = usage.cacheReadTokens;
     if (pending.split) avoided = pending.prefix === null ? 0 : avoided - pending.prefix;
     if (avoided <= 0) return;
     const model = { ref, reportedModel: info.reportedModel };
     const returnContext = contextTokens(usage);
     this.report(async (ledger) =>
-      ledger.stretchRescued(sessionID, model, avoided, pending.ttl, returnContext)
+      ledger.stretchRescued(sessionID, model, avoided, pending.basis, returnContext)
     );
   }
 
@@ -572,13 +625,13 @@ class KeepaliveEngine {
     info: ResponseInfo
   ): void {
     const ref = info.model ?? state.model;
-    const ttl = state.pingTtl;
-    if (!ref || ttl === null) return;
+    const basis = state.pingBasis;
+    if (!ref || basis === null) return;
     // A late ping's cost belongs to the stretch that ended, not to the one now shown.
     const inStretch = state.pingStretch === state.stretch;
     if (inStretch) state.stretchCharged = true;
     const model = { ref, reportedModel: info.reportedModel };
-    this.report(async (ledger) => ledger.pingCharged(sessionID, model, usage, ttl, inStretch));
+    this.report(async (ledger) => ledger.pingCharged(sessionID, model, usage, basis, inStretch));
   }
 
   /** A real request ends the stretch; the ledger only needs to hear of it after a charged ping. */
@@ -643,6 +696,7 @@ class KeepaliveEngine {
       generation: 0,
       hostRetrySentAt: null,
       inflight: null,
+      keptWarm: undefined,
       lastCache: null,
       lastEmitted: '',
       lastPersisted: null,
@@ -656,9 +710,9 @@ class KeepaliveEngine {
       nextPingAt: null,
       originalExpiry: null,
       pendingReturn: null,
+      pingBasis: null,
       pingPending: false,
       pingStretch: 0,
-      pingTtl: null,
       pingsUsed: 0,
       prefix1hTokens: null,
       requestSentAt: null,
@@ -709,6 +763,7 @@ class KeepaliveEngine {
     return {
       contextTokens: state.contextTokens,
       firstPrimaryContext: state.firstPrimaryContext,
+      ...(state.keptWarm === undefined ? {} : { keptWarm: state.keptWarm }),
       lastCache: state.lastCache,
       lastPing: state.lastPing,
       lastRequestAt,
@@ -755,8 +810,8 @@ class KeepaliveEngine {
 
   /** Updates cacheSeen and the TTL from a response that carries usage. */
   private learn(state: SessionState, usage: CacheUsage): void {
-    const active = hasCacheActivity(usage);
-    if (active) state.cacheSeen = true;
+    const cached = countsAsCached(state, usage);
+    if (cached) state.cacheSeen = true;
     const detected = grantedTtl(usage);
     const granted =
       state.requestedTtl === '12h' && detected === '30m' && keeps12h(state, usage)
@@ -765,9 +820,9 @@ class KeepaliveEngine {
     if (granted) {
       state.ttl = granted;
       state.ttlSource = 'detected';
-    } else if (active && state.requestedTtl !== null && state.ttlSource !== 'detected') {
+    } else if (cached && state.requestedTtl !== null && state.ttlSource !== 'detected') {
       state.ttl = state.requestedTtl;
-      state.ttlSource = 'requested';
+      state.ttlSource = requestedSource(state);
     }
   }
 
@@ -896,7 +951,7 @@ class KeepaliveEngine {
 
     state.pingsUsed++;
     state.nextPingAt = null;
-    state.pingTtl = state.ttl;
+    state.pingBasis = writeBasis(state);
     state.pingStretch = state.stretch;
     state.hostRetrySentAt = null;
     const inflight: PingInFlight = {

@@ -77,6 +77,55 @@ describe('KeepaliveStore', () => {
     expect(restored).toEqual([{ record, sessionID: 's1' }]);
   });
 
+  test('a kept-warm record comes back with why it is one', async () => {
+    const kv = storage();
+    const estimated: KeepaliveRecord = {
+      ...record,
+      requestedTtl: '30m',
+      keptWarm: { by: 'savant', wire: 'openai-chat' },
+      ttl: '30m',
+      ttlSource: 'estimated',
+    };
+    new KeepaliveStore(kv, owner()).save('s1', estimated);
+    await settle();
+
+    expect(await new KeepaliveStore(kv, owner()).restorable(NOW)).toEqual([
+      { record: estimated, sessionID: 's1' },
+    ]);
+  });
+
+  test('a record written by 0.12.2 still loads', async () => {
+    const kv = storage();
+    // Spelled out rather than built from `record`, so a field added to the type cannot slip in here.
+    const fields = {
+      contextTokens: 80_000,
+      firstPrimaryContext: 20_000,
+      lastCache: { read: 79_000, total: 80_000 },
+      lastPing: 'hit',
+      lastRequestAt: NOW - 60_000,
+      model: { id: 'gpt-5.6', providerID: 'openai' },
+      originalExpiry: NOW + 100_000,
+      pingsUsed: 2,
+      prefix1hTokens: null,
+      requestedTtl: '30m',
+      split: true,
+      stretchCharged: true,
+      stretchHits: 2,
+      ttl: '30m',
+      ttlSource: 'requested',
+    } satisfies KeepaliveRecord;
+    kv.data.set(`${KEEPALIVE_KEY_PREFIX}s1`, {
+      ...fields,
+      directory: '/repo',
+      pid: MY_PID,
+      version: 1,
+    });
+
+    const restored = await new KeepaliveStore(kv, owner()).restorable(NOW);
+
+    expect(restored).toStrictEqual([{ record: fields, sessionID: 's1' }]);
+  });
+
   test('another directory does not restore it, and leaves it stored', async () => {
     const kv = storage();
     new KeepaliveStore(kv, owner()).save('s1', record);
@@ -168,6 +217,10 @@ describe('KeepaliveStore', () => {
       'a TTL naming an inherited property',
       { ...record, directory: '/repo', pid: MY_PID, ttl: 'constructor', version: 1 },
     ],
+    [
+      'an unknown TTL source',
+      { ...record, directory: '/repo', pid: MY_PID, ttlSource: 'guessed', version: 1 },
+    ],
     ['an unknown TTL', { ...record, directory: '/repo', pid: MY_PID, ttl: '9h', version: 1 }],
     [
       'a non-numeric request time',
@@ -176,6 +229,26 @@ describe('KeepaliveStore', () => {
   ])('%s is dropped rather than restored', async (_name, stored) => {
     const kv = storage();
     kv.data.set(`${KEEPALIVE_KEY_PREFIX}s1`, stored);
+
+    expect(await new KeepaliveStore(kv, owner()).restorable(NOW)).toEqual([]);
+    expect(kv.data.size).toBe(0);
+  });
+
+  test.each([
+    ['a boolean', true],
+    ['null', null],
+    ['no wire', { by: 'entry' }],
+    ['an unknown wire', { by: 'entry', wire: 'gopher' }],
+    ['an unknown reason', { by: 'magic', wire: 'openai-chat' }],
+  ])('a malformed keptWarm, %s, drops the record', async (_name, keptWarm) => {
+    const kv = storage();
+    kv.data.set(`${KEEPALIVE_KEY_PREFIX}s1`, {
+      ...record,
+      directory: '/repo',
+      keptWarm,
+      pid: MY_PID,
+      version: 1,
+    });
 
     expect(await new KeepaliveStore(kv, owner()).restorable(NOW)).toEqual([]);
     expect(kv.data.size).toBe(0);
@@ -234,7 +307,195 @@ describe('KeepaliveStore', () => {
     store.save('s1', { ...record, pingsUsed: 3 });
     await settle();
 
-    const [entry] = await store.restorable(NOW);
+    const [entry] = await new KeepaliveStore(kv, owner()).restorable(NOW);
     expect(entry?.record.pingsUsed).toBe(3);
+  });
+});
+
+describe('KeepaliveStore.restorable under the current config', () => {
+  const stored = (directory: string, pid: number, from = record) => ({
+    ...from,
+    directory,
+    pid,
+    version: 1,
+  });
+  const KEY = `${KEEPALIVE_KEY_PREFIX}mine`;
+
+  test("removes its own record that may not resume, without asking about others'", async () => {
+    const kv = storage();
+    kv.data.set(KEY, stored('/repo', MY_PID));
+    kv.data.set(`${KEEPALIVE_KEY_PREFIX}elsewhere`, stored('/elsewhere', MY_PID));
+    kv.data.set(`${KEEPALIVE_KEY_PREFIX}running`, stored('/repo', OTHER_PID));
+    const store = new KeepaliveStore(kv, owner('/repo', MY_PID, [MY_PID, OTHER_PID]));
+    const asked: KeepaliveRecord[] = [];
+
+    const restored = await store.restorable(NOW, (candidate) => {
+      asked.push(candidate);
+      return null;
+    });
+
+    expect(restored).toEqual([]);
+    expect(asked).toEqual([record]);
+    expect([...kv.data.keys()].toSorted()).toEqual([
+      `${KEEPALIVE_KEY_PREFIX}elsewhere`,
+      `${KEEPALIVE_KEY_PREFIX}running`,
+    ]);
+  });
+
+  test('an unchanged record is not written again', async () => {
+    const kv = storage();
+    const value = stored('/repo', MY_PID);
+    kv.data.set(KEY, value);
+
+    const restored = await new KeepaliveStore(kv, owner()).restorable(
+      NOW,
+      (candidate) => candidate
+    );
+
+    expect(restored).toEqual([{ record, sessionID: 'mine' }]);
+    expect(kv.data.get(KEY)).toBe(value);
+  });
+
+  test.each([
+    ['its own', MY_PID],
+    ['a gone process', OTHER_PID],
+  ])('an adjusted record of %s is handed back and stored', async (_name, pid) => {
+    const kv = storage();
+    kv.data.set(KEY, stored('/repo', pid));
+    const adjusted: KeepaliveRecord = { ...record, ttl: '1h' };
+
+    const restored = await new KeepaliveStore(kv, owner()).restorable(NOW, () => adjusted);
+
+    expect(restored).toEqual([{ record: adjusted, sessionID: 'mine' }]);
+    expect(kv.data.get(KEY)).toEqual(stored('/repo', MY_PID, adjusted));
+  });
+
+  test('a failed write of an adjusted record costs neither it nor the records after it', async () => {
+    const kv = storage();
+    for (const id of ['a', 'b', 'c']) {
+      kv.data.set(`${KEEPALIVE_KEY_PREFIX}${id}`, stored('/repo', MY_PID));
+    }
+    const { set } = kv;
+    kv.set = async (key, value) => {
+      if (key.endsWith('/b')) throw new Error('disk full');
+      await set(key, value);
+    };
+    const adjusted: KeepaliveRecord = { ...record, ttl: '1h' };
+
+    const restored = await new KeepaliveStore(kv, owner()).restorable(NOW, () => adjusted);
+
+    expect(restored).toEqual(['a', 'b', 'c'].map((sessionID) => ({ record: adjusted, sessionID })));
+  });
+
+  test('a failed remove of a rejected record costs neither the records after it nor its rejection', async () => {
+    const kv = storage();
+    for (const id of ['a', 'b', 'c']) {
+      kv.data.set(`${KEEPALIVE_KEY_PREFIX}${id}`, stored('/repo', MY_PID));
+    }
+    const rejected: KeepaliveRecord = { ...record, model: { id: 'kimi-k3', providerID: 'omni' } };
+    kv.data.set(`${KEEPALIVE_KEY_PREFIX}b`, stored('/repo', MY_PID, rejected));
+    kv.remove = async () => {
+      throw new Error('disk full');
+    };
+
+    const restored = await new KeepaliveStore(kv, owner()).restorable(NOW, (candidate) =>
+      candidate.model?.id === 'kimi-k3' ? null : candidate
+    );
+
+    expect(restored).toEqual(['a', 'c'].map((sessionID) => ({ record, sessionID })));
+  });
+
+  test("a gone process's record that cannot be claimed is not restored", async () => {
+    const kv = storage();
+    kv.data.set(KEY, stored('/repo', OTHER_PID));
+    kv.set = async () => {
+      throw new Error('disk full');
+    };
+
+    expect(await new KeepaliveStore(kv, owner()).restorable(NOW)).toEqual([]);
+    expect(kv.data.get(KEY)).toMatchObject({ pid: OTHER_PID });
+  });
+
+  test.each([
+    ['adjusted', { ...record, ttl: '1h' }],
+    ['dropped', null],
+  ] as const)(
+    'a save made during the scan survives the older record being %s',
+    async (_name, to) => {
+      const kv = storage();
+      kv.data.set(KEY, stored('/repo', MY_PID));
+      const store = new KeepaliveStore(kv, owner());
+      const newer: KeepaliveRecord = { ...record, lastRequestAt: NOW };
+      const { scan } = kv;
+      kv.scan = async (input) => {
+        const page = await scan(input);
+        store.save('mine', newer);
+        await settle();
+        return page;
+      };
+
+      await store.restorable(NOW, () => to);
+      await settle();
+
+      expect(kv.data.get(KEY)).toEqual(stored('/repo', MY_PID, newer));
+    }
+  );
+
+  test('a save made while an adjusted record is being written lands after it', async () => {
+    const kv = storage();
+    kv.data.set(KEY, stored('/repo', MY_PID));
+    const store = new KeepaliveStore(kv, owner());
+    const newer: KeepaliveRecord = { ...record, lastRequestAt: NOW };
+    const { set } = kv;
+    kv.set = async (key, value) => {
+      kv.set = set;
+      store.save('mine', newer);
+      await settle();
+      await set(key, value);
+    };
+
+    await store.restorable(NOW, (candidate) => ({ ...candidate, ttl: '1h' }));
+    await settle();
+
+    expect(kv.data.get(KEY)).toEqual(stored('/repo', MY_PID, newer));
+  });
+
+  test('a session on a longer lifetime outlasts its first one across a second restart', async () => {
+    const kv = storage();
+    kv.data.set(KEY, stored('/repo', MY_PID));
+    const lengthen = (candidate: KeepaliveRecord): KeepaliveRecord => ({ ...candidate, ttl: '1h' });
+    await new KeepaliveStore(kv, owner()).restorable(NOW, lengthen);
+
+    const later = NOW + TTL_MS['5m'];
+
+    expect(await new KeepaliveStore(kv, owner()).restorable(later, lengthen)).toHaveLength(1);
+  });
+
+  test('a record whose shorter lifetime has already passed is removed', async () => {
+    const kv = storage();
+    const lastRequestAt = NOW - TTL_MS['5m'];
+    kv.data.set(KEY, stored('/repo', MY_PID, { ...record, lastRequestAt, ttl: '1h' }));
+
+    const restored = await new KeepaliveStore(kv, owner()).restorable(NOW, (candidate) => ({
+      ...candidate,
+      ttl: '5m',
+    }));
+
+    expect(restored).toEqual([]);
+    expect(kv.data.size).toBe(0);
+  });
+
+  test('a record already past its stored lifetime is removed without asking for a longer one', async () => {
+    const kv = storage();
+    const lastRequestAt = NOW - TTL_MS['5m'];
+    kv.data.set(KEY, stored('/repo', MY_PID, { ...record, lastRequestAt }));
+
+    const restored = await new KeepaliveStore(kv, owner()).restorable(NOW, (candidate) => ({
+      ...candidate,
+      ttl: '1h',
+    }));
+
+    expect(restored).toEqual([]);
+    expect(kv.data.size).toBe(0);
   });
 });

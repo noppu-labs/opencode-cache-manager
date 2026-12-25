@@ -87,6 +87,7 @@ const COMPILED_SIDEBAR = 'src/ui/sidebar.compiled.js';
 
 /** The exact ship set: metadata, docs, every source file and the compiled sidebar. Nothing else. */
 const SHIP_FILES = [
+  'CHANGELOG.md',
   'LICENSE',
   'README.md',
   'package.json',
@@ -142,7 +143,12 @@ describe('npm package manifest', () => {
   });
 
   test('files whitelist covers exactly the ship set', () => {
-    expect((manifest.files ?? []).toSorted()).toEqual(['LICENSE', 'README.md', 'src']);
+    expect((manifest.files ?? []).toSorted()).toEqual([
+      'CHANGELOG.md',
+      'LICENSE',
+      'README.md',
+      'src',
+    ]);
   });
 });
 
