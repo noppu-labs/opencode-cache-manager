@@ -102,7 +102,9 @@ SubQ publishes no cache lifetime. Responses report cache reads but not writes. S
 | 16k tokens       | every check up to 60 minutes; none from 90 minutes        |
 | 800k tokens      | 1 of 2 at 45 minutes, 3 of 3 at 60 minutes, 0 of 3 at 100 |
 
-Every ping hit: 26 of 26 on the 16k prompt (every 25 or 50 minutes) and 15 of 15 on the 800k prompt (every 20 minutes).
+In those measurements, sent straight to SubQ, every ping hit: 26 of 26 on the 16k prompt (every 25 or 50 minutes) and 15 of 15 on the 800k prompt (every 20 minutes).
+
+Two OpenCode sessions through a proxy, on a 68k prompt, had one ping each after 25 minutes. The ping of 24 December hit. The ping of 25 December missed: it read 384 tokens from cache and cost the full input price. It did store the prompt again, and the next turn, 9 minutes later, read all but 50 tokens from cache. The cause of the miss is not known, so a Savant cache can be gone before the first ping.
 
 ## Claude Agent
 

@@ -16,7 +16,8 @@ No setting has to change. If your `plugins` entry has a version range, change it
 
 - SubQ Savant sessions on Chat Completions are now pinged by default, which costs money. A session of
   50,000 tokens or more gets a ping every 25 minutes, up to 5 per idle stretch (your `maxPings`), and
-  each one costs about a tenth of the prompt's input price. To turn it off, set
+  each one costs about a tenth of the prompt's input price, or the full price if the cache is already
+  gone, which stops the pings until your next turn. To turn it off, set
   `"cacheProfiles": { "subq-savant": "implicit" }`, or use your own model key if it has another name.
 - On every model, Claude and GPT-5.6+ included, a saving counts only when you return on the model of
   the idle stretch. `saved` can grow more slowly if you switch models. Totals already recorded do not
