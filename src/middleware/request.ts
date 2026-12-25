@@ -15,6 +15,7 @@ import {
   type RouteInput,
   canBePinged,
   classifyRequestWithBody,
+  dependsOnLearning,
   isAnthropicProvider,
   profileForRoute,
   routeRequest,
@@ -53,7 +54,7 @@ interface HttpRequestEvent {
 
 interface RequestHookDeps {
   store: SettingsStore;
-  engine: Pick<KeepaliveEngine, 'pingSkipped' | 'pingVerdict' | 'requestSent'> & {
+  engine: Pick<KeepaliveEngine, 'isKeepingWarm' | 'pingSkipped' | 'pingVerdict' | 'requestSent'> & {
     snapshot: (sessionID: string) => Pick<KeepaliveSnapshot, 'skipReason'>;
   };
   pings: PingTracker;
@@ -124,15 +125,26 @@ function endSchedule(
 }
 
 /**
- * A ping on a route that cannot keep the session warm. The prompt tells it from another caller's `generate` made while
- * one is pending, which must go out and leave the schedule alone.
+ * A ping on a route that cannot keep the session warm. One to the model being kept warm is not, when only that model's
+ * learned profile may have changed: it goes out, and its hit or miss decides. The prompt tells a ping from another
+ * caller's `generate` made while one is pending, which must go out and leave the schedule alone.
  */
 async function isUnmanagedPing(
-  { kind, request, sessionID }: HttpRequestEvent,
+  { kind, model, request, sessionID }: HttpRequestEvent,
   route: Route,
-  { options, pings }: Pick<RequestHookDeps, 'options' | 'pings'>
+  { engine, options, pings }: Pick<RequestHookDeps, 'engine' | 'options' | 'pings'>
 ): Promise<boolean> {
   if (!pings.isPing(kind, sessionID) || canBePinged(route, options.openaiCompatible)) return false;
+  try {
+    if (
+      dependsOnLearning(route, model, options.cacheProfiles) &&
+      engine.isKeepingWarm(sessionID, model)
+    ) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
   return carriesPingPrompt(request);
 }
 
@@ -343,7 +355,7 @@ function createRequestHook({
       openaiCompatible: options.openaiCompatible,
     };
     const route = routeRequest(input);
-    if (!(await isUnmanagedPing(evt, route, { options, pings }))) {
+    if (!(await isUnmanagedPing(evt, route, { engine, options, pings }))) {
       await send(evt, input, route);
       return;
     }

@@ -236,6 +236,20 @@ function canBePinged(route: Route, openaiCompatible: boolean): boolean {
   return (wire ?? observedWire) === observedWire && profileFor(id, keepWarm?.ttl).pings;
 }
 
+/**
+ * True when only a learned entry can make the route's model Claude: the Messages wire with no pattern for the model.
+ * That entry is shared by every session, so another one's rejected request or response can drop it under a warm cache.
+ * OpenCode sets the breakpoints on this wire itself, so a ping can still hit without it; on the OpenAI wires the plugin
+ * adds them, so there it cannot.
+ */
+function dependsOnLearning(
+  route: Route,
+  model: ModelRef,
+  patterns: readonly ProfilePattern[]
+): boolean {
+  return route.wire === 'anthropic-messages' && matchProfilePatterns(patterns, model) === undefined;
+}
+
 /** True when `request`, classified as the Messages-wire request hook does (body included), goes through a profile that pings. */
 async function keepsWarm(request: Request, ref: ModelRef, deps: ClassifyDeps): Promise<boolean> {
   const cls = await classifyRequestWithBody(request, ref, deps, { openaiWires: false });
@@ -322,6 +336,7 @@ export {
   routeRequest,
   profileForRoute,
   canBePinged,
+  dependsOnLearning,
   keepsWarm,
   resumeUnderConfig,
   shouldInject,

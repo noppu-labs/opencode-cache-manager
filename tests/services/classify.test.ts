@@ -8,6 +8,7 @@ import {
   classifyRequest,
   classifyRequestWithBody,
   classifySocketTurn,
+  dependsOnLearning,
   isAnthropicMessagesRequest,
   keepsWarm,
   observedWireFor,
@@ -1141,6 +1142,33 @@ describe('profileForRoute', () => {
     expect(pick({ cls, openaiCompatible: true })).toBe('implicit');
     expect(pick({ cls, openaiCompatible: true, hasSentinel: true })).toBe('implicit');
     expect(pick({ cls, openaiCompatible: true, anthropicProvider: true })).toBe('implicit');
+  });
+});
+
+describe('dependsOnLearning', () => {
+  const ref = { id: 'combo', providerID: 'omniroute' };
+  const depends = (wire: Wire, patterns: Record<string, unknown> = {}) =>
+    dependsOnLearning(
+      routeRequest({
+        anthropicProvider: false,
+        cls: { profile: 'implicit', wire },
+        hasSentinel: false,
+        openaiCompatible: true,
+      }),
+      ref,
+      parseCacheProfiles(patterns)
+    );
+
+  test('is true only on the Messages wire', () => {
+    expect(depends('anthropic-messages')).toBe(true);
+    expect(depends('openai-chat')).toBe(false);
+    expect(depends('openai-responses')).toBe(false);
+  });
+
+  test("is false once any of the user's patterns matches the model", () => {
+    expect(depends('anthropic-messages', { combo: 'implicit' })).toBe(false);
+    expect(depends('anthropic-messages', { combo: 'anthropic' })).toBe(false);
+    expect(depends('anthropic-messages', { kimi: 'implicit' })).toBe(true);
   });
 });
 

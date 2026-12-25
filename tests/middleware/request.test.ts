@@ -51,6 +51,9 @@ function harness(
   const reports: ('sent' | PingSkip)[] = [];
   const fake = {
     failPingSkipped: false,
+    failKeepingWarm: false,
+    /** The model the engine keeps the session's cache warm for. */
+    keptModel: null as ModelRef | null,
     /** What ending the schedule makes the server do, such as dropping the stored messages. */
     onPingSkipped: undefined as (() => void) | undefined,
     skipReason: null as SkipReason | null,
@@ -69,6 +72,10 @@ function harness(
       fake.verdictCalls++;
       if (fake.failVerdict) throw new Error('verdict failed');
       return fake.verdict;
+    },
+    isKeepingWarm: (_sessionID: string, model: ModelRef) => {
+      if (fake.failKeepingWarm) throw new Error('engine down');
+      return fake.keptModel?.id === model.id && fake.keptModel.providerID === model.providerID;
     },
     pingSkipped: (_sessionID: string, reason: PingSkip) => {
       skipped.push(reason);
@@ -263,6 +270,7 @@ describe('createRequestHook TTL rewrite', () => {
       answeredElsewhere: new WeakSet(),
       store,
       engine: {
+        isKeepingWarm: () => false,
         pingSkipped: () => {},
         pingVerdict: () => null,
         snapshot: () => ({ skipReason: null }),
@@ -1164,6 +1172,49 @@ describe('createRequestHook unmanaged pings', () => {
       { role: 'user', content: PING_PROMPT },
     ]);
     expect(h.primaryMessages.size).toBe(0);
+  });
+
+  describe("a model the session's latest turn went to, no longer classified as Claude", () => {
+    const MESSAGES_URL = 'https://proxy.example/v1/messages';
+    const kept = { id: 'combo', providerID: 'omniroute' };
+    const c = { url: MESSAGES_URL, providerID: kept.providerID, modelID: kept.id, stream: '' };
+
+    test('its ping on /messages goes out as built, on any host', async () => {
+      for (const legacyHost of [false, true]) {
+        const h = harness();
+        h.fake.keptModel = kept;
+        const request = generate(MESSAGES_URL, kept.id);
+        const evt = await ping(h, c, request, legacyHost);
+        expect(evt.response).toBeUndefined();
+        expect(evt.request).toBe(request);
+        expect(h.reports).toEqual(['sent']);
+      }
+    });
+
+    test.each([
+      ['a pattern sets it to implicit', MESSAGES_URL, { combo: 'implicit' }],
+      [
+        'a pattern sets it to openai, which /messages has no rewrite for',
+        MESSAGES_URL,
+        { combo: 'openai' },
+      ],
+      ['it is on Chat Completions', CHAT_URL, {}],
+      ['it is on Responses', RESPONSES_URL, {}],
+    ])('its ping is unmanaged when %s', async (_label, url, patterns) => {
+      const h = harness({ options: { cacheProfiles: parseCacheProfiles(patterns) } });
+      h.fake.keptModel = kept;
+      await ping(h, c, generate(url, kept.id));
+      expect(h.reports).toEqual(['unmanaged']);
+    });
+
+    test('a failing lookup sends the ping', async () => {
+      const h = harness();
+      h.fake.failKeepingWarm = true;
+      const request = generate(MESSAGES_URL, kept.id);
+      const evt = await ping(h, c, request);
+      expect(evt.response).toBeUndefined();
+      expect(evt.request).toBe(request);
+    });
   });
 
   test('an Anthropic provider ID on an unknown path is still pinged', async () => {

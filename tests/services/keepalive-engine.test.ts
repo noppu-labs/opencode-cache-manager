@@ -1387,6 +1387,41 @@ describe('keepalive engine: pings answered locally', () => {
   });
 });
 
+describe('keepalive engine: the model a session is kept warm for', () => {
+  const OTHER: ModelRef = { providerID: 'omniroute', id: 'combo' };
+
+  test('is the one its latest session turn went to, answered or not', async () => {
+    const h = harness();
+    expect(h.engine.isKeepingWarm('s1', MODEL)).toBe(false);
+    await h.request('s1', write1h);
+    expect(h.engine.isKeepingWarm('s1', { ...MODEL })).toBe(true);
+    expect(h.engine.isKeepingWarm('s1', OTHER)).toBe(false);
+    expect(h.engine.isKeepingWarm('s1', { ...MODEL, providerID: 'omniroute' })).toBe(false);
+
+    await h.request('s1', undefined, '1h', { model: OTHER });
+    expect(h.engine.isKeepingWarm('s1', OTHER)).toBe(true);
+    expect(h.engine.isKeepingWarm('s1', MODEL)).toBe(false);
+  });
+
+  test('is not moved by a title request', async () => {
+    const h = harness();
+    await h.request('s1', write1h);
+    await h.request('s1', noCache, null, { kind: 'title', model: OTHER });
+    expect(h.engine.isKeepingWarm('s1', MODEL)).toBe(true);
+    expect(h.engine.isKeepingWarm('s1', OTHER)).toBe(false);
+  });
+
+  test('is none after a turn that asked for no TTL, or once an unmanaged ping ended the schedule', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', pureRead, null);
+    expect(h.engine.isKeepingWarm('s1', MODEL)).toBe(false);
+    await h.request('s1', write5m);
+    h.queue.push({ kind: 'unmanaged' });
+    await h.advance(PING_OFFSET_MS['5m']);
+    expect(h.engine.isKeepingWarm('s1', MODEL)).toBe(false);
+  });
+});
+
 describe('keepalive engine: unmanaged pings', () => {
   const FIVE = PING_OFFSET_MS['5m'];
   const ENDED = { nextPingAt: null, skipReason: 'implicit' };

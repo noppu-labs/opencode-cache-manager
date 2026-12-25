@@ -1402,6 +1402,7 @@ describe('keepalive wiring', () => {
   describe('pings the plugin no longer manages', () => {
     const CHAT_URL = 'https://omni.example/v1/chat/completions';
     const RESPONSES_URL = 'https://api.openai.com/v1/responses';
+    const MESSAGES_URL = 'https://omni.example/v1/messages';
     const CONTEXT = 60_000;
     const HALF_MINUTE = 30_000;
 
@@ -1409,6 +1410,8 @@ describe('keepalive wiring', () => {
       providerID: string;
       modelID: string;
       url: string;
+      /** The model its responses name; its own ID unless given. */
+      reports?: string;
     }
     const CLAUDE: Model = {
       modelID: 'claude-opus-5-5',
@@ -1427,6 +1430,20 @@ describe('keepalive wiring', () => {
       ];
       const details = { cache_write_tokens: CONTEXT - read, cached_tokens: read };
       const responses = model.url === RESPONSES_URL;
+      const names = model.reports ?? model.modelID;
+      if (model.url === MESSAGES_URL) {
+        const usage = {
+          cache_creation_input_tokens: CONTEXT - read,
+          cache_read_input_tokens: read,
+          input_tokens: 10,
+        };
+        return {
+          ...model,
+          body: { max_tokens: 100, messages, model: model.modelID },
+          contentType: 'application/json',
+          responseText: JSON.stringify({ model: names, usage }),
+        };
+      }
       return {
         ...model,
         body: {
@@ -1438,11 +1455,11 @@ describe('keepalive wiring', () => {
         responseText: responses
           ? responsesSse(
               { input_tokens: CONTEXT, input_tokens_details: details, output_tokens: 5 },
-              { model: model.modelID }
+              { model: names }
             )
           : openaiSse(
               { completion_tokens: 5, prompt_tokens: CONTEXT, prompt_tokens_details: details },
-              { model: model.modelID }
+              { model: names }
             ),
       };
     }
@@ -1471,7 +1488,7 @@ describe('keepalive wiring', () => {
         if (response === undefined) {
           reached.push(evt.request as Request);
           response = new Response(turn.responseText, {
-            headers: { 'content-type': 'text/event-stream' },
+            headers: { 'content-type': turn.contentType ?? '' },
           });
         }
         await host.responseHook()({ ...evt, response });
@@ -1543,7 +1560,7 @@ describe('keepalive wiring', () => {
         { 'claude-opus': 'implicit' },
       ],
       [
-        'a model whose anthropic entry was removed',
+        'a Chat Completions model whose anthropic entry was removed',
         { ...CLAUDE, modelID: 'house-model' },
         { 'house-model': 'anthropic' },
         {},
@@ -1566,6 +1583,110 @@ describe('keepalive wiring', () => {
       expect(second.generate).toHaveBeenCalledTimes(1);
       expect(reached).toEqual([]);
       expect(lastSnapshot(second)).toMatchObject({ skipReason: 'implicit' });
+    });
+
+    test('a stored session on a /messages model whose anthropic entry was removed gets one judged ping', async () => {
+      const model: Model = { modelID: 'house-model', providerID: 'omniroute', url: MESSAGES_URL };
+      const first = await start({
+        cacheProfiles: { 'house-model': 'anthropic' },
+        defaultMode: '1h',
+      });
+      await roundTrip(first, call(model, 'again', 0));
+      await flush();
+      await shutDown(first);
+      const second = await start({ defaultMode: '1h' }, { store: first.store });
+      const reached = pingsGoTo(second, model, { read: 0 });
+      await flush();
+
+      await advance(2 * FIFTY_MIN);
+
+      expect(reached).toHaveLength(1);
+      expect(lastSnapshot(second)).toMatchObject({ lastPing: 'miss', skipReason: 'missed' });
+    });
+
+    describe('an armed session on an alias known only from its responses', () => {
+      const ALIAS: Model = {
+        modelID: 'combo',
+        providerID: 'omniroute',
+        reports: 'claude-opus-5-5',
+        url: MESSAGES_URL,
+      };
+      const elsewhere: Model = { ...ALIAS, reports: 'deepseek-v4' };
+
+      /** Learns the alias from a first turn, then arms the session with a managed one. */
+      async function armed(model: Model) {
+        const host = await start({ defaultMode: '1h' });
+        await roundTrip(host, call(model, 'first', 0));
+        await flush();
+        await roundTrip(host, call(model, 'second', CONTEXT));
+        await flush();
+        expect(lastSnapshot(host)).toMatchObject({ skipReason: null });
+        return host;
+      }
+
+      const triggers: [string, Turn][] = [
+        ['another session gets a 400', { ...call(ALIAS, 'x', 0), sessionID: 'ses_b', status: 400 }],
+        ['another session gets a 422', { ...call(ALIAS, 'x', 0), sessionID: 'ses_b', status: 422 }],
+        [
+          "another session's response names another model",
+          { ...call(elsewhere, 'x', 0), sessionID: 'ses_b' },
+        ],
+        ['its own next turn gets a 400', { ...call(ALIAS, 'x', 0), status: 400 }],
+      ];
+
+      test.each(triggers)('is still pinged on /messages after %s', async (_label, trigger) => {
+        const host = await armed(ALIAS);
+        await roundTrip(host, trigger);
+        await flush();
+        const reached = pingsGoTo(host, ALIAS);
+
+        await advance(FIFTY_MIN);
+
+        expect(reached).toHaveLength(1);
+        expect(lastSnapshot(host)).toMatchObject({
+          lastPing: 'hit',
+          pingsUsed: 1,
+          skipReason: null,
+        });
+      });
+
+      test.each(triggers)('stops after one miss when %s', async (_label, trigger) => {
+        const host = await armed(ALIAS);
+        await roundTrip(host, trigger);
+        await flush();
+        const reached = pingsGoTo(host, elsewhere, { read: 0 });
+
+        await advance(2 * FIFTY_MIN);
+
+        expect(reached).toHaveLength(1);
+        expect(lastSnapshot(host)).toMatchObject({ lastPing: 'miss', skipReason: 'missed' });
+      });
+
+      test('is not pinged on Chat Completions, where the plugin adds the breakpoints', async () => {
+        const chat: Model = { ...ALIAS, url: CHAT_URL };
+        const host = await armed(chat);
+        await roundTrip(host, {
+          ...call({ ...chat, reports: 'deepseek-v4' }, 'x', 0),
+          sessionID: 'ses_b',
+        });
+        await flush();
+        const reached = pingsGoTo(host, chat);
+
+        await advance(2 * FIFTY_MIN);
+
+        expect(reached).toEqual([]);
+        expect(lastSnapshot(host)).toMatchObject({ skipReason: 'implicit' });
+      });
+
+      test('is not pinged after a switch to an implicit model on /messages', async () => {
+        const host = await armed(ALIAS);
+        const reached = pingsGoTo(host, { ...elsewhere, modelID: 'kimi-k3' });
+
+        await advance(2 * FIFTY_MIN);
+
+        expect(reached).toEqual([]);
+        expect(lastSnapshot(host)).toMatchObject({ skipReason: 'implicit' });
+      });
     });
 
     describe('after a switch to an implicit model without a turn', () => {
