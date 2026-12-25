@@ -133,6 +133,20 @@ describe('renderScreen', () => {
     ]);
   });
 
+  test('the kept-warm screen shows an estimated lifetime', async () => {
+    const rows = (await screens.renderScreen('sidebar-kept-warm')).map((row) => stripAnsi(row));
+    expect(rows).toEqual([
+      'Cache',
+      '• status      warm',
+      '  cached      99% · 812k / 816k',
+      '  expires     ~14:24 (24m)',
+      '  ttl         30m (estimated)',
+      '  next ping   14:19 (19m)',
+      '  pings       2/5 ✓ hit ($0.01)',
+      '  saved       nothing yet',
+    ]);
+  });
+
   test('the states screen captions every other state once', async () => {
     const rows = (await screens.renderScreen('sidebar-states')).map((row) => stripAnsi(row));
     const captions = rows.filter((row) => row.startsWith('# '));

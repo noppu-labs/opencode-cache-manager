@@ -87,6 +87,30 @@ interface Block {
 /** The hero image: a 1h cache being kept warm, two pings in. */
 const HERO: readonly Block[] = [{ snapshot: BASE }];
 
+/** A large SubQ Savant session kept warm on its estimated lifetime. */
+const KEPT_WARM: readonly Block[] = [
+  {
+    snapshot: snapshot({
+      contextTokens: 816_000,
+      expiresAt: CAPTURE_NOW + 24 * MINUTE,
+      lastCache: { read: 812_000, total: 816_000 },
+      lastRequestAt: CAPTURE_NOW - 6 * MINUTE,
+      nextPingAt: CAPTURE_NOW + 19 * MINUTE,
+      savings: {
+        avoidedTokens: 0,
+        netUsd: -0.01,
+        pings: 2,
+        priced: true,
+        rescues: 0,
+        returnRatio: null,
+        stretchUsd: 0.01,
+      },
+      ttl: '30m',
+      ttlSource: 'estimated',
+    }),
+  },
+];
+
 /** Every other state the section can show, in the order the README lists them. */
 const STATES: readonly Block[] = [
   { caption: 'Before the first response', snapshot: undefined },
@@ -256,7 +280,12 @@ const PICKER: View = {
   width: DIALOG_WIDTH,
 };
 
-const SCREENS = { 'picker': PICKER, 'sidebar': HERO, 'sidebar-states': STATES } as const;
+const SCREENS = {
+  'picker': PICKER,
+  'sidebar': HERO,
+  'sidebar-kept-warm': KEPT_WARM,
+  'sidebar-states': STATES,
+} as const;
 type ScreenName = keyof typeof SCREENS;
 const SCREEN_NAMES: ScreenName[] = Object.keys(SCREENS).filter((name): name is ScreenName =>
   isScreenName(name)

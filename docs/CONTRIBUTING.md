@@ -129,13 +129,13 @@ Where things go:
 
 ## Sidebar images
 
-`docs/images/sidebar.svg` and `docs/images/sidebar-states.svg` in the README are rendered from `src/ui/sidebar.tsx`, not drawn by hand. `scripts/capture-sidebar.ts <screen>` renders one screen with OpenTUI's test renderer from sample snapshots (`scripts/capture/screens.tsx`) and OpenCode's default dark theme, and prints it as truecolor ANSI. Charm's [freeze](https://github.com/charmbracelet/freeze) turns that into an SVG. freeze is a contributor tool, not a package dependency, and CI does not run it:
+`docs/images/sidebar.svg`, `docs/images/sidebar-kept-warm.svg` and `docs/images/sidebar-states.svg` in the README are rendered from `src/ui/sidebar.tsx`, not drawn by hand. `scripts/capture-sidebar.ts <screen>` renders one screen with OpenTUI's test renderer from sample snapshots (`scripts/capture/screens.tsx`) and OpenCode's default dark theme, and prints it as truecolor ANSI. Charm's [freeze](https://github.com/charmbracelet/freeze) turns that into an SVG. freeze is a contributor tool, not a package dependency, and CI does not run it:
 
 ```sh
 brew install charmbracelet/tap/freeze   # other package managers: see the freeze README
 ```
 
-After changing the sidebar component or a screen's samples, regenerate all three images (`sidebar.svg`, `sidebar-states.svg`, `picker.svg`) and commit them. A change to `src/ui/picker.ts` or `scripts/capture/picker-dialog.tsx` needs it too:
+After changing the sidebar component or a screen's samples, regenerate all four images (`sidebar.svg`, `sidebar-kept-warm.svg`, `sidebar-states.svg`, `picker.svg`) and commit them. A change to `src/ui/picker.ts` or `scripts/capture/picker-dialog.tsx` needs it too:
 
 ```sh
 bun scripts/capture-sidebar.ts --all

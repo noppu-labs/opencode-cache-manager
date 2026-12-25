@@ -371,16 +371,9 @@ Other states:
 
 A kept-warm model's section looks like this:
 
-```
-Cache
-• status      warm
-  cached      99% · 812k / 816k
-  expires     ~17:46 (24m)
-  ttl         30m (estimated)
-  next ping   17:41 (19m)
-  pings       2/5 ✓ hit ($0.01)
-  saved       nothing yet
-```
+<p align="center">
+  <img src="docs/images/sidebar-kept-warm.svg" alt="The Cache section for a kept-warm model: status warm, cached 99% · 812k / 816k, expires ~14:24 (24m), ttl 30m (estimated), next ping 14:19 (19m), pings 2/5 ✓ hit ($0.01), saved nothing yet" width="420">
+</p>
 
 For an observed-only model (see [Supported providers and endpoints](docs/SUPPORTED_PROVIDERS.md)) there's no TTL or expiry to show, so the section is the `cached` row and a keepalive row:
 
