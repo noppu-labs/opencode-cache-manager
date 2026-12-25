@@ -98,7 +98,7 @@ OpenCode's built-in `openai` provider sends your prompts over a WebSocket by def
 
 ## Install
 
-Requires OpenCode V2 2.0.22 or later. Tested with OpenCode 2.6.4.
+Requires OpenCode V2 2.0.22 or later. Tested with OpenCode 2.6.7.
 
 ### Via CLI
 
@@ -206,6 +206,8 @@ Keepalive skips:
 - sessions whose last request failed on a model other than the one last answered successfully, since a ping would reach that model's cold cache; this lasts until the session's next turn, and the first response on a new model pings only if it shows cache activity or the model is kept warm
 
 All eligible top-level sessions are kept warm at once, not only the one in view. A schedule survives OpenCode reloading the plugin (a config save, for example) and restarting, as long as the cache has not expired in the meantime: the next ping goes out at its original time, unless the lifetime set for a [kept-warm model](#keeping-automatically-cached-models-warm) has changed, and pings already used still count. The conversation bytes a ping reuses are never stored, so pings after a reload use the session's context as OpenCode assembles it until the session's next request. That reads the cache just as well unless another plugin rewrites the history, in which case the first such ping can miss and keepalive stops for the session (`stopped · last ping missed`) until its next request.
+
+A stored Claude or GPT-5.6+ session does not resume if you have since set its model to `"implicit"` in [`cacheProfiles`](#settings). One on a provider that is [always treated as Claude](#proxies-and-other-provider-ids) resumes anyway, since such a provider ignores that setting on `/messages`. If you turned `openaiCompatible` off instead, a stored session on Chat Completions or Responses can still be pinged until `maxPings` is used up or its cache expires.
 
 **Detected TTL.** The schedule uses the TTL the provider actually granted, read from the cache-write breakdown in the response usage. Some providers (for example Claude Code-backed ones) grant 1h regardless of the mode requested. OpenAI reports `ttl_30m_tokens` and `ttl_12h_tokens` on the Responses API, and on Chat Completions when the proxy passes them through (OmniRoute and OpenRouter do). Claude on Chat Completions is detected too when the proxy passes the `cache_creation` breakdown through (OmniRoute does). If a response has writes at more than one TTL, the shortest one wins: 5m over 1h on Claude, 30m over 12h on GPT. The exception is `1h` mode on GPT, where the 30m write is the tail after the last breakpoint (an image after the text, for example): a 12h write, or a 12h already detected on the same model, keeps 12h and the 10-hour schedule while that tail is at most a tenth of the context; otherwise 30m is detected. Reads don't change the TTL. When the provider gives no breakdown, the requested mode is used until a response reports one; after that the detected TTL holds through responses without a breakdown, until a later breakdown. A detected TTL is dropped on a session turn that switches model, or whose requested TTL moves to the other family (5m/1h vs 30m/12h); the sidebar then shows the requested TTL until a response reports a breakdown. The sidebar labels the source as `detected`, `requested` or `estimated`.
 
@@ -379,7 +381,7 @@ A Claude Agent session (the `claude-agent` provider) runs through the `claude` C
   <img src="docs/images/sidebar-claude-agent.svg" alt="The Cache section for a Claude Agent session: status managed by Claude Code, cached 84% · 27.7k / 32.8k, ttl 1h (detected)" width="420">
 </p>
 
-The section is hidden for subagent sessions and for sessions with no cache activity.
+The section is hidden for subagent sessions and for sessions with no cache activity, except on kept-warm models, which count as cached from their first turn.
 
 ### Savings
 

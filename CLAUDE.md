@@ -58,7 +58,7 @@ src/
 │   ├── cache.ts               # CacheTtlMode, Ttl, CacheUsage, Wire, CacheProfileId, ModelRef, ResponseIdentity, ObservedResponse, ResponseParsers, KeepWarmReason, KeepWarm, ProfileMatch, ProfilePattern
 │   ├── profile.ts             # CacheProfile interface and RewriteContext
 │   ├── savings.ts             # WriteBasis, ModelPrice, LedgerTotals, SavingsReadout
-│   ├── keepalive.ts           # KeepaliveSnapshot, KeepaliveRecord, KeptWarm, CacheReadout, SkipReason, PingSkip, TtlSource, RequestKind
+│   ├── keepalive.ts           # KeepaliveSnapshot, KeepaliveRecord, KeptWarm, PrimaryMessages, CacheReadout, SkipReason, PingSkip, TtlSource, RequestKind
 │   ├── socket.ts              # WsHandshakeEvent, WsSendEvent, WsReceiveEvent: the socket hook events' fields the plugin uses
 │   └── storage.ts             # KV and ScannableKV plugin storage interfaces
 ├── controllers/
@@ -89,8 +89,8 @@ src/
 │   ├── openai-breakpoints.ts  # stripBreakpoints: prompt_cache_breakpoint removal on both OpenAI wires
 │   ├── openai-responses-cache.ts # openai-responses input walking: breakpoint targets on messages and tool output
 │   ├── profiles/              # one CacheProfile per provider: anthropic.ts, openai.ts, implicit.ts; index.ts maps profile ID -> profile
-│   ├── classify.ts            # wire + cache profile (anthropic/openai/implicit) classification on all three wires (Messages-wire requests from non-Anthropic provider IDs are classified by model), Anthropic endpoint detection, request routing (routeRequest, shouldInject), socket turn classification (classifySocketTurn), stored kept-warm sessions checked against the current config (resumeUnderConfig)
-│   ├── model-patterns.ts      # matchProfilePatterns: first pattern matching <providerID>/<id> gives the profile
+│   ├── classify.ts            # wire + cache profile (anthropic/openai/implicit) classification on all three wires (Messages-wire requests from non-Anthropic provider IDs are classified by model), Anthropic endpoint detection, request routing (routeRequest, shouldInject), socket turn classification (classifySocketTurn), stored sessions checked against the current config (resumeUnderConfig)
+│   ├── model-patterns.ts      # matchProfilePatterns: first pattern matching <providerID>/<id> gives the profile and any keep-warm lifetime
 │   ├── profile-store.ts       # profiles learned from responses, kept in memory and plugin storage
 │   ├── ping-alignment.ts      # aligning a ping's messages (or Responses input) with the last primary request; holes keep the ping's own item
 │   ├── request-info.ts        # buildRequestInfo: what the engine is told of a sent turn (requested TTL, split, what keeps the model warm), shared by HTTP and socket

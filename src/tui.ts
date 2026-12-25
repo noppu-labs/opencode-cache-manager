@@ -41,7 +41,7 @@ export default Plugin.define({
     ctx.keymap.layer(() => ({
       commands: [
         {
-          description: 'Manage the prompt cache TTL and keepalive (Claude, GPT-5.6+)',
+          description: 'Manage the prompt cache TTL and keepalive (Claude, GPT-5.6+, SubQ Savant)',
           group: 'Provider',
           id: 'cache-manager.open',
           palette: true,

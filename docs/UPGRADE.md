@@ -14,7 +14,7 @@ Update the version range in your `plugins` entry to `^1.0.0`: `^0.12.0` does not
 
 The pattern matches your own `<providerID>/<modelID>`, so if you configured Savant under another key, such as `fast`, use a pattern for that key.
 
-`cacheProfiles` also takes `{ "keepWarm": "30m" }` to keep another automatically cached model warm. Claude and GPT-5.6+ are rewritten and pinged as before. See [Keeping automatically cached models warm](../README.md#keeping-automatically-cached-models-warm).
+`cacheProfiles` also takes `{ "keepWarm": "30m" }` to keep another automatically cached model warm. Claude and GPT-5.6+ are rewritten and pinged as before, with one fix: a session stored before a restart is no longer pinged once you have set its model to `"implicit"`. See [Keeping automatically cached models warm](../README.md#keeping-automatically-cached-models-warm).
 
 On every model, Claude and GPT-5.6+ included, a saving now counts only when you return on the model that was pinged, so `saved` can grow more slowly if you switch models; totals already recorded are not recalculated.
 

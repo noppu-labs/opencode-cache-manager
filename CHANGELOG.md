@@ -17,15 +17,16 @@ No setting has to change. If your `plugins` entry has a version range, change it
 - SubQ Savant sessions on Chat Completions are now pinged by default, which costs money. A session of
   50,000 tokens or more gets a ping every 25 minutes, up to 5 per idle stretch (your `maxPings`), and
   each one costs about a tenth of the prompt's input price. To turn it off, set
-  `"cacheProfiles": { "subq-savant": "implicit" }`.
+  `"cacheProfiles": { "subq-savant": "implicit" }`, or use your own model key if it has another name.
 - On every model, Claude and GPT-5.6+ included, a saving counts only when you return on the model of
   the idle stretch. `saved` can grow more slowly if you switch models. Totals already recorded do not
   change.
+- Tested with OpenCode 2.6.7. The oldest supported version is still 2.0.22.
 
 ### Added
 
-- `cacheProfiles` accepts `{ "keepWarm": "30m" }` to keep another automatically cached model warm with
-  pings. The value is the cache lifetime you expect: `5m`, `30m`, `1h` or `12h`. Use it only for models
+- `cacheProfiles` accepts `{ "keepWarm": "30m" }`, with the cache lifetime you expect (`5m`, `30m`,
+  `1h` or `12h`), to keep another automatically cached model warm with pings. Use it only for models
   that cache on their own, because a ping that misses is billed at the full input price. See
   [Keeping automatically cached models warm](README.md#keeping-automatically-cached-models-warm).
 - For Savant and `keepWarm` models, the sidebar marks the cache lifetime as an estimate:
@@ -33,6 +34,11 @@ No setting has to change. If your `plugins` entry has a version range, change it
   `may have expired` instead of `expired`. A saving counts only when you return after more than three
   times the estimated lifetime.
 - For code that reads the plugin's RPC: `ttlSource` in the keepalive snapshot can be `estimated`.
+
+### Fixed
+
+- A stored Claude or GPT-5.6+ session is no longer pinged after a restart or config reload if you have
+  set its model to `"implicit"` in `cacheProfiles`. Before, pings could go on until its next turn.
 
 ## [0.12.2] - 2026-12-22
 
