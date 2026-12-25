@@ -128,7 +128,7 @@ security:
   onYourMachine:
     - >-
       It runs inside OpenCode, reads model requests and responses, and rewrites cache fields and
-      headers. Pings reuse your last request's messages. URLs and API keys are left unchanged.
+      headers. Pings normally reuse your last request's messages. URLs and API keys are left unchanged.
     - >-
       Keepalive is on by default. It has OpenCode send paid pings to an idle session's model, at
       most 5 per idle stretch unless you change `maxPings`. This includes SubQ Savant sessions.
