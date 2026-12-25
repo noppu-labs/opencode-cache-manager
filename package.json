@@ -30,6 +30,7 @@
     "url": "git+https://github.com/noppu-labs/opencode-cache-manager.git"
   },
   "files": [
+    "CHANGELOG.md",
     "LICENSE",
     "README.md",
     "src"

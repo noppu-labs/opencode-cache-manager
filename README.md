@@ -122,7 +122,7 @@ Add the package to the `plugins` array in `~/.config/opencode/opencode.jsonc`. O
 
 ### From clone
 
-To run from a local clone, see [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md). Upgrading from 0.1.x? See [docs/UPGRADE.md](docs/UPGRADE.md).
+To run from a local clone, see [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md). Upgrading? See [docs/UPGRADE.md](docs/UPGRADE.md) for what to do and [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
 
 ### Optional: one source of cache info
 

@@ -62,6 +62,8 @@ A new file is created readable only by you, and an existing file keeps its permi
 
 ## Before opening a pull request
 
+If users will notice the change, add an entry to [CHANGELOG.md](../CHANGELOG.md) under `[Unreleased]` in the same pull request. Write it for users of the plugin: what is different, what they have to do and which setting to change, in one to three short sentences. Breaking changes go first, marked `**Breaking:**`. CI, tests, refactors, dev dependencies and docs-only edits need no entry unless users notice them.
+
 Run the same checks CI runs (`.github/workflows/ci.yml`):
 
 ```sh
@@ -156,7 +158,7 @@ Before a release, compare `picker.svg` with a real screenshot of the picker in O
 
 Releases are tagged by `.github/workflows/release.yml`; nobody runs `git tag` by hand.
 
-1. A pull request into `main` bumps `version` in `package.json`. Merging it is the decision to release.
+1. A pull request into `main` bumps `version` in `package.json` and moves the entries under `[Unreleased]` in `CHANGELOG.md` into a new `## [X.Y.Z] - YYYY-MM-DD` section, leaving `[Unreleased]` empty. Merging it is the decision to release.
 2. Every push to `main` triggers `release.yml`. That run reads the version from the pushed commit and stops after that check if `vX.Y.Z` already exists, so pushes that don't bump the version release nothing. Otherwise it runs the `quality` and `build` jobs against the merge commit as a pre-check. The `tag` job then creates the annotated tag `vX.Y.Z` on that commit and dispatches `release.yml` at the tag. This run publishes nothing.
 3. The dispatched run at the tag is the one that publishes. Provenance records `refs/tags/vX.Y.Z`.
 
