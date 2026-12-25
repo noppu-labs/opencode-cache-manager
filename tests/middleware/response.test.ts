@@ -1010,6 +1010,20 @@ describe('createResponseHook on a ping answered locally', () => {
     expect(h.observed).toEqual([]);
   });
 
+  test('reports an unmanaged ping on a wire whose responses are not observed', async () => {
+    const h = harness({ options: { openaiCompatible: false } });
+    const request = new Request('https://omni.example/v1/chat/completions', { method: 'POST' });
+    const evt: HttpResponseEvent = {
+      ...skippedEvent(skippedPingResponse('openai-chat', 'unmanaged', 'gpt-5.6'), request),
+      model: { id: 'gpt-5.6', providerID: 'omniroute' },
+    };
+    await duringPing(h, async () => {
+      await h.hook(evt);
+    });
+    expect(h.skipped).toEqual([{ reason: 'unmanaged', sessionID: 'ses_a' }]);
+    expect(h.observed).toEqual([]);
+  });
+
   test('a recorded skip is consumed once, so the next ping response is observed', async () => {
     const h = harness();
     const request = makeRequest('{}');

@@ -6,6 +6,7 @@ import { TTL_MS } from '../../src/constants/keepalive.ts';
 import type { Ttl } from '../../src/models/cache.ts';
 import { ANTHROPIC_PARSERS, grantedTtl } from '../../src/services/usage.ts';
 import { cacheUsage, numberish, sseText } from '../helpers/arbitraries.ts';
+import { openaiSse, responsesSse } from '../helpers/fixtures.ts';
 import { expectFiniteUsage } from '../helpers/properties.ts';
 
 const junkUsage = fc.record(
@@ -114,6 +115,18 @@ describe('ANTHROPIC_PARSERS properties', () => {
           });
         }
       )
+    );
+  });
+});
+
+describe('ANTHROPIC_PARSERS on an OpenAI wire', () => {
+  // OpenCode asks for an event stream on every wire, so this is all such a response can be.
+  test('no usage can be read from a Chat Completions or Responses stream, whatever it reports', async () => {
+    await fc.assert(
+      fc.property(fc.oneof(junkUsage, fc.jsonValue()), (usage) => {
+        expect(ANTHROPIC_PARSERS.fromSse(openaiSse(usage)).usage).toBeUndefined();
+        expect(ANTHROPIC_PARSERS.fromSse(responsesSse(usage)).usage).toBeUndefined();
+      })
     );
   });
 });

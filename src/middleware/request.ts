@@ -4,15 +4,18 @@ import type { CacheTtlMode, ModelRef, Wire } from '../models/cache.ts';
 import type {
   KeepaliveSnapshot,
   KeptWarm,
+  PingSkip,
   PrimaryMessages,
   RequestKind,
 } from '../models/keepalive.ts';
 import type { CacheProfile } from '../models/profile.ts';
 import { resolveActiveMode, sentinelMode, transformHttpRequest } from '../services/cache-ttl.ts';
 import {
-  type Classification,
   type Route,
+  type RouteInput,
+  canBePinged,
   classifyRequestWithBody,
+  dependsOnLearning,
   isAnthropicProvider,
   profileForRoute,
   routeRequest,
@@ -51,7 +54,7 @@ interface HttpRequestEvent {
 
 interface RequestHookDeps {
   store: SettingsStore;
-  engine: Pick<KeepaliveEngine, 'pingVerdict' | 'requestSent'> & {
+  engine: Pick<KeepaliveEngine, 'isKeepingWarm' | 'pingSkipped' | 'pingVerdict' | 'requestSent'> & {
     snapshot: (sessionID: string) => Pick<KeepaliveSnapshot, 'skipReason'>;
   };
   pings: PingTracker;
@@ -66,12 +69,12 @@ interface RequestHookDeps {
 /** Traces a request no profile applies to, so it can be told apart from one that never reached the hook. */
 function logUnhandled(
   evt: HttpRequestEvent,
-  cls: Classification | undefined,
-  flags: { anthropicProvider: boolean; hasSentinel: boolean }
+  { anthropicProvider, cls, hasSentinel }: RouteInput
 ): void {
   dbg('request.unhandled', {
-    ...flags,
+    anthropicProvider,
     classified: cls?.profile ?? null,
+    hasSentinel,
     kind: evt.kind,
     model: evt.model.id,
     provider: evt.model.providerID,
@@ -83,26 +86,78 @@ function logUnhandled(
 
 /**
  * Answers a ping overtaken by a session turn, or built too late to land before the expiry, instead of sending it: an
- * overtaken one would pay for a read the turn already refreshed, a late one for a full write of a lapsed cache. Only on
- * hosts that offer `response`; any failure sends the ping as usual. True when the ping was answered.
+ * overtaken one would pay for a read the turn already refreshed, a late one for a full write of a lapsed cache. A ping
+ * that is neither is answered only with an `otherwise` reason. Only on hosts that offer `response`; any failure sends
+ * the ping as usual. The reason it was answered with, or null when it was not.
  */
 async function answerLocally(
   evt: HttpRequestEvent,
   { engine, pings }: Pick<RequestHookDeps, 'engine' | 'pings'>,
-  wire: Wire | undefined
-): Promise<boolean> {
-  if (wire === undefined || !('response' in evt)) return false;
+  wire: Wire | undefined,
+  otherwise: PingSkip | null = null
+): Promise<PingSkip | null> {
+  if (wire === undefined || !('response' in evt)) return null;
   try {
-    const reason = engine.pingVerdict(evt.sessionID);
-    if (reason === null) return false;
+    const reason = engine.pingVerdict(evt.sessionID) ?? otherwise;
+    if (reason === null) return null;
     const answer = await answerPing(evt.request, wire, reason, evt.model.id);
-    if (answer === undefined) return false;
+    if (answer === undefined) return null;
     evt.response = answer;
     pings.answered(evt.request, reason);
     dbg('request.pingAnswered', { reason, sessionID: evt.sessionID });
-    return true;
+    return reason;
   } catch {
-    return false;
+    return null;
+  }
+}
+
+/** Ends the schedule of a ping the plugin does not manage; the response hook reports a locally answered one again. */
+function endSchedule(
+  engine: Pick<RequestHookDeps['engine'], 'pingSkipped'>,
+  sessionID: string,
+  reason: PingSkip
+): void {
+  try {
+    engine.pingSkipped(sessionID, reason);
+  } catch {
+    // Keepalive bookkeeping must never fail the host's request.
+  }
+}
+
+/**
+ * Sorts out a ping on a route that cannot keep the session warm; null for any other request. One to the model being
+ * kept warm is `excepted` when only that model's learned profile may have changed: unless it is late or overtaken it
+ * goes out, and its hit or miss decides. The prompt tells an `unmanaged` ping from another caller's `generate` made
+ * while one is pending, which must go out and leave the schedule alone.
+ */
+async function unpingable(
+  { kind, model, request, sessionID }: HttpRequestEvent,
+  route: Route,
+  { engine, options, pings }: Pick<RequestHookDeps, 'engine' | 'options' | 'pings'>
+): Promise<'excepted' | 'unmanaged' | null> {
+  if (!pings.isPing(kind, sessionID) || canBePinged(route, options.openaiCompatible)) return null;
+  try {
+    if (
+      dependsOnLearning(route, model, options.cacheProfiles) &&
+      engine.isKeepingWarm(sessionID, model)
+    ) {
+      return 'excepted';
+    }
+  } catch {
+    return null;
+  }
+  return (await carriesPingPrompt(request)) ? 'unmanaged' : null;
+}
+
+/** Marks a ping on a route whose requests the engine is not told of as sent, so ending its schedule does not refund it. */
+function markSent(
+  { kind, sessionID }: HttpRequestEvent,
+  engine: Pick<RequestHookDeps['engine'], 'requestSent'>
+): void {
+  try {
+    engine.requestSent(sessionID, { isPing: true, kind, pingPrompt: true, requestedTtl: null });
+  } catch {
+    // Keepalive bookkeeping must never fail the host's request.
   }
 }
 
@@ -113,7 +168,7 @@ async function preparePing(
   wire: Wire | undefined,
   primary: unknown[] | undefined
 ): Promise<Request | null> {
-  if (await answerLocally(evt, deps, wire)) return null;
+  if ((await answerLocally(evt, deps, wire)) !== null) return null;
   try {
     return await alignPingRequest(evt.request, primary);
   } catch {
@@ -166,7 +221,11 @@ async function sentInfo(
   return info;
 }
 
-/** `http.request`: aligns pings with the last primary request, rewrites cache TTLs, and records the request. */
+/**
+ * `http.request`: aligns pings with the last primary request, rewrites cache TTLs, and records the request. A ping whose
+ * request the plugin does not manage (its model changed without a turn, or `openaiCompatible` was turned off over a
+ * restart) ends the session's schedule, and is answered here when it can be.
+ */
 function createRequestHook({
   answeredElsewhere,
   store,
@@ -176,31 +235,12 @@ function createRequestHook({
   profiles,
   primaryMessages,
 }: RequestHookDeps) {
-  return async (evt: HttpRequestEvent): Promise<void> => {
-    // Answered by another plugin, so nothing reaches the provider: no cache to rewrite or to treat as refreshed.
-    if (evt.response !== undefined) {
-      answeredElsewhere.add(evt.request);
-      return;
-    }
+  /** Rewrites a request that goes out and records it. */
+  const send = async (evt: HttpRequestEvent, input: RouteInput, route: Route): Promise<void> => {
     const ref: ModelRef = { id: evt.model.id, providerID: evt.model.providerID };
-    const anthropicProvider = isAnthropicProvider(ref.providerID);
-    const deps = {
-      learned: (model: ModelRef) => profiles.get(model),
-      patterns: options.cacheProfiles,
-    };
-    const cls = await classifyRequestWithBody(evt.request, ref, deps, {
-      openaiWires: options.openaiCompatible,
-    });
-    const hasSentinel = evt.request.headers.has(SENTINEL_HEADER);
-    const route = routeRequest({
-      anthropicProvider,
-      cls,
-      hasSentinel,
-      openaiCompatible: options.openaiCompatible,
-    });
     const profileId = profileForRoute(route, options.openaiCompatible);
     if (profileId === undefined) {
-      logUnhandled(evt, cls, { anthropicProvider, hasSentinel });
+      logUnhandled(evt, input);
       return;
     }
     const profile = profileFor(profileId, route.keepWarm?.ttl);
@@ -294,6 +334,44 @@ function createRequestHook({
     } catch {
       // Keepalive bookkeeping must never fail the host's request.
     }
+  };
+
+  return async (evt: HttpRequestEvent): Promise<void> => {
+    // Answered by another plugin, so nothing reaches the provider: no cache to rewrite or to treat as refreshed.
+    if (evt.response !== undefined) {
+      answeredElsewhere.add(evt.request);
+      return;
+    }
+    const ref: ModelRef = { id: evt.model.id, providerID: evt.model.providerID };
+    const deps = {
+      learned: (model: ModelRef) => profiles.get(model),
+      patterns: options.cacheProfiles,
+    };
+    const input: RouteInput = {
+      anthropicProvider: isAnthropicProvider(ref.providerID),
+      cls: await classifyRequestWithBody(evt.request, ref, deps, {
+        openaiWires: options.openaiCompatible,
+      }),
+      hasSentinel: evt.request.headers.has(SENTINEL_HEADER),
+      openaiCompatible: options.openaiCompatible,
+    };
+    const route = routeRequest(input);
+    const ping = await unpingable(evt, route, { engine, options, pings });
+    if (ping !== 'unmanaged') {
+      // `send` asks for the verdict only on a route that can be pinged, so an excepted ping gets it here.
+      const skipped =
+        ping === 'excepted' ? await answerLocally(evt, { engine, pings }, route.wire) : null;
+      if (skipped === null) await send(evt, input, route);
+      return;
+    }
+
+    const answered = await answerLocally(evt, { engine, pings }, route.wire, 'unmanaged');
+    if (answered === null) {
+      await send(evt, input, route);
+      if (route.observedWire === undefined) markSent(evt, engine);
+    }
+    // Last, since it drops the stored messages that `send` aligns the ping with.
+    endSchedule(engine, evt.sessionID, answered ?? 'unmanaged');
   };
 }
 

@@ -136,13 +136,16 @@ function skippedPingReason(response: Response): PingSkip | undefined {
   return isPingSkip(value) ? value : undefined;
 }
 
-function isPingPromptMessage(message: unknown): boolean {
-  if (!isRecord(message)) return false;
-  const { content } = message;
+/** True for content that is the ping prompt, or that has it as one of its parts. */
+function isPingPrompt(content: unknown): boolean {
   if (typeof content === 'string') return content === PING_PROMPT;
   return (
     Array.isArray(content) && content.some((part) => isRecord(part) && part.text === PING_PROMPT)
   );
+}
+
+function isPingPromptMessage(message: unknown): boolean {
+  return isRecord(message) && isPingPrompt(message.content);
 }
 
 /**
@@ -167,9 +170,20 @@ async function readPing(request: Request): ReturnType<typeof readMessages> {
   return parsed && isPingPromptMessage(parsed.messages.at(-1)) ? parsed : undefined;
 }
 
-/** Whether the request's last message is exactly the ping prompt. */
+/**
+ * Whether the request's last message is exactly the ping prompt. Also reads Gemini's `contents`, a wire the plugin has
+ * no answer for: a ping can go there once the user has changed the model.
+ */
 async function carriesPingPrompt(request: Request): Promise<boolean> {
-  return (await readPing(request)) !== undefined;
+  if ((await readPing(request)) !== undefined) return true;
+  try {
+    const body: unknown = JSON.parse(await request.clone().text());
+    const last: unknown =
+      isRecord(body) && Array.isArray(body.contents) ? body.contents.at(-1) : undefined;
+    return isRecord(last) && isPingPrompt(last.parts);
+  } catch {
+    return false;
+  }
 }
 
 export { answerPing, carriesPingPrompt, skippedPingReason, skippedPingResponse };

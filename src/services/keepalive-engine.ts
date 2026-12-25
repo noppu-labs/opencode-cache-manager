@@ -400,10 +400,19 @@ class KeepaliveEngine {
     return this.deps.now() > expiresAt - EXPIRY_MARGIN_MS ? 'too-late' : null;
   }
 
+  /** True while the session's latest primary or compaction request went to `model` and asked for a TTL. */
+  public isKeepingWarm(sessionID: string, model: ModelRef): boolean {
+    const state = this.sessions.get(sessionID);
+    if (!state || state.requestedTtl === null || state.model === null) return false;
+    return sameModel(state.model, model);
+  }
+
   /**
    * A ping answered locally instead of sent. An overtaking turn has already reset the schedule, as has any session turn
    * since the ping fired. A late one ends it as `too-late`, without counting as failed or charged; the ping is refunded
-   * unless an earlier attempt was sent.
+   * unless an earlier attempt was sent. An `unmanaged` one ends it as `implicit` until a turn asks for a TTL again; the
+   * request hook also reports one it had to send, after `requestSent`, so that ping is not refunded. Reporting the same
+   * skip twice changes nothing more.
    */
   public pingSkipped(sessionID: string, reason: PingSkip): void {
     const state = this.sessions.get(sessionID);
@@ -423,7 +432,8 @@ class KeepaliveEngine {
     state.generation++;
     state.nextPingAt = null;
     state.retryAt = null;
-    state.skipReason = 'too-late';
+    if (reason === 'unmanaged') state.requestedTtl = null;
+    state.skipReason = reason === 'unmanaged' ? 'implicit' : 'too-late';
     this.commit(sessionID, state);
   }
 
