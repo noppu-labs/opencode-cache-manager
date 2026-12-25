@@ -104,7 +104,9 @@ SubQ publishes no cache lifetime. Responses report cache reads but not writes. S
 
 In those measurements, sent straight to SubQ, every ping hit: 26 of 26 on the 16k prompt (every 25 or 50 minutes) and 15 of 15 on the 800k prompt (every 20 minutes).
 
-Two OpenCode sessions through a proxy, on a 68k prompt, had one ping each after 25 minutes. The ping of 24 December hit. The ping of 25 December missed: it read 384 tokens from cache and cost the full input price. It did store the prompt again, and the next turn, 9 minutes later, read all but 50 tokens from cache. The cause of the miss is not known, so a Savant cache can be gone before the first ping.
+On 25 December 2026, 20 new sessions with a 60k prompt got one ping each after 25 idle minutes, 10 straight to SubQ and 10 through a proxy. One ping missed in each group, so 18 of 20 hit. Two OpenCode sessions through the proxy, on a 68k prompt, had one ping each after 25 minutes: one hit and one missed.
+
+So 3 of 22 pings on prompts of 60k to 68k missed, with and without a proxy. Each miss read almost nothing from cache and cost the full input price. It did store the prompt again: the next request, seconds or minutes later, read nearly all of it from cache. The cause is not known. Untouched 16k prompts were still cached after 60 minutes, so age alone doesn't explain it, and pinging more often may not prevent it.
 
 ## Claude Agent
 
