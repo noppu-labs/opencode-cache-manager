@@ -22,7 +22,7 @@ interface PricedModel {
 interface SavingsLedgerDeps {
   prices: Pick<PriceBook, 'lookup'>;
   store: Pick<LedgerStore, 'peek' | 'load' | 'update'>;
-  /** Called after any readout change, including a finished load. */
+  /** Called after any readout change, including a load that got the totals; not after a failed one. */
   onChange: (sessionID: string) => void;
 }
 
@@ -149,6 +149,10 @@ class SavingsLedger {
     return price;
   }
 
+  /**
+   * Notifies only once the totals are there: the listener reads the ledger again, so notifying of
+   * a failed read would start the next one at once, without end.
+   */
   private startLoad(sessionID: string): void {
     if (this.loading.has(sessionID)) return;
     this.loading.add(sessionID);
@@ -157,7 +161,7 @@ class SavingsLedger {
       .catch(() => {})
       .then(() => {
         this.loading.delete(sessionID);
-        this.notify(sessionID);
+        if (this.deps.store.peek(sessionID) !== undefined) this.notify(sessionID);
       });
   }
 

@@ -20,7 +20,7 @@ import { type EngineDeps, KeepaliveEngine } from '../../src/services/keepalive-e
 import { LedgerStore } from '../../src/services/ledger-store.ts';
 import { SavingsLedger } from '../../src/services/savings-ledger.ts';
 import { useDebugTrace } from '../helpers/debug-log.ts';
-import { memoryKv } from '../helpers/memory-kv.ts';
+import { memoryKv, outageKv } from '../helpers/memory-kv.ts';
 
 const MIN = 60_000;
 const MODEL: ModelRef = { providerID: 'anthropic', id: 'claude-sonnet-5-5' };
@@ -2943,6 +2943,32 @@ describe('keepalive engine: savings', () => {
       h.held.shift()?.();
       await h.flush();
       expect(ledger.readout('s1')).toMatchObject({ pings: 1, stretchUsd: null });
+    });
+
+    test('a ledger that cannot be read is not read again until the next snapshot', async () => {
+      const storage = outageKv();
+      // Bound after the engine exists, as in src/server.ts.
+      const changed: { refresh?: (sessionID: string) => void } = {};
+      const ledger = new SavingsLedger({
+        onChange: (sessionID) => changed.refresh?.(sessionID),
+        prices: { lookup: async () => undefined },
+        store: new LedgerStore(storage.kv),
+      });
+      const h = harness({ requestedTtl: '5m', savings: ledger });
+      changed.refresh = (sessionID) => {
+        h.engine.refresh(sessionID);
+      };
+      h.engine.requestSent('s1', {
+        isPing: false,
+        kind: 'primary',
+        model: MODEL,
+        requestedTtl: '5m',
+      });
+      await h.flush();
+      expect(storage.reads).toBe(1);
+      expect(h.engine.snapshot('s1')).toMatchObject({ modelSavings: null, savings: null });
+      await h.flush();
+      expect(storage.reads).toBe(2);
     });
 
     test('a real request after a charged ping starts a new stretch, in event order', async () => {

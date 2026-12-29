@@ -83,7 +83,7 @@ class LedgerStore {
 
   public constructor(private readonly kv: KV) {}
 
-  /** Loaded totals, or undefined before `load(sessionID)` settles. */
+  /** Loaded totals, or undefined until the stored record has been read; a failed `load` leaves it undefined. */
   public peek(sessionID: string): LedgerTotals | undefined {
     return this.totals.get(sessionID);
   }

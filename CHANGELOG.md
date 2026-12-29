@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or a compaction ran on its own model. Pings stop until your next message or compaction, and the
   sidebar says `stopped · model changed`. OpenCode older than 2.4.4 still sends one such ping, but
   it no longer moves the expiry or counts as a saving.
+- OpenCode could freeze if the plugin's stored savings for a session could not be read. Now the savings
+  rows stay hidden until they can be read.
 
 ## [1.0.0] - 2026-12-26
 
