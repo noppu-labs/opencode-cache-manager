@@ -2945,7 +2945,7 @@ describe('keepalive engine: savings', () => {
       expect(ledger.readout('s1')).toMatchObject({ pings: 1, stretchUsd: null });
     });
 
-    test('a ledger that cannot be read is not read again until the next event', async () => {
+    test('a ledger that cannot be read is not read again until the next snapshot', async () => {
       const storage = outageKv();
       // Bound after the engine exists, as in src/server.ts.
       const changed: { refresh?: (sessionID: string) => void } = {};
