@@ -310,7 +310,7 @@ describe('sidebarLines: savings rows', () => {
     lines(snap({ pingsUsed: 2, lastPing: 'hit', nextPingAt: NOW + MIN, savings, ...overrides }));
   const rows = (ls: SidebarLine[]): string[] =>
     ls
-      .filter((l) => ['pings', 'saved', 'return'].includes(l.text))
+      .filter((l) => ['pings', 'saved', 'this model', 'return'].includes(l.text))
       .map((l) => `${l.text} ${l.right}`);
 
   test('priced: suffix on pings, then saved and return', () => {
@@ -382,6 +382,65 @@ describe('sidebarLines: savings rows', () => {
   test('after the ttl row on the expired layout', () => {
     const ls = lines(snap({ expiresAt: NOW - MIN, savings: readout() }));
     expect(ls.map((l) => l.text).slice(-3)).toEqual(['ttl', 'saved', 'return']);
+  });
+
+  test('the model row sits between saved and return', () => {
+    const ls = warm(readout({ rescues: 3 }), {
+      modelSavings: readout({ netUsd: 0.1, rescues: 1 }),
+    });
+    expect(rows(ls)).toEqual([
+      'pings 2/5 ✓ hit ($0.05)',
+      'saved $0.42 · 3 rewrites',
+      'this model $0.10 · 1 rewrite',
+      'return 9× ping cost',
+    ]);
+    expect(ls.find((l) => l.text === 'this model')?.tone).toBe('base');
+  });
+
+  test('no model row without a model readout', () => {
+    expect(rows(warm(readout(), { modelSavings: null }))).toEqual([
+      'pings 2/5 ✓ hit ($0.05)',
+      'saved $0.42 · 2 rewrites',
+      'return 9× ping cost',
+    ]);
+  });
+
+  test('nothing saved on this model yet', () => {
+    const modelSavings = readout({
+      pings: 0,
+      rescues: 0,
+      priced: false,
+      netUsd: null,
+      returnRatio: null,
+      stretchUsd: null,
+    });
+    expect(rows(warm(readout(), { modelSavings }))[2]).toBe('this model nothing yet');
+  });
+
+  test('a priced model beside an unpriced session', () => {
+    const session = readout({ priced: false, netUsd: null, stretchUsd: null });
+    const modelSavings = readout({ netUsd: 0.1, rescues: 1 });
+    expect(rows(warm(session, { modelSavings })).slice(1, 3)).toEqual([
+      'saved 2 rewrites · 282k',
+      'this model $0.10 · 1 rewrite',
+    ]);
+  });
+
+  test('no model row while the session has saved nothing', () => {
+    const session = readout({ rescues: 0, returnRatio: null, netUsd: -0.05 });
+    expect(rows(warm(session, { modelSavings: readout() })).slice(1)).toEqual([
+      'saved nothing yet',
+    ]);
+  });
+
+  test('hidden with the other rows when savings are off', () => {
+    const off = warm(readout(), { showSavings: false, modelSavings: readout() });
+    expect(rows(off)).toEqual(['pings 2/5 ✓ hit']);
+  });
+
+  test('on the expired layout too', () => {
+    const ls = lines(snap({ expiresAt: NOW - MIN, savings: readout(), modelSavings: readout() }));
+    expect(ls.map((l) => l.text).slice(-4)).toEqual(['ttl', 'saved', 'this model', 'return']);
   });
 
   test('never on the implicit layout', () => {

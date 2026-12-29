@@ -22,7 +22,7 @@ const CAPTURE_NOW = Date.UTC(2026, 9, 23, 14, 0, 0);
 
 const MINUTE = 60_000;
 const COLUMNS = 40;
-/** Rows of the test terminal; the section is at most 9 lines tall. */
+/** Rows of the test terminal; the section is at most 10 lines tall. */
 const HEIGHT = 10;
 /** Rows of the test terminal for the picker; the rows below the dialog are dropped. */
 const PICKER_HEIGHT = 40;
@@ -257,6 +257,29 @@ const STATES: readonly Block[] = [
         rescues: 2,
         returnRatio: 9,
         stretchUsd: null,
+      },
+    }),
+  },
+  {
+    caption: 'Savings after a model switch',
+    snapshot: snapshot({
+      modelSavings: {
+        avoidedTokens: 141_000,
+        netUsd: 0.1,
+        pings: 2,
+        priced: true,
+        rescues: 1,
+        returnRatio: 4,
+        stretchUsd: null,
+      },
+      savings: {
+        avoidedTokens: 423_000,
+        netUsd: 0.42,
+        pings: 5,
+        priced: true,
+        rescues: 3,
+        returnRatio: 4.6,
+        stretchUsd: 0.05,
       },
     }),
   },

@@ -214,6 +214,18 @@ describe('renderScreen', () => {
     ]);
   });
 
+  test('after a model switch the model row sits between saved and return', async () => {
+    const rows = (await screens.renderScreen('sidebar-states')).map((row) => stripAnsi(row));
+    const start = rows.indexOf('# Savings after a model switch');
+    const block = rows.slice(start, rows.indexOf('', start));
+    expect(block.slice(-3)).toEqual([
+      '  saved       $0.42 · 3 rewrites',
+      '  this model  $0.10 · 1 rewrite',
+      '  return      4.6× ping cost',
+    ]);
+    expect(block[0]).toBe('# Savings after a model switch');
+  });
+
   test('the savings rows show only when the setting is on', async () => {
     const rows = (await screens.renderScreen('sidebar-states')).map((row) => stripAnsi(row));
     const off = rows.slice(rows.indexOf('# Savings turned off'));

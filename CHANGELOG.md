@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- After you switch models in a session, the sidebar shows a `this model` row with what keepalive has
+  saved on the current model. `saved` and `return` still cover the whole session. Sessions that
+  already had pings before this version don't get the row.
+
 ### Fixed
 
 - If you pick another model without sending a message, pings go to that model. Their hits no longer

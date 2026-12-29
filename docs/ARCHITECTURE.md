@@ -120,7 +120,7 @@ The TUI subscribes to `keepalive.updated` events and also fetches snapshots with
 
 ### Counting savings
 
-The engine tells the savings ledger about each ping and each idle stretch a ping rescued (`src/services/savings-ledger.ts`). A stretch counts as rescued only when the session returns on the model that was pinged (same provider ID and model ID). A ping hit on another model, which happens when the user picks one without sending a turn, doesn't count toward it. The ledger prices them from OpenCode's model catalog (`src/services/model-prices.ts`) and stores totals per session. With `modelsDevPrices` on, a model the catalog has no price for is looked up in a copy of the models.dev list, fetched at most once a day (`src/services/models-dev.ts`). This is the only network request the plugin makes itself.
+The engine tells the savings ledger about each ping and each idle stretch a ping rescued (`src/services/savings-ledger.ts`). A stretch counts as rescued only when the session returns on the model that was pinged (same provider ID and model ID). A ping hit on another model, which happens when the user picks one without sending a turn, doesn't count toward it. The ledger prices them from OpenCode's model catalog (`src/services/model-prices.ts`) and stores totals per session, with a part for each model. With `modelsDevPrices` on, a model the catalog has no price for is looked up in a copy of the models.dev list, fetched at most once a day (`src/services/models-dev.ts`). This is the only network request the plugin makes itself.
 
 ### Starting and stopping
 
@@ -161,13 +161,13 @@ Set by the plugin on the local answer to a skipped ping, with the value `overtak
 
 The contract ID is `opencode-cache-manager`. Inputs and outputs are validated by OpenCode against the JSON schemas in `src/rpc.ts`.
 
-| Method         | Input                  | Output                                                                                          |
-| -------------- | ---------------------- | ----------------------------------------------------------------------------------------------- |
-| `getSettings`  | `{ sessionID? }`       | `{ global, session }`: the effective global settings and the session's overrides                |
-| `setGlobal`    | `{ patch }`            | `{}`; a patch with `websocket` also reloads the providers if they were built with another value |
-| `setSession`   | `{ sessionID, patch }` | `{}`                                                                                            |
-| `resetSession` | `{ sessionID }`        | `{}`                                                                                            |
-| `getKeepalive` | `{ sessionID }`        | A keepalive snapshot: TTL, expiry, next ping, pings used, last cache read, savings              |
+| Method         | Input                  | Output                                                                                                          |
+| -------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `getSettings`  | `{ sessionID? }`       | `{ global, session }`: the effective global settings and the session's overrides                                |
+| `setGlobal`    | `{ patch }`            | `{}`; a patch with `websocket` also reloads the providers if they were built with another value                 |
+| `setSession`   | `{ sessionID, patch }` | `{}`                                                                                                            |
+| `resetSession` | `{ sessionID }`        | `{}`                                                                                                            |
+| `getKeepalive` | `{ sessionID }`        | A keepalive snapshot: TTL, expiry, next ping, pings used, last cache read, savings, the current model's savings |
 
 A `patch` may hold `mode` (`5m`, `1h`, `hybrid`), `keepalive`, `maxPings` (0 to 100), `minContextTokens`, `savings` and, for `setGlobal` only, `websocket`. A patch with any other field is rejected, and so is a `setSession` patch with `websocket`. A snapshot's `ttlSource` is `detected`, `requested`, `estimated` or `null`. The `global` that `getSettings` returns always includes `websocket`.
 
@@ -196,7 +196,7 @@ With `websocket` off and `openaiCompatible` on, the plugin's `ctx.provider.trans
 | `session/<sessionID>`   | A session's setting overrides                                                                       |
 | `learned-models`        | A map from `<providerID>/<modelID>` to the profile a response revealed                              |
 | `keepalive/<sessionID>` | An armed session's schedule: TTL, its source, what keeps its model warm, last request, pings, owner |
-| `ledger/<sessionID>`    | A session's savings totals                                                                          |
+| `ledger/<sessionID>`    | A session's savings totals, and each model's part of them under `<providerID>/<modelID>`            |
 | `models-dev`            | The cached price list, when `modelsDevPrices` is on                                                 |
 
 `mode` is a legacy key that is still read. Every value is validated when it is read, and a malformed one is ignored or removed. No prompt or response content is stored.
