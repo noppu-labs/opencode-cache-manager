@@ -181,6 +181,10 @@ const STATES: readonly Block[] = [
     snapshot: snapshot({ lastPing: 'miss', nextPingAt: null, pingsUsed: 3, skipReason: 'missed' }),
   },
   {
+    caption: 'Session moved to another model',
+    snapshot: snapshot({ nextPingAt: null, pingsUsed: 2, skipReason: 'other-model' }),
+  },
+  {
     caption: 'Waiting on a tool call',
     snapshot: snapshot({ nextPingAt: null, skipReason: 'busy' }),
   },

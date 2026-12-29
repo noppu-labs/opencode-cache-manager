@@ -181,6 +181,8 @@ describe('renderScreen', () => {
       '  pings       3/5 ✗ failed',
       '  next ping   none',
       '  keepalive   stopped · last ping missed',
+      '# Session moved to another model',
+      '  keepalive   stopped · model changed',
       '  keepalive   waiting · session busy',
       '  keepalive   off · 31k < 50k',
       '  keepalive   off · disabled',

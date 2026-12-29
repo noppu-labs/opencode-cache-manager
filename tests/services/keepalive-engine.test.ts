@@ -2620,7 +2620,7 @@ describe('keepalive engine: savings', () => {
       expect(rescues(h)).toEqual([]);
     });
 
-    test('a hit ping on a model picked without a turn earns no rescue on return', async () => {
+    test('a hit ping after the model changed without a turn earns no rescue on return', async () => {
       const other: ModelRef = { ...MODEL, id: 'claude-opus-5-5' };
       const h = harness({ requestedTtl: '5m' });
       await h.request('s1', write5m, '5m', { model: MODEL });

@@ -9,14 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- After you switch models in a session, the sidebar shows a `this model` row with what keepalive has
-  saved on the current model. `saved` and `return` still cover the whole session. Sessions that
-  already had pings before this version don't get the row.
+- After you switch models, the sidebar shows a `this model` row with what keepalive has saved on the
+  current model, once another model has been pinged and something has been saved. `saved` and `return`
+  still cover the whole session. Sessions that already had pings before this version don't get the row.
 
 ### Fixed
 
-- If you pick another model without sending a message, pings go to that model. Their hits no longer
-  count as savings when you return on the model you used before.
+- A keepalive ping is no longer sent to a model other than the one your cache is on. That happened when
+  a session's model was changed without a message, for example through OpenCode's API, or after a
+  compaction on a model of its own. Pings stop until your next message, and the sidebar says
+  `stopped · model changed`. On OpenCode older than 2.4.4 one such ping is still sent, but it no longer
+  moves the expiry or counts as a saving.
 
 ## [1.0.0] - 2026-12-26
 
