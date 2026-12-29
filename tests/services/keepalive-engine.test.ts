@@ -160,7 +160,7 @@ type Behavior =
   | {
       kind: 'host-retry';
       gapMs: number;
-      retry: { usage?: CacheUsage; ok: boolean };
+      retry: { usage?: CacheUsage; ok: boolean; model?: ModelRef };
       between?: () => void;
       pingPrompt?: boolean;
     };
@@ -317,6 +317,7 @@ function harness(
           ok: behavior.retry.ok,
           isPing: true,
           kind: 'generate',
+          model: behavior.retry.model,
         });
         return;
       }
@@ -2450,6 +2451,22 @@ describe('keepalive engine: savings', () => {
       expect(h.pings).toHaveLength(2);
       await h.request('s1', pureRead, '5m', { model: MODEL });
       expect(rescues(h)).toHaveLength(1);
+    });
+
+    test('a retried ping that hit on another model earns no rescue on return', async () => {
+      const other: ModelRef = { ...MODEL, id: 'claude-opus-5-5' };
+      const h = harness({ requestedTtl: '5m' });
+      await h.request('s1', write5m, '5m', { model: MODEL });
+      h.queue.push({
+        kind: 'host-retry',
+        gapMs: 2000,
+        retry: { usage: hit, ok: true, model: other },
+      });
+      await h.advance(4 * MIN);
+      expect(h.engine.snapshot('s1').lastPing).toBe('hit');
+      await h.advance(3 * MIN);
+      await h.request('s1', pureRead, '5m', { model: MODEL });
+      expect(rescues(h)).toEqual([]);
     });
 
     test('a ping whose model is unknown counts as before', async () => {
