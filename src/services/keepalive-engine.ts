@@ -152,6 +152,8 @@ interface SessionState {
   firstPrimaryContext: number | null;
   pendingReturn: PendingReturn | null;
   model: ModelRef | null;
+  /** The model of the latest primary request; null before one, also after a restart. */
+  turnModel: ModelRef | null;
   /** The model of the latest primary or compaction response the provider answered ok; null before one. */
   confirmedModel: ModelRef | null;
   /** The latest non-ping request failed; cleared by the next session turn sent or answered ok. */
@@ -324,6 +326,7 @@ class KeepaliveEngine {
       if (state.skipReason === 'other-model') state.skipReason = null;
       followRequest(state, info);
     }
+    if (kind === 'primary' && info.model) state.turnModel = info.model;
     state.pingsUsed = 0;
     state.lastPing = null;
     state.missed = false;
@@ -774,13 +777,14 @@ class KeepaliveEngine {
       timer: null,
       ttl: null,
       ttlSource: null,
+      turnModel: null,
     };
     state.lastEmitted = JSON.stringify(this.toSnapshot(sessionID, state));
     return state;
   }
 
   private toSnapshot(sessionID: string, state: SessionState): KeepaliveSnapshot {
-    const { model } = state;
+    const model = state.turnModel ?? state.model;
     return {
       contextTokens: state.contextTokens,
       expiresAt:

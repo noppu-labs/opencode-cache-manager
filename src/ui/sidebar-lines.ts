@@ -115,7 +115,8 @@ function savingsLines(snapshot: KeepaliveSnapshot): SidebarLine[] {
   if (!snapshot.showSavings || savings === null || savings.pings === 0) return [];
   const lines: SidebarLine[] = [{ right: savedText(savings), text: 'saved', tone: 'base' }];
   if (savings.rescues === 0) return lines;
-  if (modelSavings !== null) {
+  // A snapshot kept in the TUI's memory across a plugin update can lack the field.
+  if (modelSavings) {
     lines.push({ right: savedText(modelSavings), text: 'this model', tone: 'base' });
   }
   if (savings.returnRatio !== null) {

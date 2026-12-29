@@ -417,6 +417,16 @@ describe('sidebarLines: savings rows', () => {
     ]);
   });
 
+  test('a snapshot without modelSavings has no this-model row', () => {
+    const old = snap({ savings: readout() });
+    Reflect.deleteProperty(old, 'modelSavings');
+    expect(
+      lines(old)
+        .map((l) => l.text)
+        .slice(-4)
+    ).toEqual(['ttl', 'pings', 'saved', 'return']);
+  });
+
   test('nothing saved on this model yet', () => {
     const modelSavings = readout({
       pings: 0,

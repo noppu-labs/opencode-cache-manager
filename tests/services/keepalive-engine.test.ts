@@ -3046,6 +3046,24 @@ describe('keepalive engine: savings', () => {
       expect(h.ledger.modelReadoutCalls.at(-1)).toEqual(['s1', otherModel]);
     });
 
+    test('a compaction on another model does not move modelSavings', async () => {
+      const h = harness();
+      await h.request('s1', write1h);
+      await h.request('s1', write1h, '1h', { kind: 'compaction', model: otherModel });
+      h.engine.snapshot('s1');
+      expect(h.ledger.modelReadoutCalls.at(-1)).toEqual(['s1', MODEL]);
+      await h.request('s1', write1h, '1h', { model: otherModel });
+      h.engine.snapshot('s1');
+      expect(h.ledger.modelReadoutCalls.at(-1)).toEqual(['s1', otherModel]);
+    });
+
+    test('a compaction before any primary turn uses its model', async () => {
+      const h = harness();
+      await h.request('s1', write1h, '1h', { kind: 'compaction', model: otherModel });
+      h.engine.snapshot('s1');
+      expect(h.ledger.modelReadoutCalls.at(-1)).toEqual(['s1', otherModel]);
+    });
+
     test('with savings off the model readout is not read', async () => {
       const h = harness({ settings: { savings: false } });
       h.ledger.setModelReadout(readout);
