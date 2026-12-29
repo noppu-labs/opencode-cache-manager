@@ -181,6 +181,8 @@ describe('renderScreen', () => {
       '  pings       3/5 ✗ failed',
       '  next ping   none',
       '  keepalive   stopped · last ping missed',
+      '# Session moved to another model',
+      '  keepalive   stopped · model changed',
       '  keepalive   waiting · session busy',
       '  keepalive   off · 31k < 50k',
       '  keepalive   off · disabled',
@@ -212,6 +214,18 @@ describe('renderScreen', () => {
       '  cached      92% · 141k / 153k',
       '  ttl         30m (estimated)',
     ]);
+  });
+
+  test('after a model switch the model row sits between saved and return', async () => {
+    const rows = (await screens.renderScreen('sidebar-states')).map((row) => stripAnsi(row));
+    const start = rows.indexOf('# Savings after a model switch');
+    const block = rows.slice(start, rows.indexOf('', start));
+    expect(block.slice(-3)).toEqual([
+      '  saved       $0.42 · 3 rewrites',
+      '  this model  $0.10 · 1 rewrite',
+      '  return      4.6× ping cost',
+    ]);
+    expect(block[0]).toBe('# Savings after a model switch');
   });
 
   test('the savings rows show only when the setting is on', async () => {

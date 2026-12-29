@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- After you switch models, the sidebar shows a `this model` row with what keepalive has saved on the
+  current model, once another model has been pinged and something has been saved. `saved` and `return`
+  still cover the whole session. Sessions that already had pings before this version don't get the row.
+
+### Fixed
+
+- Keepalive no longer pings a different Claude, GPT-5.6+ or kept-warm model than the one your cache
+  is on, after the session's model changed without a message (through OpenCode's API, for example)
+  or a compaction ran on its own model. Pings stop until your next message or compaction, and the
+  sidebar says `stopped · model changed`. OpenCode older than 2.4.4 still sends one such ping, but
+  it no longer moves the expiry or counts as a saving.
+
 ## [1.0.0] - 2026-12-26
 
 No setting has to change. If your `plugins` entry has a version range, change it to `^1.0.0`, because

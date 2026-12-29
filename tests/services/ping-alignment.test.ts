@@ -31,6 +31,7 @@ function snapshot(overrides: Partial<KeepaliveSnapshot> = {}): KeepaliveSnapshot
     lastCache: null,
     showSavings: true,
     savings: null,
+    modelSavings: null,
     ...overrides,
   };
 }
@@ -239,7 +240,14 @@ describe('releasesMessages', () => {
   });
 
   test('is true for skip reasons that end pinging', () => {
-    for (const skipReason of ['child', 'implicit', 'missed', 'exhausted', 'disabled'] as const) {
+    for (const skipReason of [
+      'child',
+      'implicit',
+      'missed',
+      'exhausted',
+      'disabled',
+      'other-model',
+    ] as const) {
       expect(releasesMessages(snapshot({ skipReason }), NOW)).toBe(true);
     }
   });

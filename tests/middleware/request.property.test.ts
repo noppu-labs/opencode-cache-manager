@@ -55,6 +55,7 @@ describe('createRequestHook properties on a kept-warm model', () => {
   test('the body text is unchanged and only x-cache-ttl is removed', async () => {
     const engine = {
       isKeepingWarm: () => false,
+      isOtherModel: () => false,
       pingSkipped: () => {},
       pingVerdict: () => null,
       requestSent: () => {},
@@ -115,6 +116,7 @@ describe('createRequestHook properties on a kept-warm model', () => {
     async (_wire, url, anyTurn) => {
       const engine = {
         isKeepingWarm: () => false,
+        isOtherModel: () => false,
         pingSkipped: () => {},
         pingVerdict: () => null,
         requestSent: () => {},
@@ -179,7 +181,7 @@ describe('createRequestHook properties on a kept-warm model', () => {
   );
 });
 
-describe('createRequestHook properties on unmanaged pings', () => {
+describe('createRequestHook properties on pings that are not sent', () => {
   const CACHED = 60_000;
   const MESSAGES = 'https://omni.example/v1/messages';
   const CHAT = 'https://omni.example/v1/chat/completions';
@@ -234,6 +236,7 @@ describe('createRequestHook properties on unmanaged pings', () => {
       ...shared,
       engine: {
         isKeepingWarm: (sessionID, model) => engine.isKeepingWarm(sessionID, model),
+        isOtherModel: (sessionID, model) => engine.isOtherModel(sessionID, model),
         pingSkipped: (sessionID, reason) => {
           skips.push(reason);
           engine.pingSkipped(sessionID, reason);
@@ -320,6 +323,46 @@ describe('createRequestHook properties on unmanaged pings', () => {
           expect(answered).toBe(sent || url === UNKNOWN ? null : 'unmanaged');
         }
       )
+    );
+  });
+
+  test("a ping reaches the provider only on the model of the session's latest turn", async () => {
+    const anyModel = fc.record({
+      id: fc.constantFrom('claude-opus-5-5', 'gpt-5.6', 'subq-savant-1.5'),
+      providerID: fc.constantFrom('omniroute', 'openrouter'),
+    });
+    await fc.assert(
+      fc.property(anyModel, anyModel, async (turnModel, pingModel) => {
+        const it = instance(true);
+        const event = (
+          model: HttpRequestEvent['model'],
+          last: string
+        ): Omit<HttpRequestEvent, 'kind'> => ({
+          model,
+          request: new Request(CHAT, {
+            body: JSON.stringify({
+              messages: [{ content: last, role: 'user' }],
+              model: model.id,
+            }),
+            method: 'POST',
+          }),
+          response: undefined,
+          sessionID: 'ses_a',
+        });
+        const turn: HttpRequestEvent = { ...event(turnModel, 'hello'), kind: 'primary' };
+        await it.onRequest(turn);
+        await it.onResponse({ ...turn, response: answer(CHAT, turnModel.id) });
+        await settled();
+        expect(it.engine.snapshot('ses_a').nextPingAt).not.toBeNull();
+
+        const ping: HttpRequestEvent = { ...event(pingModel, PING_PROMPT), kind: 'generate' };
+        await it.pings.send('ses_a', async () => it.onRequest(ping));
+
+        const same = turnModel.id === pingModel.id && turnModel.providerID === pingModel.providerID;
+        expect(it.skips).toEqual(same ? [] : ['other-model']);
+        const answered = ping.response?.headers.get(SKIPPED_PING_HEADER) ?? null;
+        expect(answered).toBe(same ? null : 'other-model');
+      })
     );
   });
 });

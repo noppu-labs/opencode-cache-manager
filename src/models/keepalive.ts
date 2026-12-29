@@ -7,24 +7,28 @@ interface CacheReadout {
   total: number;
 }
 
-type SkipReason =
-  | 'disabled'
-  | 'small-context'
-  | 'child'
-  | 'implicit'
-  | 'busy'
-  | 'exhausted'
-  | 'no-cache-seen'
-  | 'missed'
+const SKIP_REASON_VALUES = [
+  'disabled',
+  'small-context',
+  'child',
+  'implicit',
+  'busy',
+  'exhausted',
+  'no-cache-seen',
+  'missed',
   /** No ping can reach the provider before the cache expires, so none is scheduled. */
-  | 'too-late';
+  'too-late',
+  /** A ping went, or would have gone, to a model other than that of the session's latest turn. */
+  'other-model',
+] as const;
+type SkipReason = (typeof SKIP_REASON_VALUES)[number];
 
 /**
  * Why a ping was answered locally instead of sent: a session turn went out after it was fired (`overtaken`), or it
  * would reach the provider later than `expiresAt - EXPIRY_MARGIN_MS` (`too-late`), or the plugin does not keep the model
- * it goes to warm (`unmanaged`).
+ * it goes to warm (`unmanaged`), or that model is not the one of the session's latest turn (`other-model`).
  */
-const PING_SKIPS = ['overtaken', 'too-late', 'unmanaged'] as const;
+const PING_SKIPS = ['overtaken', 'too-late', 'unmanaged', 'other-model'] as const;
 type PingSkip = (typeof PING_SKIPS)[number];
 
 const TTL_SOURCES = ['detected', 'requested', 'estimated'] as const;
@@ -56,6 +60,12 @@ type KeepaliveSnapshot = {
   showSavings: boolean;
   /** The session's ledger readout; null with savings off, for unmanaged or child sessions and before the ledger loads. */
   savings: SavingsReadout | null;
+  /**
+   * The part of `savings` of the latest primary request's model; before one, of a compaction's or a restored record's.
+   * Null until another model was pinged, while the per-model counters miss some pings or rescues, and whenever `savings`
+   * is null.
+   */
+  modelSavings: SavingsReadout | null;
 };
 
 /** What keeps a session on an automatically cached model warm, and the wire its turns go out on. */
@@ -103,4 +113,4 @@ export type {
   PrimaryMessages,
   KeepaliveRecord,
 };
-export { PING_SKIPS, TTL_SOURCES };
+export { PING_SKIPS, SKIP_REASON_VALUES, TTL_SOURCES };

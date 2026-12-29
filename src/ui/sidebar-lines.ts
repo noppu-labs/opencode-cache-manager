@@ -1,6 +1,7 @@
 import { CLAUDE_AGENT_TTL } from '../constants/anthropic.ts';
 import { PERCENT, THOUSAND } from '../constants/units.ts';
 import type { CacheReadout, KeepaliveSnapshot } from '../models/keepalive.ts';
+import type { SavingsReadout } from '../models/savings.ts';
 import {
   formatCompactTokens,
   formatMultiple,
@@ -84,6 +85,9 @@ function keepaliveRows(
       },
     ];
   }
+  if (snapshot.skipReason === 'other-model') {
+    return [{ right: 'stopped · model changed', text: 'keepalive', tone: 'base' }];
+  }
   return pingLines(snapshot, now, formatClock);
 }
 
@@ -96,17 +100,25 @@ function keepaliveLines(
   return [...keepaliveRows(snapshot, now, formatClock), ...savingsLines(snapshot)];
 }
 
-/** The session's `saved` and `return` rows; empty when hidden, not loaded, or before the first ping. */
+/** The value of a `saved` or `this model` row. */
+function savedText(readout: SavingsReadout): string {
+  if (readout.rescues === 0) return 'nothing yet';
+  const rewrites = `${readout.rescues} ${readout.rescues === 1 ? 'rewrite' : 'rewrites'}`;
+  return readout.priced && readout.netUsd !== null
+    ? `${formatUsd(readout.netUsd)} · ${rewrites}`
+    : `${rewrites} · ${formatCompactTokens(readout.avoidedTokens)}`;
+}
+
+/** The `saved`, `this model` and `return` rows; empty when hidden, not loaded, or before the first ping. */
 function savingsLines(snapshot: KeepaliveSnapshot): SidebarLine[] {
-  const { savings } = snapshot;
+  const { savings, modelSavings } = snapshot;
   if (!snapshot.showSavings || savings === null || savings.pings === 0) return [];
-  if (savings.rescues === 0) return [{ right: 'nothing yet', text: 'saved', tone: 'base' }];
-  const rewrites = `${savings.rescues} ${savings.rescues === 1 ? 'rewrite' : 'rewrites'}`;
-  const saved =
-    savings.priced && savings.netUsd !== null
-      ? `${formatUsd(savings.netUsd)} · ${rewrites}`
-      : `${rewrites} · ${formatCompactTokens(savings.avoidedTokens)}`;
-  const lines: SidebarLine[] = [{ right: saved, text: 'saved', tone: 'base' }];
+  const lines: SidebarLine[] = [{ right: savedText(savings), text: 'saved', tone: 'base' }];
+  if (savings.rescues === 0) return lines;
+  // A snapshot kept in the TUI's memory across a plugin update can lack the field.
+  if (modelSavings) {
+    lines.push({ right: savedText(modelSavings), text: 'this model', tone: 'base' });
+  }
   if (savings.returnRatio !== null) {
     lines.push({
       right: `${formatMultiple(savings.returnRatio)} ping cost`,

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { EMPTY_TOTALS } from '../../src/constants/savings.ts';
+import { EMPTY_COUNTERS, EMPTY_TOTALS } from '../../src/constants/savings.ts';
 import type { LedgerTotals } from '../../src/models/savings.ts';
 import { LEDGER_KEY_PREFIX, LedgerStore } from '../../src/services/ledger-store.ts';
 import { memoryKv } from '../helpers/memory-kv.ts';
@@ -163,5 +163,30 @@ describe('LedgerStore', () => {
     const store = new LedgerStore(kv);
     await store.update('ses_a', addPing);
     expect((await store.load('ses_b')).pings).toBe(0);
+  });
+
+  test('a per-model map survives a reload', async () => {
+    const { kv } = memoryKv();
+    const totals: LedgerTotals = {
+      ...EMPTY_TOTALS,
+      models: { 'p/a': { ...EMPTY_COUNTERS, pings: 1 } },
+      pings: 1,
+    };
+    await new LedgerStore(kv).update('ses_a', () => totals);
+    expect(await new LedgerStore(kv).load('ses_a')).toEqual(totals);
+  });
+
+  test.each([
+    ['a string map', 'junk'],
+    ['an array map', []],
+    ['a non-record entry', { 'p/a': 1 }],
+    ['an entry with a missing counter', { 'p/a': { pings: 1 } }],
+    ['an entry with a negative counter', { 'p/a': { ...EMPTY_COUNTERS, pings: -1 } }],
+  ])('%s in the per-model map drops the map and keeps the totals', async (_name, models) => {
+    const { kv, data } = memoryKv();
+    data.set('ledger/ses_a', { ...EMPTY_TOTALS, models, pings: 3 });
+    const totals = await new LedgerStore(kv).load('ses_a');
+    expect(totals).toEqual({ ...EMPTY_TOTALS, pings: 3 });
+    expect(totals.models).toBeUndefined();
   });
 });

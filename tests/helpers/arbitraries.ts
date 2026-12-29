@@ -3,7 +3,12 @@ import * as fc from 'fast-check';
 import { EXTENDED_CACHE_BETA, SENTINEL_HEADER } from '../../src/constants/anthropic.ts';
 import type { CacheTtlMode, CacheUsage, Wire } from '../../src/models/cache.ts';
 import type { RequestKind } from '../../src/models/keepalive.ts';
-import type { LedgerTotals, ModelPrice, WriteBasis } from '../../src/models/savings.ts';
+import type {
+  LedgerCounters,
+  LedgerTotals,
+  ModelPrice,
+  WriteBasis,
+} from '../../src/models/savings.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -241,7 +246,7 @@ const modelPrice: fc.Arbitrary<ModelPrice> = fc.record({
   output: priceValue,
 });
 
-const ledgerTotals: fc.Arbitrary<LedgerTotals> = fc.record({
+const ledgerCounters: fc.Arbitrary<LedgerCounters> = fc.record({
   avoidedTokens: tokenCount,
   avoidedUnits: priceValue,
   avoidedUsd: priceValue,
@@ -250,13 +255,18 @@ const ledgerTotals: fc.Arbitrary<LedgerTotals> = fc.record({
   pings: fc.integer({ max: 1000, min: 0 }),
   rescues: fc.integer({ max: 1000, min: 0 }),
   unpricedEvents: fc.integer({ max: 5, min: 0 }),
-  version: fc.constant(1 as const),
 });
+
+const ledgerTotals: fc.Arbitrary<LedgerTotals> = ledgerCounters.map((counters) => ({
+  ...counters,
+  version: 1 as const,
+}));
 
 export {
   anyBody,
   cacheUsage,
   handshakeHeaders,
+  ledgerCounters,
   ledgerTotals,
   modelPrice,
   writeBasis,

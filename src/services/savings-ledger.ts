@@ -1,5 +1,13 @@
+import { EMPTY_COUNTERS } from '../constants/savings.ts';
 import type { CacheUsage, ModelRef } from '../models/cache.ts';
-import type { LedgerTotals, ModelPrice, SavingsReadout, WriteBasis } from '../models/savings.ts';
+import type {
+  LedgerCounters,
+  LedgerTotals,
+  ModelPrice,
+  SavingsReadout,
+  WriteBasis,
+} from '../models/savings.ts';
+import { modelKey } from '../utils/model-key.ts';
 import type { LedgerStore } from './ledger-store.ts';
 import type { PriceBook } from './model-prices.ts';
 import { avoidedUnits, avoidedUsd, pingUnits, pingUsd, toReadout } from './savings-math.ts';
@@ -52,12 +60,12 @@ class SavingsLedger {
     await this.enqueue(sessionID, async () => {
       const price = await this.lookupPrice(model, contextTokens(usage));
       const usd = price === undefined ? 0 : pingUsd(usage, basis, price);
-      await this.deps.store.update(sessionID, (totals) => ({
-        ...totals,
-        pingUnits: totals.pingUnits + pingUnits(usage, basis),
-        pingUsd: totals.pingUsd + usd,
-        pings: totals.pings + 1,
-        unpricedEvents: totals.unpricedEvents + (price === undefined ? 1 : 0),
+      await this.record(sessionID, model.ref, (counters) => ({
+        ...counters,
+        pingUnits: counters.pingUnits + pingUnits(usage, basis),
+        pingUsd: counters.pingUsd + usd,
+        pings: counters.pings + 1,
+        unpricedEvents: counters.unpricedEvents + (price === undefined ? 1 : 0),
       }));
       if (price !== undefined && inStretch) {
         this.stretchUsd.set(sessionID, (this.stretchUsd.get(sessionID) ?? 0) + usd);
@@ -76,25 +84,58 @@ class SavingsLedger {
     await this.enqueue(sessionID, async () => {
       const price = await this.lookupPrice(model, returnContextTokens);
       const usd = price === undefined ? 0 : avoidedUsd(avoidedTokens, basis, price);
-      await this.deps.store.update(sessionID, (totals): LedgerTotals => ({
-        ...totals,
-        avoidedTokens: totals.avoidedTokens + avoidedTokens,
-        avoidedUnits: totals.avoidedUnits + avoidedUnits(avoidedTokens, basis),
-        avoidedUsd: totals.avoidedUsd + usd,
-        rescues: totals.rescues + 1,
-        unpricedEvents: totals.unpricedEvents + (price === undefined ? 1 : 0),
+      await this.record(sessionID, model.ref, (counters) => ({
+        ...counters,
+        avoidedTokens: counters.avoidedTokens + avoidedTokens,
+        avoidedUnits: counters.avoidedUnits + avoidedUnits(avoidedTokens, basis),
+        avoidedUsd: counters.avoidedUsd + usd,
+        rescues: counters.rescues + 1,
+        unpricedEvents: counters.unpricedEvents + (price === undefined ? 1 : 0),
       }));
     });
   }
 
   /** Synchronous; null before the session's totals are loaded (starts the load). */
   public readout(sessionID: string): SavingsReadout | null {
-    const totals = this.deps.store.peek(sessionID);
-    if (totals === undefined) {
-      this.startLoad(sessionID);
-      return null;
-    }
+    const totals = this.peekOrLoad(sessionID);
+    if (totals === undefined) return null;
     return toReadout(totals, this.stretchUsd.get(sessionID) ?? null);
+  }
+
+  /**
+   * The share of `ref` in the session's totals. Null until the totals are loaded (starts the
+   * load), while no other model was pinged, or when the per-model counters miss some events.
+   */
+  public modelReadout(sessionID: string, ref: ModelRef): SavingsReadout | null {
+    const totals = this.peekOrLoad(sessionID);
+    if (totals === undefined) return null;
+    const key = modelKey(ref);
+    const models = Object.entries(totals.models ?? {});
+    const split = (field: 'pings' | 'rescues'): boolean =>
+      models.reduce((sum, [, counters]) => sum + counters[field], 0) === totals[field];
+    const switched = models.some(([other, counters]) => other !== key && counters.pings > 0);
+    if (!switched || !split('pings') || !split('rescues')) return null;
+    return toReadout(totals.models?.[key] ?? EMPTY_COUNTERS, null);
+  }
+
+  /** Adds one event to the session's counters and the model's in a single write. */
+  private async record(
+    sessionID: string,
+    ref: ModelRef,
+    change: (counters: LedgerCounters) => LedgerCounters
+  ): Promise<void> {
+    const key = modelKey(ref);
+    await this.deps.store.update(sessionID, (totals) => ({
+      ...totals,
+      ...change(totals),
+      models: { ...totals.models, [key]: change(totals.models?.[key] ?? EMPTY_COUNTERS) },
+    }));
+  }
+
+  private peekOrLoad(sessionID: string): LedgerTotals | undefined {
+    const totals = this.deps.store.peek(sessionID);
+    if (totals === undefined) this.startLoad(sessionID);
+    return totals;
   }
 
   /** A rejected lookup counts as unpriced. */

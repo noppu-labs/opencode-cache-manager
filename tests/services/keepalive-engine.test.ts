@@ -96,14 +96,20 @@ const miss: CacheUsage = {
   write1hTokens: 79_000,
 };
 
-/** Records every ledger call; `readout` returns whatever the test sets. */
+/** Records every ledger call; `readout` and `modelReadout` return whatever the test sets. */
 function fakeLedger() {
   const calls: [string, ...unknown[]][] = [];
   const readoutCalls: string[] = [];
   let value: SavingsReadout | null = null;
+  const modelReadoutCalls: [string, ModelRef][] = [];
+  let modelValue: SavingsReadout | null = null;
   return {
     calls,
     readoutCalls,
+    modelReadoutCalls,
+    setModelReadout(next: SavingsReadout | null) {
+      modelValue = next;
+    },
     setReadout(next: SavingsReadout | null) {
       value = next;
     },
@@ -121,16 +127,20 @@ function fakeLedger() {
         readoutCalls.push(sessionID);
         return value;
       },
+      modelReadout: (sessionID: string, ref: ModelRef) => {
+        modelReadoutCalls.push([sessionID, ref]);
+        return modelValue;
+      },
     },
   };
 }
 
 type Behavior =
-  | { kind: 'respond'; usage?: CacheUsage; ok?: boolean }
+  | { kind: 'respond'; usage?: CacheUsage; ok?: boolean; model?: ModelRef }
   | { kind: 'reject' }
   | { kind: 'notok-then-reject' }
   | { kind: 'silent' }
-  | { kind: 'hold' }
+  | { kind: 'hold'; model?: ModelRef }
   | { kind: 'respond-then-hold' }
   /**
    * The host builds the ping's HTTP request: `before` runs first (time passing, a real request), then the request hook
@@ -143,12 +153,14 @@ type Behavior =
       afterVerdict?: () => void | Promise<void>;
     }
   /**
-   * The request hook finds the ping's request unmanaged and ends the schedule: `before` runs first. Without `sent` the
-   * ping is answered locally, and the response hook reports the skip again after `between`. With it the ping goes out
-   * all the same; `usage` is what the provider's response reports, or undefined when no response is observed.
+   * The request hook finds the ping's request unmanaged, or on another model as `reason` says, and ends the schedule:
+   * `before` runs first. Without `sent` the ping is answered locally, and the response hook reports the skip again after
+   * `between`. With it the ping goes out all the same; `usage` is what the provider's response reports, or undefined when
+   * no response is observed.
    */
   | {
       kind: 'unmanaged';
+      reason?: 'unmanaged' | 'other-model';
       before?: () => void | Promise<void>;
       between?: () => void | Promise<void>;
       sent?: { usage?: CacheUsage };
@@ -160,7 +172,7 @@ type Behavior =
   | {
       kind: 'host-retry';
       gapMs: number;
-      retry: { usage?: CacheUsage; ok: boolean };
+      retry: { usage?: CacheUsage; ok: boolean; model?: ModelRef };
       between?: () => void;
       pingPrompt?: boolean;
     };
@@ -221,15 +233,15 @@ function harness(
 
   async function unmanagedPing(
     sessionID: string,
-    { before, between, sent }: Extract<Behavior, { kind: 'unmanaged' }>,
+    { before, between, reason = 'unmanaged', sent }: Extract<Behavior, { kind: 'unmanaged' }>,
     markSent: () => void
   ): Promise<void> {
     await before?.();
     if (sent) markSent();
-    engine.pingSkipped(sessionID, 'unmanaged');
+    engine.pingSkipped(sessionID, reason);
     await between?.();
     if (!sent) {
-      engine.pingSkipped(sessionID, 'unmanaged');
+      engine.pingSkipped(sessionID, reason);
       return;
     }
     if (!sent.usage) return;
@@ -262,6 +274,7 @@ function harness(
           ok: true,
           isPing: true,
           kind: 'generate',
+          model: behavior.model,
         });
         return;
       }
@@ -316,6 +329,7 @@ function harness(
           ok: behavior.retry.ok,
           isPing: true,
           kind: 'generate',
+          model: behavior.retry.model,
         });
         return;
       }
@@ -334,6 +348,7 @@ function harness(
           ok: behavior.ok ?? true,
           isPing: true,
           kind: 'generate',
+          model: behavior.model,
         });
         return;
       }
@@ -1598,6 +1613,185 @@ describe('keepalive engine: unmanaged pings', () => {
   });
 });
 
+describe('keepalive engine: pings on another model', () => {
+  const FIVE = PING_OFFSET_MS['5m'];
+  const OTHER: ModelRef = { ...MODEL, id: 'claude-opus-5-5' };
+  const ENDED = { nextPingAt: null, skipReason: 'other-model' };
+  const charges = (h: ReturnType<typeof harness>) =>
+    h.ledger.calls.filter(([name]) => name === 'pingCharged');
+
+  /** A 5m turn on MODEL at 0 whose first ping behaves as `behavior`. */
+  async function pinged(behavior: Behavior) {
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    h.queue.push(behavior);
+    await h.advance(FIVE);
+    expect(h.pings).toHaveLength(1);
+    return h;
+  }
+  const stopped = async () => pinged({ kind: 'unmanaged', reason: 'other-model' });
+
+  test('isOtherModel is true only for a known model that differs', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    expect(h.engine.isOtherModel('nobody', OTHER)).toBe(false);
+    h.engine.requestSent('s2', { requestedTtl: '5m', isPing: false, kind: 'primary' });
+    expect(h.engine.isOtherModel('s2', OTHER)).toBe(false);
+
+    await h.request('s1', write5m);
+    expect(h.engine.isOtherModel('s1', { ...MODEL })).toBe(false);
+    expect(h.engine.isOtherModel('s1', { ...MODEL, providerID: 'omniroute' })).toBe(true);
+    expect(h.engine.isOtherModel('s1', OTHER)).toBe(true);
+
+    await h.request('s1', write5m, '5m', { model: OTHER });
+    expect(h.engine.isOtherModel('s1', OTHER)).toBe(false);
+    expect(h.engine.isOtherModel('s1', MODEL)).toBe(true);
+  });
+
+  test('one answered locally stops the schedule and is refunded, neither failed nor charged', async () => {
+    const h = await stopped();
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ...ENDED,
+      expiresAt: TTL_MS['5m'],
+      lastPing: null,
+      lastRequestAt: 0,
+      pingsUsed: 0,
+      ttl: '5m',
+    });
+    expect(charges(h)).toEqual([]);
+    expect(h.timerCount).toBe(0);
+    await h.advance(60 * MIN);
+    expect(h.pings).toHaveLength(1);
+  });
+
+  test('a settings change does not bring it back', async () => {
+    const h = await stopped();
+    await h.engine.reevaluate();
+    expect(h.engine.snapshot('s1')).toMatchObject(ENDED);
+    expect(h.timerCount).toBe(0);
+  });
+
+  test('a title call does not bring it back', async () => {
+    const h = await stopped();
+    await h.request('s1', noCache, null, { kind: 'title', model: MODEL });
+    expect(h.engine.snapshot('s1')).toMatchObject(ENDED);
+    await h.advance(60 * MIN);
+    expect(h.pings).toHaveLength(1);
+  });
+
+  test('the savings readouts stay', async () => {
+    const readout: SavingsReadout = {
+      avoidedTokens: 80_000,
+      netUsd: 0.1,
+      pings: 1,
+      priced: true,
+      rescues: 1,
+      returnRatio: 4,
+      stretchUsd: null,
+    };
+    const h = harness({ requestedTtl: '5m' });
+    h.ledger.setReadout(readout);
+    h.ledger.setModelReadout(readout);
+    await h.request('s1', write5m);
+    h.queue.push({ kind: 'unmanaged', reason: 'other-model' });
+    await h.advance(FIVE);
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      ...ENDED,
+      modelSavings: readout,
+      savings: readout,
+    });
+  });
+
+  test.each(['primary', 'compaction'] as const)('the next %s turn pings again', async (kind) => {
+    const h = await stopped();
+    await h.request('s1', pureRead, '5m', { kind });
+    expect(h.engine.snapshot('s1').skipReason).toBeNull();
+    await h.advance(FIVE);
+    expect(h.pings).toHaveLength(2);
+    expect(h.engine.snapshot('s1')).toMatchObject({ lastPing: 'hit', pingsUsed: 1 });
+  });
+
+  test('the turn that clears the stop does not emit it', async () => {
+    const h = await stopped();
+    const before = h.changes.length;
+    h.engine.requestSent('s1', {
+      requestedTtl: '5m',
+      isPing: false,
+      kind: 'primary',
+      model: MODEL,
+    });
+    const emitted = h.changes.slice(before);
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]?.skipReason).toBeNull();
+    await h.flush();
+    expect(h.engine.snapshot('s1').skipReason).toBeNull();
+  });
+
+  test.each([
+    ['hit', hit],
+    ['miss', miss],
+  ])(
+    'one that had to be sent is charged once, not judged and not refunded (%s)',
+    async (_label, usage) => {
+      const h = await pinged({ kind: 'unmanaged', reason: 'other-model', sent: { usage } });
+      expect(charges(h)).toHaveLength(1);
+      expect(h.engine.snapshot('s1')).toMatchObject({
+        ...ENDED,
+        lastPing: null,
+        lastRequestAt: 0,
+        pingsUsed: 1,
+      });
+    }
+  );
+
+  test('a second report of the same skip changes nothing', async () => {
+    let changes: KeepaliveSnapshot[] = [];
+    const h = harness({ requestedTtl: '5m' });
+    await h.request('s1', write5m);
+    h.queue.push({
+      kind: 'unmanaged',
+      reason: 'other-model',
+      between: () => {
+        changes = [...h.changes];
+      },
+    });
+    await h.advance(FIVE);
+    expect(changes.at(-1)).toMatchObject(ENDED);
+    expect(h.changes).toEqual(changes);
+  });
+
+  test.each([
+    ['hit', hit],
+    ['miss', miss],
+  ])(
+    'a response from another model that reaches the engine unreported stops it too (%s)',
+    async (_label, usage) => {
+      const h = await pinged({ kind: 'respond', model: OTHER, usage });
+      expect(h.engine.snapshot('s1')).toMatchObject({
+        ...ENDED,
+        lastPing: null,
+        lastRequestAt: 0,
+        pingsUsed: 1,
+      });
+      await h.advance(60 * MIN);
+      expect(h.pings).toHaveLength(1);
+    }
+  );
+
+  test('a ping whose session has no known model is judged as before', async () => {
+    const h = harness({ requestedTtl: '5m' });
+    h.engine.requestSent('s1', { requestedTtl: '5m', isPing: false, kind: 'primary' });
+    await h.engine.responseObserved('s1', {
+      usage: write5m,
+      ok: true,
+      isPing: false,
+      kind: 'primary',
+    });
+    h.queue.push({ kind: 'respond', model: OTHER });
+    await h.advance(FIVE);
+    expect(h.engine.snapshot('s1')).toMatchObject({ lastPing: 'hit', lastRequestAt: FIVE });
+  });
+});
+
 describe('keepalive engine: races and lifecycle', () => {
   test('does not ping when the timer fires after expiry', async () => {
     const h = harness();
@@ -2426,6 +2620,58 @@ describe('keepalive engine: savings', () => {
       expect(rescues(h)).toEqual([]);
     });
 
+    test('a hit ping after the model changed without a turn earns no rescue on return', async () => {
+      const other: ModelRef = { ...MODEL, id: 'claude-opus-5-5' };
+      const h = harness({ requestedTtl: '5m' });
+      await h.request('s1', write5m, '5m', { model: MODEL });
+      h.queue.push({ kind: 'respond', model: other });
+      await h.advance(4 * MIN);
+      expect(h.engine.snapshot('s1')).toMatchObject({ lastPing: null, skipReason: 'other-model' });
+      await h.advance(3 * MIN);
+      await h.request('s1', pureRead, '5m', { model: MODEL });
+      expect(rescues(h)).toEqual([]);
+    });
+
+    test('a hit on the turn model still counts beside one on another model', async () => {
+      const other: ModelRef = { ...MODEL, id: 'claude-opus-5-5' };
+      const h = harness({ requestedTtl: '5m' });
+      await h.request('s1', write5m, '5m', { model: MODEL });
+      h.queue.push({ kind: 'respond', model: MODEL }, { kind: 'respond', model: other });
+      await h.advance(4 * MIN);
+      await h.advance(4 * MIN);
+      expect(h.pings).toHaveLength(2);
+      await h.request('s1', pureRead, '5m', { model: MODEL });
+      expect(rescues(h)).toHaveLength(1);
+    });
+
+    test('a retried ping that hit on another model earns no rescue on return', async () => {
+      const other: ModelRef = { ...MODEL, id: 'claude-opus-5-5' };
+      const h = harness({ requestedTtl: '5m' });
+      await h.request('s1', write5m, '5m', { model: MODEL });
+      h.queue.push({
+        kind: 'host-retry',
+        gapMs: 2000,
+        retry: { usage: hit, ok: true, model: other },
+      });
+      await h.advance(4 * MIN);
+      expect(h.engine.snapshot('s1')).toMatchObject({
+        lastPing: 'failed',
+        skipReason: 'other-model',
+      });
+      await h.advance(3 * MIN);
+      await h.request('s1', pureRead, '5m', { model: MODEL });
+      expect(rescues(h)).toEqual([]);
+    });
+
+    test('a ping whose model is unknown counts as before', async () => {
+      const h = harness({ requestedTtl: '5m' });
+      await h.request('s1', write5m, '5m', { model: MODEL });
+      await h.advance(4 * MIN);
+      await h.advance(3 * MIN);
+      await h.request('s1', pureRead, '5m', { model: MODEL });
+      expect(rescues(h)).toHaveLength(1);
+    });
+
     test('a stretch whose only ping missed is no rescue', async () => {
       const h = harness({ requestedTtl: '5m' });
       await h.request('s1', write5m);
@@ -2666,6 +2912,20 @@ describe('keepalive engine: savings', () => {
       expect(rescues(h)).toEqual([]);
     });
 
+    test('a late ping is charged to the model it was sent to', async () => {
+      const other: ModelRef = { ...MODEL, id: 'claude-opus-5-5' };
+      const h = harness({ requestedTtl: '5m' });
+      await h.request('s1', write5m);
+      h.queue.push({ kind: 'hold', model: MODEL });
+      await h.advance(4 * MIN);
+      await h.request('s1', pureRead, '5m', { model: other });
+      h.held.shift()?.();
+      await h.flush();
+      expect(callsOf(h, 'pingCharged')).toEqual([
+        ['pingCharged', 's1', priced(), hit, '5m', false],
+      ]);
+    });
+
     test("a ping answered after a real request leaves the new stretch's cost empty", async () => {
       const store = new LedgerStore(memoryKv().kv);
       const price = { cacheRead: 0.3, cacheWrite: 3.75, input: 3, output: 15 };
@@ -2771,6 +3031,97 @@ describe('keepalive engine: savings', () => {
       expect(h.changes.at(-1)?.savings).toEqual(readout);
       h.engine.refresh('s1');
       expect(h.changes).toHaveLength(before + 1);
+    });
+
+    const otherModel: ModelRef = { ...MODEL, id: 'claude-opus-5-5' };
+
+    test('modelSavings is the ledger readout of the current model', async () => {
+      const h = harness();
+      await h.request('s1', write1h);
+      h.ledger.setModelReadout(readout);
+      expect(h.engine.snapshot('s1').modelSavings).toEqual(readout);
+      expect(h.ledger.modelReadoutCalls.at(-1)).toEqual(['s1', MODEL]);
+      await h.request('s1', write1h, '1h', { model: otherModel });
+      h.engine.snapshot('s1');
+      expect(h.ledger.modelReadoutCalls.at(-1)).toEqual(['s1', otherModel]);
+    });
+
+    test('a title request on another model does not move modelSavings', async () => {
+      const h = harness();
+      await h.request('s1', write1h);
+      await h.request('s1', write1h, '1h', { kind: 'title', model: otherModel });
+      h.engine.snapshot('s1');
+      expect(h.ledger.modelReadoutCalls.at(-1)).toEqual(['s1', MODEL]);
+    });
+
+    test('a compaction on another model does not move modelSavings', async () => {
+      const h = harness();
+      await h.request('s1', write1h);
+      await h.request('s1', write1h, '1h', { kind: 'compaction', model: otherModel });
+      h.engine.snapshot('s1');
+      expect(h.ledger.modelReadoutCalls.at(-1)).toEqual(['s1', MODEL]);
+      await h.request('s1', write1h, '1h', { model: otherModel });
+      h.engine.snapshot('s1');
+      expect(h.ledger.modelReadoutCalls.at(-1)).toEqual(['s1', otherModel]);
+    });
+
+    test('a compaction before any primary turn uses its model', async () => {
+      const h = harness();
+      await h.request('s1', write1h, '1h', { kind: 'compaction', model: otherModel });
+      h.engine.snapshot('s1');
+      expect(h.ledger.modelReadoutCalls.at(-1)).toEqual(['s1', otherModel]);
+    });
+
+    test('with savings off the model readout is not read', async () => {
+      const h = harness({ settings: { savings: false } });
+      h.ledger.setModelReadout(readout);
+      await h.request('s1', write1h);
+      expect(h.engine.snapshot('s1').modelSavings).toBeNull();
+      expect(h.ledger.modelReadoutCalls).toEqual([]);
+    });
+
+    test('an unmanaged model has neither readout', async () => {
+      const h = harness();
+      h.ledger.setReadout(readout);
+      h.ledger.setModelReadout(readout);
+      await h.request('s1', write1h);
+      await h.request('s1', write1h, null, { model: otherModel });
+      expect(h.engine.snapshot('s1')).toMatchObject({ savings: null, modelSavings: null });
+    });
+
+    test('child sessions have no model readout', async () => {
+      const h = harness({ child: true });
+      h.ledger.setModelReadout(readout);
+      await h.request('s1', write1h);
+      expect(h.engine.snapshot('s1').modelSavings).toBeNull();
+      expect(h.ledger.modelReadoutCalls).toEqual([]);
+    });
+
+    test('refresh emits when only the model readout changed', async () => {
+      const h = harness();
+      await h.request('s1', write1h);
+      const before = h.changes.length;
+      h.ledger.setModelReadout(readout);
+      h.engine.refresh('s1');
+      expect(h.changes).toHaveLength(before + 1);
+      expect(h.changes.at(-1)).toMatchObject({ savings: null, modelSavings: readout });
+      h.engine.refresh('s1');
+      expect(h.changes).toHaveLength(before + 1);
+    });
+
+    test('a throwing model readout leaves modelSavings null', async () => {
+      const ledger = fakeLedger();
+      ledger.setReadout(readout);
+      const h = harness({
+        savings: {
+          ...ledger.deps,
+          modelReadout: () => {
+            throw new Error('ledger unavailable');
+          },
+        },
+      });
+      await h.request('s1', write1h);
+      expect(h.engine.snapshot('s1')).toMatchObject({ savings: readout, modelSavings: null });
     });
 
     test('refresh of an unknown session does nothing', () => {
