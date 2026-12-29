@@ -25,6 +25,7 @@ function snap(overrides: Partial<KeepaliveSnapshot> = {}): KeepaliveSnapshot {
     lastCache: null,
     showSavings: true,
     savings: null,
+    modelSavings: null,
     ...overrides,
   };
 }

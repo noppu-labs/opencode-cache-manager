@@ -96,14 +96,20 @@ const miss: CacheUsage = {
   write1hTokens: 79_000,
 };
 
-/** Records every ledger call; `readout` returns whatever the test sets. */
+/** Records every ledger call; `readout` and `modelReadout` return whatever the test sets. */
 function fakeLedger() {
   const calls: [string, ...unknown[]][] = [];
   const readoutCalls: string[] = [];
   let value: SavingsReadout | null = null;
+  const modelReadoutCalls: [string, ModelRef][] = [];
+  let modelValue: SavingsReadout | null = null;
   return {
     calls,
     readoutCalls,
+    modelReadoutCalls,
+    setModelReadout(next: SavingsReadout | null) {
+      modelValue = next;
+    },
     setReadout(next: SavingsReadout | null) {
       value = next;
     },
@@ -120,6 +126,10 @@ function fakeLedger() {
       readout: (sessionID: string) => {
         readoutCalls.push(sessionID);
         return value;
+      },
+      modelReadout: (sessionID: string, ref: ModelRef) => {
+        modelReadoutCalls.push([sessionID, ref]);
+        return modelValue;
       },
     },
   };
@@ -2837,6 +2847,71 @@ describe('keepalive engine: savings', () => {
       expect(h.changes.at(-1)?.savings).toEqual(readout);
       h.engine.refresh('s1');
       expect(h.changes).toHaveLength(before + 1);
+    });
+
+    const otherModel: ModelRef = { ...MODEL, id: 'claude-opus-5-5' };
+
+    test('modelSavings is the ledger readout of the current model', async () => {
+      const h = harness();
+      await h.request('s1', write1h);
+      h.ledger.setModelReadout(readout);
+      expect(h.engine.snapshot('s1').modelSavings).toEqual(readout);
+      expect(h.ledger.modelReadoutCalls.at(-1)).toEqual(['s1', MODEL]);
+      await h.request('s1', write1h, '1h', { model: otherModel });
+      h.engine.snapshot('s1');
+      expect(h.ledger.modelReadoutCalls.at(-1)).toEqual(['s1', otherModel]);
+    });
+
+    test('with savings off the model readout is not read', async () => {
+      const h = harness({ settings: { savings: false } });
+      h.ledger.setModelReadout(readout);
+      await h.request('s1', write1h);
+      expect(h.engine.snapshot('s1').modelSavings).toBeNull();
+      expect(h.ledger.modelReadoutCalls).toEqual([]);
+    });
+
+    test('an unmanaged model has neither readout', async () => {
+      const h = harness();
+      h.ledger.setReadout(readout);
+      h.ledger.setModelReadout(readout);
+      await h.request('s1', write1h);
+      await h.request('s1', write1h, null, { model: otherModel });
+      expect(h.engine.snapshot('s1')).toMatchObject({ savings: null, modelSavings: null });
+    });
+
+    test('child sessions have no model readout', async () => {
+      const h = harness({ child: true });
+      h.ledger.setModelReadout(readout);
+      await h.request('s1', write1h);
+      expect(h.engine.snapshot('s1').modelSavings).toBeNull();
+      expect(h.ledger.modelReadoutCalls).toEqual([]);
+    });
+
+    test('refresh emits when only the model readout changed', async () => {
+      const h = harness();
+      await h.request('s1', write1h);
+      const before = h.changes.length;
+      h.ledger.setModelReadout(readout);
+      h.engine.refresh('s1');
+      expect(h.changes).toHaveLength(before + 1);
+      expect(h.changes.at(-1)).toMatchObject({ savings: null, modelSavings: readout });
+      h.engine.refresh('s1');
+      expect(h.changes).toHaveLength(before + 1);
+    });
+
+    test('a throwing model readout leaves modelSavings null', async () => {
+      const ledger = fakeLedger();
+      ledger.setReadout(readout);
+      const h = harness({
+        savings: {
+          ...ledger.deps,
+          modelReadout: () => {
+            throw new Error('ledger unavailable');
+          },
+        },
+      });
+      await h.request('s1', write1h);
+      expect(h.engine.snapshot('s1')).toMatchObject({ savings: readout, modelSavings: null });
     });
 
     test('refresh of an unknown session does nothing', () => {

@@ -27,7 +27,7 @@ import { contextTokens, grantedTtl, hasCacheActivity } from './usage.ts';
 
 type EngineLedger = Pick<
   SavingsLedger,
-  'stretchStarted' | 'pingCharged' | 'stretchRescued' | 'readout'
+  'stretchStarted' | 'pingCharged' | 'stretchRescued' | 'readout' | 'modelReadout'
 >;
 
 interface EngineDeps {
@@ -671,7 +671,10 @@ class KeepaliveEngine {
   }
 
   /** Only managed, non-child sessions with savings shown read the ledger; any other read would load it for nothing. */
-  private readout(sessionID: string, state: SessionState): SavingsReadout | null {
+  private readout(
+    state: SessionState,
+    read: (ledger: EngineLedger) => SavingsReadout | null
+  ): SavingsReadout | null {
     if (
       !this.deps.savings ||
       !state.showSavings ||
@@ -681,7 +684,7 @@ class KeepaliveEngine {
       return null;
     }
     try {
-      return this.deps.savings.readout(sessionID);
+      return read(this.deps.savings);
     } catch {
       return null;
     }
@@ -747,6 +750,7 @@ class KeepaliveEngine {
   }
 
   private toSnapshot(sessionID: string, state: SessionState): KeepaliveSnapshot {
+    const { model } = state;
     return {
       contextTokens: state.contextTokens,
       expiresAt:
@@ -758,9 +762,13 @@ class KeepaliveEngine {
       lastRequestAt: state.lastRequestAt,
       maxPings: state.maxPings,
       minContextTokens: state.minContextTokens,
+      modelSavings:
+        model === null
+          ? null
+          : this.readout(state, (ledger) => ledger.modelReadout(sessionID, model)),
       nextPingAt: state.nextPingAt,
       pingsUsed: state.pingsUsed,
-      savings: this.readout(sessionID, state),
+      savings: this.readout(state, (ledger) => ledger.readout(sessionID)),
       sessionID,
       showSavings: state.showSavings,
       skipReason: state.skipReason,

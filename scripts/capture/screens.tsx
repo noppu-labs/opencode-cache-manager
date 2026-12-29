@@ -54,6 +54,7 @@ const BASE: KeepaliveSnapshot = {
   lastRequestAt: CAPTURE_NOW - 8 * MINUTE,
   maxPings: 5,
   minContextTokens: 50_000,
+  modelSavings: null,
   nextPingAt: CAPTURE_NOW + 42 * MINUTE,
   pingsUsed: 2,
   savings: {

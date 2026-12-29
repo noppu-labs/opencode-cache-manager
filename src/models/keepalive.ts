@@ -56,6 +56,8 @@ type KeepaliveSnapshot = {
   showSavings: boolean;
   /** The session's ledger readout; null with savings off, for unmanaged or child sessions and before the ledger loads. */
   savings: SavingsReadout | null;
+  /** The current model's part of `savings`; null until another model was pinged, and whenever `savings` is null. */
+  modelSavings: SavingsReadout | null;
 };
 
 /** What keeps a session on an automatically cached model warm, and the wire its turns go out on. */

@@ -23,6 +23,7 @@ const snapshot = (
   lastCache: null,
   showSavings: true,
   savings: null,
+  modelSavings: null,
   ...overrides,
 });
 

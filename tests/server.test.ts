@@ -937,9 +937,12 @@ describe('keepalive wiring', () => {
     expect(schema.properties.ttlSource.enum).toEqual(['detected', 'requested', 'estimated', null]);
   });
 
-  test('the keepalive snapshot schema requires showSavings and a nullable savings readout', () => {
+  test('the keepalive snapshot schema requires showSavings and nullable savings readouts', () => {
     const schema = CacheTtlRpc.methods.getKeepalive.output as any;
-    expect(schema.required).toEqual(expect.arrayContaining(['showSavings', 'savings']));
+    expect(schema.required).toEqual(
+      expect.arrayContaining(['showSavings', 'savings', 'modelSavings'])
+    );
+    expect(schema.properties.modelSavings).toEqual(schema.properties.savings);
     expect(schema.properties.showSavings).toEqual({ type: 'boolean' });
     const [readout, empty] = schema.properties.savings.oneOf;
     expect(empty).toEqual({ type: 'null' });
@@ -971,6 +974,7 @@ describe('keepalive wiring', () => {
       ttl: null,
       nextPingAt: null,
       minContextTokens: 50_000,
+      modelSavings: null,
     });
   });
 

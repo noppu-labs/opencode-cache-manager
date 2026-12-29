@@ -55,6 +55,7 @@ function world(settings: Partial<Settings> = {}) {
   let clock = 1_000_000;
   const records = new Map<string, KeepaliveRecord>();
   const rescues: unknown[][] = [];
+  const modelReadouts: [string, ModelRef][] = [];
   let writes = 0;
   // The host sends a ping to the session's model.
   let sessionModel = MODEL;
@@ -92,6 +93,10 @@ function world(settings: Partial<Settings> = {}) {
         });
       },
       savings: {
+        modelReadout: (sessionID, ref) => {
+          modelReadouts.push([sessionID, ref]);
+          return null;
+        },
         pingCharged: async () => {},
         readout: () => null,
         stretchRescued: async (...args: unknown[]) => {
@@ -163,6 +168,7 @@ function world(settings: Partial<Settings> = {}) {
 
   return {
     boot,
+    modelReadouts,
     records,
     rescues,
     get clock() {
@@ -188,6 +194,21 @@ describe('keepalive engine: surviving a plugin reload', () => {
     await second.advance(PING_OFFSET_MS['5m'] - 60_000);
     expect(second.pings).toEqual([due!]);
     expect(first.pings).toEqual([]);
+  });
+
+  test('after a restart the model readout is asked for the restored model', async () => {
+    const w = world();
+    const first = w.boot();
+    await first.request('s1');
+    const record = w.records.get('s1')!;
+    expect(record.model).toEqual(MODEL);
+    first.engine.dispose();
+    w.modelReadouts.length = 0;
+
+    const second = w.boot();
+    await second.engine.restore('s1', record);
+
+    expect(w.modelReadouts.at(-1)).toEqual(['s1', MODEL]);
   });
 
   test('the restored session reads as it did before the reload', async () => {
