@@ -224,6 +224,15 @@ describe('SavingsLedger', () => {
     expect(ledger.readout('s')?.pings).toBe(6);
   });
 
+  test('an incomplete rescue split never yields a model readout', async () => {
+    const { ledger, store } = setup(undefined, { 'ledger/s': { ...EMPTY_TOTALS, rescues: 1 } });
+    await store.load('s');
+    await ledger.pingCharged('s', { ref: a }, usage, '5m');
+    await ledger.pingCharged('s', { ref: b }, usage, '5m');
+    expect(ledger.modelReadout('s', b)).toBeNull();
+    expect(ledger.readout('s')?.rescues).toBe(1);
+  });
+
   test('modelReadout before the totals are loaded is null and starts the load', async () => {
     const { changes, ledger } = setup();
     expect(ledger.modelReadout('s', a)).toBeNull();
