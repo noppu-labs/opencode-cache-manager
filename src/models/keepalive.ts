@@ -59,9 +59,10 @@ type KeepaliveSnapshot = {
   /** The session's ledger readout; null with savings off, for unmanaged or child sessions and before the ledger loads. */
   savings: SavingsReadout | null;
   /**
-   * The part of `savings` of the model of the latest primary request, or of the session's model
-   * before one. Null until another model was pinged, while the per-model counters miss some of the
-   * session's events, and whenever `savings` is null.
+   * The part of `savings` of the model of the latest primary request. Before one, of the model of
+   * the latest primary or compaction turn, or of a restored record. Null until another model was
+   * pinged, while the per-model counters miss some of the session's events, and whenever `savings`
+   * is null.
    */
   modelSavings: SavingsReadout | null;
 };
