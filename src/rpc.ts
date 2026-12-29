@@ -7,7 +7,7 @@
  */
 import type { Settings, SettingsPatch } from './config/settings.ts';
 import { TTLS } from './models/cache.ts';
-import { TTL_SOURCES, type KeepaliveSnapshot } from './models/keepalive.ts';
+import { SKIP_REASON_VALUES, TTL_SOURCES, type KeepaliveSnapshot } from './models/keepalive.ts';
 
 const settingsSchema = {
   additionalProperties: false,
@@ -67,18 +67,7 @@ const keepaliveSnapshotSchema = {
     savings: { oneOf: [savingsReadoutSchema, { type: 'null' }] },
     sessionID: { type: 'string' },
     showSavings: { type: 'boolean' },
-    skipReason: nullableString([
-      'disabled',
-      'small-context',
-      'child',
-      'busy',
-      'exhausted',
-      'no-cache-seen',
-      'missed',
-      'implicit',
-      'too-late',
-      'other-model',
-    ]),
+    skipReason: nullableString(SKIP_REASON_VALUES),
     ttl: nullableString(TTLS),
     ttlSource: nullableString(TTL_SOURCES),
   },

@@ -1757,8 +1757,7 @@ describe('keepalive wiring', () => {
         expect(host.generate).toHaveBeenCalledTimes(1);
         expect(reached).toHaveLength(sent);
         expect(lastSnapshot(host)).toMatchObject({ lastPing: null, skipReason: 'implicit' });
-        const totals = host.store.get('ledger/ses_a') as { pings: number } | undefined;
-        expect(totals?.pings ?? 0).toBe(sent);
+        expect(host.store.get('ledger/ses_a') ?? { pings: 0 }).toMatchObject({ pings: sent });
       });
 
       test('the next turn on the managed model is pinged again', async () => {
@@ -1803,8 +1802,7 @@ describe('keepalive wiring', () => {
           pingsUsed: sent,
           skipReason: 'other-model',
         });
-        const totals = host.store.get('ledger/ses_a') as { pings: number } | undefined;
-        expect(totals?.pings ?? 0).toBe(sent);
+        expect(host.store.get('ledger/ses_a') ?? { pings: 0 }).toMatchObject({ pings: sent });
       });
     });
 

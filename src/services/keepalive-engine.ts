@@ -110,7 +110,7 @@ interface SessionState {
   lastCache: CacheReadout | null;
   cacheSeen: boolean;
   missed: boolean;
-  /** A ping would have gone to another model; cleared by the next session turn. */
+  /** A ping went, or would have gone, to another model; cleared by the next session turn. */
   modelChanged: boolean;
   /** The last primary response stopped for a tool call; cleared by the next real request. */
   busy: boolean;
@@ -135,7 +135,7 @@ interface SessionState {
    * ESTIMATED_RESCUE_FACTOR times an estimated one, which the cache may well outlive.
    */
   originalExpiry: number | null;
-  /** Hit pings on the stretch's model since the latest real request. */
+  /** Hit pings on the stretch's model since the latest session turn. */
   stretchHits: number;
   /** A ping was charged since the ledger last heard of a new stretch. */
   stretchCharged: boolean;
@@ -229,7 +229,6 @@ function sameModel(left: ModelRef, right: ModelRef): boolean {
   return left.providerID === right.providerID && left.id === right.id;
 }
 
-/** `model` is known not to be the one the session's latest turn went to. */
 function differsFromTurn(state: SessionState, model: ModelRef): boolean {
   return state.model !== null && !sameModel(model, state.model);
 }
@@ -544,7 +543,7 @@ class KeepaliveEngine {
   ): Promise<void> {
     state.retryAt = null;
     if (model !== undefined && differsFromTurn(state, model)) {
-      // Its usage says nothing about the cache of the session's own model.
+      // Its usage says nothing about the cache of the latest turn's model.
       state.modelChanged = true;
       this.commit(sessionID, state);
       await this.schedule(sessionID);
