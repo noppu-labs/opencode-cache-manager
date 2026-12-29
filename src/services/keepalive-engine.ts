@@ -110,6 +110,8 @@ interface SessionState {
   lastCache: CacheReadout | null;
   cacheSeen: boolean;
   missed: boolean;
+  /** A ping would have gone to another model; cleared by the next session turn. */
+  modelChanged: boolean;
   /** The last primary response stopped for a tool call; cleared by the next real request. */
   busy: boolean;
   retryAt: number | null;
@@ -225,6 +227,11 @@ function sameModel(left: ModelRef, right: ModelRef): boolean {
   return left.providerID === right.providerID && left.id === right.id;
 }
 
+/** `model` is known not to be the one the session's latest turn went to. */
+function differsFromTurn(state: SessionState, model: ModelRef): boolean {
+  return state.model !== null && !sameModel(model, state.model);
+}
+
 /** The session moved to another model since its latest confirmed turn, so the current model has no confirmed cache. */
 function unconfirmedModel(state: SessionState): boolean {
   return (
@@ -268,6 +275,13 @@ function keeps12h(state: SessionState, usage: CacheUsage): boolean {
   return holds12h && context - (usage.write30mTokens ?? 0) >= HIT_RATIO * context;
 }
 
+/** How the snapshot names the stop a skipped ping leaves; an overtaken one leaves none. */
+const SKIP_REASONS: Record<Exclude<PingSkip, 'overtaken'>, SkipReason> = {
+  'other-model': 'other-model',
+  'too-late': 'too-late',
+  'unmanaged': 'implicit',
+};
+
 class KeepaliveEngine {
   private readonly sessions = new Map<string, SessionState>();
   private disposed = false;
@@ -305,6 +319,9 @@ class KeepaliveEngine {
       this.startStretch(sessionID, state);
       state.split = info.split === true;
       state.lastTurnFailed = false;
+      state.modelChanged = false;
+      // Left in place, it would be emitted and make the server drop the primary messages this request just stored.
+      if (state.skipReason === 'other-model') state.skipReason = null;
       followRequest(state, info);
     }
     state.pingsUsed = 0;
@@ -407,12 +424,18 @@ class KeepaliveEngine {
     return sameModel(state.model, model);
   }
 
+  /** True when the session's latest turn is known to have gone to a model other than `model`. */
+  public isOtherModel(sessionID: string, model: ModelRef): boolean {
+    const state = this.sessions.get(sessionID);
+    return state !== undefined && differsFromTurn(state, model);
+  }
+
   /**
    * A ping answered locally instead of sent. An overtaking turn has already reset the schedule, as has any session turn
    * since the ping fired. A late one ends it as `too-late`, without counting as failed or charged; the ping is refunded
-   * unless an earlier attempt was sent. An `unmanaged` one ends it as `implicit` until a turn asks for a TTL again; the
-   * request hook also reports one it had to send, after `requestSent`, so that ping is not refunded. Reporting the same
-   * skip twice changes nothing more.
+   * unless an earlier attempt was sent. An `unmanaged` one ends it as `implicit` until a turn asks for a TTL again, an
+   * `other-model` one until the next session turn. Either can also be reported for a ping that had to be sent, after
+   * `requestSent`, so that ping is not refunded. Reporting the same skip twice changes nothing more.
    */
   public pingSkipped(sessionID: string, reason: PingSkip): void {
     const state = this.sessions.get(sessionID);
@@ -433,7 +456,8 @@ class KeepaliveEngine {
     state.nextPingAt = null;
     state.retryAt = null;
     if (reason === 'unmanaged') state.requestedTtl = null;
-    state.skipReason = reason === 'unmanaged' ? 'implicit' : 'too-late';
+    if (reason === 'other-model') state.modelChanged = true;
+    state.skipReason = SKIP_REASONS[reason];
     this.commit(sessionID, state);
   }
 
@@ -515,19 +539,24 @@ class KeepaliveEngine {
     sentAt: number,
     model: ModelRef | undefined
   ): Promise<void> {
+    state.retryAt = null;
+    if (model !== undefined && differsFromTurn(state, model)) {
+      // Its usage says nothing about the cache of the session's own model.
+      state.modelChanged = true;
+      this.commit(sessionID, state);
+      await this.schedule(sessionID);
+      return;
+    }
     const before = contextBefore ?? contextTokens(usage);
     const hit = usage.cacheReadTokens >= HIT_RATIO * before;
     // A miss did not refresh the whole prefix, so the expiry stays anchored where it was.
     if (hit) {
       state.lastRequestAt = sentAt;
       state.confirmedAt = state.lastRequestAt;
-      if (model === undefined || state.model === null || sameModel(model, state.model)) {
-        state.stretchHits++;
-      }
+      state.stretchHits++;
     }
     state.lastPing = hit ? 'hit' : 'miss';
     state.missed = !hit;
-    state.retryAt = null;
     this.commit(sessionID, state);
     await this.schedule(sessionID);
   }
@@ -724,6 +753,7 @@ class KeepaliveEngine {
       minContextTokens: BUILTIN_DEFAULTS.minContextTokens,
       missed: false,
       model: null,
+      modelChanged: false,
       nextPingAt: null,
       originalExpiry: null,
       pendingReturn: null,
@@ -931,6 +961,7 @@ class KeepaliveEngine {
     if (!settings.keepalive) return 'disabled';
     if (noCacheSeen(state)) return 'no-cache-seen';
     if ((state.contextTokens ?? 0) < settings.minContextTokens) return 'small-context';
+    if (state.modelChanged) return 'other-model';
     if (state.missed) return 'missed';
     if (state.pingsUsed >= settings.maxPings) return 'exhausted';
     return null;

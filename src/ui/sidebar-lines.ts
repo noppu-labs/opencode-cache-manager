@@ -85,6 +85,9 @@ function keepaliveRows(
       },
     ];
   }
+  if (snapshot.skipReason === 'other-model') {
+    return [{ right: 'stopped · model changed', text: 'keepalive', tone: 'base' }];
+  }
   return pingLines(snapshot, now, formatClock);
 }
 

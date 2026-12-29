@@ -77,6 +77,7 @@ const keepaliveSnapshotSchema = {
       'missed',
       'implicit',
       'too-late',
+      'other-model',
     ]),
     ttl: nullableString(TTLS),
     ttlSource: nullableString(TTL_SOURCES),

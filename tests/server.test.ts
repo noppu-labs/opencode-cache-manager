@@ -1800,7 +1800,7 @@ describe('keepalive wiring', () => {
 
         await advance(2 * FIFTY_MIN);
         expect(reached).toHaveLength(1);
-        expect(lastSnapshot(host)).toMatchObject({ lastPing: 'miss', skipReason: 'missed' });
+        expect(lastSnapshot(host)).toMatchObject({ lastPing: null, skipReason: 'other-model' });
 
         await roundTrip(host, call(session, 'after', 0));
         await flush();

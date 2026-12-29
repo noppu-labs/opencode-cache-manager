@@ -197,6 +197,18 @@ describe('sidebarLines', () => {
     ]);
   });
 
+  test('a ping that would go to another model stops keepalive', () => {
+    expect(lines(snap({ skipReason: 'other-model' }))).toEqual([
+      ...HEADER,
+      { right: 'stopped · model changed', text: 'keepalive', tone: 'base' },
+    ]);
+  });
+
+  test('the model change is shown even when an earlier attempt of the ping failed', () => {
+    const failed = snap({ skipReason: 'other-model', pingsUsed: 1, lastPing: 'failed' });
+    expect(lines(failed)).toEqual(lines(snap({ skipReason: 'other-model' })));
+  });
+
   test('a busy session is waiting rather than pinged', () => {
     expect(lines(snap({ skipReason: 'busy' }))).toEqual([
       ...HEADER,
@@ -453,6 +465,7 @@ describe('sidebarLines: savings rows', () => {
     ['disabled', 'off · disabled'],
     ['small-context', 'off · 30k < 50k'],
     ['too-late', 'stopped · no ping fits before expiry'],
+    ['other-model', 'stopped · model changed'],
   ] as const)('%s keepalive row is followed by the savings rows', (skipReason, right) => {
     const ls = warm(readout(), { skipReason, contextTokens: 30_000 });
     expect(ls.find((l) => l.text === 'keepalive')?.right).toBe(right);

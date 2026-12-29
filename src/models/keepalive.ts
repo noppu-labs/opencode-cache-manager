@@ -17,14 +17,16 @@ type SkipReason =
   | 'no-cache-seen'
   | 'missed'
   /** No ping can reach the provider before the cache expires, so none is scheduled. */
-  | 'too-late';
+  | 'too-late'
+  /** A ping would have gone to a model other than that of the session's latest turn. */
+  | 'other-model';
 
 /**
  * Why a ping was answered locally instead of sent: a session turn went out after it was fired (`overtaken`), or it
  * would reach the provider later than `expiresAt - EXPIRY_MARGIN_MS` (`too-late`), or the plugin does not keep the model
- * it goes to warm (`unmanaged`).
+ * it goes to warm (`unmanaged`), or that model is not the one of the session's latest turn (`other-model`).
  */
-const PING_SKIPS = ['overtaken', 'too-late', 'unmanaged'] as const;
+const PING_SKIPS = ['overtaken', 'too-late', 'unmanaged', 'other-model'] as const;
 type PingSkip = (typeof PING_SKIPS)[number];
 
 const TTL_SOURCES = ['detected', 'requested', 'estimated'] as const;

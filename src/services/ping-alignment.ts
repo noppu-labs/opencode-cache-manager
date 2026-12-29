@@ -103,6 +103,7 @@ const DROPS_MESSAGES = new Set<SkipReason>([
   'missed',
   'exhausted',
   'disabled',
+  'other-model',
 ]);
 
 /** True once no ping can use the session's stored primary messages any more. */

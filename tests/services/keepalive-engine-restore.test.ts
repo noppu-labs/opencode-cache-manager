@@ -251,6 +251,22 @@ describe('keepalive engine: surviving a plugin reload', () => {
     expect(second.pings).toEqual([]);
   });
 
+  test('a ping on another model removes the record, so no later start resumes the session', async () => {
+    const w = world();
+    const first = w.boot();
+    await first.request('s1');
+    const second = await first.reload();
+    expect(w.records.has('s1')).toBe(true);
+
+    second.engine.pingSkipped('s1', 'other-model');
+
+    expect(second.engine.snapshot('s1')).toMatchObject({
+      nextPingAt: null,
+      skipReason: 'other-model',
+    });
+    expect(w.records.has('s1')).toBe(false);
+  });
+
   test('a ping that fell due during the reload goes out straight away', async () => {
     const w = world();
     const first = w.boot();
