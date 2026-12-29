@@ -2,11 +2,11 @@ import { describe, expect, test } from 'bun:test';
 
 import { EMPTY_TOTALS } from '../../src/constants/savings.ts';
 import type { CacheUsage, ModelRef } from '../../src/models/cache.ts';
-import type { ModelPrice } from '../../src/models/savings.ts';
+import type { LedgerTotals, ModelPrice } from '../../src/models/savings.ts';
 import { LedgerStore } from '../../src/services/ledger-store.ts';
 import { SavingsLedger } from '../../src/services/savings-ledger.ts';
 import { avoidedUsd, pingUsd } from '../../src/services/savings-math.ts';
-import { memoryKv } from '../helpers/memory-kv.ts';
+import { memoryKv, outageKv } from '../helpers/memory-kv.ts';
 
 const usage: CacheUsage = {
   cacheReadTokens: 20_000,
@@ -43,6 +43,22 @@ function setup(
     store,
   });
   return { changes, ledger, lookups, store };
+}
+
+/** A ledger on unreadable storage whose listener reads it again on every change, as the engine does. */
+function outageSetup(seed: LedgerTotals) {
+  const storage = outageKv();
+  storage.data.set('ledger/s', seed);
+  const changes: string[] = [];
+  const ledger: SavingsLedger = new SavingsLedger({
+    onChange: (id) => {
+      changes.push(id);
+      ledger.readout(id);
+    },
+    prices: { lookup: async () => price },
+    store: new LedgerStore(storage.kv),
+  });
+  return { changes, ledger, storage };
 }
 
 describe('SavingsLedger', () => {
@@ -240,5 +256,46 @@ describe('SavingsLedger', () => {
     await Bun.sleep(5);
     expect(changes).toEqual(['s']);
     expect(ledger.readout('s')).not.toBeNull();
+  });
+
+  test('a failed read does not notify, and only the next readout reads again', async () => {
+    const { changes, ledger, storage } = outageSetup({ ...EMPTY_TOTALS, pings: 4 });
+    expect(ledger.readout('s')).toBeNull();
+    await Bun.sleep(5);
+    expect(storage.reads).toBe(1);
+    expect(changes).toEqual([]);
+    expect(ledger.readout('s')).toBeNull();
+    await Bun.sleep(5);
+    expect(storage.reads).toBe(2);
+    expect(changes).toEqual([]);
+  });
+
+  test('the first load after storage recovers notifies once and has the stored totals', async () => {
+    const { changes, ledger, storage } = outageSetup({ ...EMPTY_TOTALS, pings: 4 });
+    ledger.readout('s');
+    await Bun.sleep(5);
+    storage.recover();
+    expect(ledger.readout('s')).toBeNull();
+    await Bun.sleep(5);
+    expect(changes).toEqual(['s']);
+    expect(ledger.readout('s')?.pings).toBe(4);
+    expect(storage.reads).toBe(2);
+  });
+
+  test('pings and rescues recorded during an outage are added to the stored totals', async () => {
+    const { ledger, storage } = outageSetup({ ...EMPTY_TOTALS, pings: 4, rescues: 2 });
+    await ledger.pingCharged('s', model, usage, '5m');
+    await ledger.stretchRescued('s', model, 50_000, '5m', 60_000);
+    await Bun.sleep(5);
+    expect(ledger.readout('s')).toBeNull();
+    expect(storage.data.get('ledger/s')).toMatchObject({ pings: 4, rescues: 2 });
+    storage.recover();
+    await ledger.pingCharged('s', model, usage, '5m');
+    expect(ledger.readout('s')).toMatchObject({ pings: 6, rescues: 3 });
+    expect(storage.data.get('ledger/s')).toMatchObject({
+      avoidedTokens: 50_000,
+      pings: 6,
+      rescues: 3,
+    });
   });
 });
