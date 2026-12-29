@@ -1701,9 +1701,9 @@ describe('keepalive engine: pings on another model', () => {
     });
   });
 
-  test('the next turn pings again', async () => {
+  test.each(['primary', 'compaction'] as const)('the next %s turn pings again', async (kind) => {
     const h = await stopped();
-    await h.request('s1', pureRead);
+    await h.request('s1', pureRead, '5m', { kind });
     expect(h.engine.snapshot('s1').skipReason).toBeNull();
     await h.advance(FIVE);
     expect(h.pings).toHaveLength(2);
@@ -3044,6 +3044,14 @@ describe('keepalive engine: savings', () => {
       await h.request('s1', write1h, '1h', { model: otherModel });
       h.engine.snapshot('s1');
       expect(h.ledger.modelReadoutCalls.at(-1)).toEqual(['s1', otherModel]);
+    });
+
+    test('a title request on another model does not move modelSavings', async () => {
+      const h = harness();
+      await h.request('s1', write1h);
+      await h.request('s1', write1h, '1h', { kind: 'title', model: otherModel });
+      h.engine.snapshot('s1');
+      expect(h.ledger.modelReadoutCalls.at(-1)).toEqual(['s1', MODEL]);
     });
 
     test('a compaction on another model does not move modelSavings', async () => {

@@ -1357,19 +1357,16 @@ describe('createRequestHook pings on another model', () => {
     return h;
   }
 
-  test.each(pinged)(
-    '%s: answered locally on every wire, and the schedule stops',
-    async (_label, c) => {
-      const h = onAnotherModel();
-      const request = generate(c.url, c.modelID);
-      const evt = await sendPing(h, c, request);
-      expect(evt.response?.headers.get(SKIPPED_PING_HEADER)).toBe('other-model');
-      expect(await evt.response?.text()).toContain(c.stream);
-      expect(evt.request).toBe(request);
-      expect(h.reports).toEqual(['other-model']);
-      expect(h.pings.takeAnswered(request)).toBe('other-model');
-    }
-  );
+  test.each(pinged)('%s: answered locally, and the schedule stops', async (_label, c) => {
+    const h = onAnotherModel();
+    const request = generate(c.url, c.modelID);
+    const evt = await sendPing(h, c, request);
+    expect(evt.response?.headers.get(SKIPPED_PING_HEADER)).toBe('other-model');
+    expect(await evt.response?.text()).toContain(c.stream);
+    expect(evt.request).toBe(request);
+    expect(h.reports).toEqual(['other-model']);
+    expect(h.pings.takeAnswered(request)).toBe('other-model');
+  });
 
   test('on a host without response it is sent once, and the schedule stops', async () => {
     const h = onAnotherModel();
@@ -1387,7 +1384,7 @@ describe('createRequestHook pings on another model', () => {
       h.fake.verdict = verdict;
       const evt = await sendPing(h, claude, generate(claude.url, claude.modelID));
       expect(evt.response?.headers.get(SKIPPED_PING_HEADER)).toBe(verdict);
-      expect(h.skipped).not.toContain('other-model');
+      expect(h.reports).toEqual([verdict]);
     }
   );
 

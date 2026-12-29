@@ -41,10 +41,14 @@ const mostly = (valid: fc.Arbitrary<unknown>): fc.Arbitrary<unknown> =>
   );
 
 const count = fc.nat();
+/** Mostly well-formed: one bad entry drops the whole map, and with it the per-entry checks. */
 const anyEntry = fc.oneof(
-  ledgerCounters,
-  fc.record(Object.fromEntries(COUNTER_FIELDS.map((field) => [field, mostly(count)]))),
-  fc.anything()
+  { arbitrary: ledgerCounters, weight: 20 },
+  {
+    arbitrary: fc.record(Object.fromEntries(COUNTER_FIELDS.map((field) => [field, mostly(count)]))),
+    weight: 1,
+  },
+  { arbitrary: fc.anything(), weight: 1 }
 );
 const anyRecord = fc.record({
   ...Object.fromEntries(COUNTER_FIELDS.map((field) => [field, mostly(count)])),
