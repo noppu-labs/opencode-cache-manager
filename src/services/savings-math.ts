@@ -6,7 +6,7 @@ import {
 } from '../constants/savings.ts';
 import { MILLION } from '../constants/units.ts';
 import type { CacheUsage } from '../models/cache.ts';
-import type { LedgerTotals, ModelPrice, SavingsReadout, WriteBasis } from '../models/savings.ts';
+import type { LedgerCounters, ModelPrice, SavingsReadout, WriteBasis } from '../models/savings.ts';
 
 /** Price per million tokens of a cache read. */
 function readPrice(price: ModelPrice): number {
@@ -52,7 +52,7 @@ function avoidedUsd(tokens: number, basis: WriteBasis, price: ModelPrice): numbe
 }
 
 /** Turns ledger totals into what the sidebar shows. */
-function toReadout(totals: LedgerTotals, stretchUsd: number | null): SavingsReadout {
+function toReadout(totals: LedgerCounters, stretchUsd: number | null): SavingsReadout {
   const priced = totals.unpricedEvents === 0 && totals.pings > 0;
   const avoided = priced ? totals.avoidedUsd : totals.avoidedUnits;
   const spent = priced ? totals.pingUsd : totals.pingUnits;

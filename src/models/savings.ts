@@ -14,9 +14,8 @@ interface ModelPrice {
   cacheWrite: number;
 }
 
-/** Running totals of one session's keepalive ledger. */
-interface LedgerTotals {
-  version: 1;
+/** What the ledger counts, per session and per model. */
+interface LedgerCounters {
   pings: number;
   rescues: number;
   avoidedTokens: number;
@@ -25,6 +24,13 @@ interface LedgerTotals {
   pingUsd: number;
   avoidedUsd: number;
   unpricedEvents: number;
+}
+
+/** Running totals of one session's keepalive ledger. */
+interface LedgerTotals extends LedgerCounters {
+  version: 1;
+  /** Keyed by `modelKey`. */
+  models?: Readonly<Record<string, LedgerCounters>>;
 }
 
 /** What the sidebar shows for a session's ledger. */
@@ -42,4 +48,4 @@ interface SavingsReadout {
   stretchUsd: number | null;
 }
 
-export type { WriteBasis, ModelPrice, LedgerTotals, SavingsReadout };
+export type { WriteBasis, ModelPrice, LedgerCounters, LedgerTotals, SavingsReadout };

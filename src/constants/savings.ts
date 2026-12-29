@@ -1,4 +1,4 @@
-import type { LedgerTotals, WriteBasis } from '../models/savings.ts';
+import type { LedgerCounters, LedgerTotals, WriteBasis } from '../models/savings.ts';
 
 /** Cache read price as a multiple of the base input price. */
 const READ_MULTIPLIER = 0.1;
@@ -17,7 +17,7 @@ const WRITE_MULTIPLIER: Record<WriteBasis, number> = {
 /** Write bases priced at the catalog `cacheWrite`; the others are derived from `input`. */
 const DEFAULT_WRITE_TTLS: ReadonlySet<WriteBasis> = new Set<WriteBasis>(['5m', '30m', 'estimated']);
 
-const EMPTY_TOTALS: LedgerTotals = Object.freeze({
+const EMPTY_COUNTERS: LedgerCounters = Object.freeze({
   avoidedTokens: 0,
   avoidedUnits: 0,
   avoidedUsd: 0,
@@ -26,8 +26,9 @@ const EMPTY_TOTALS: LedgerTotals = Object.freeze({
   pings: 0,
   rescues: 0,
   unpricedEvents: 0,
-  version: 1,
 });
+
+const EMPTY_TOTALS: LedgerTotals = Object.freeze({ ...EMPTY_COUNTERS, version: 1 });
 
 /**
  * A return counts as a rescue only when sent this long after the original expiry: the
@@ -62,6 +63,7 @@ export {
   OUTPUT_MULTIPLIER,
   WRITE_MULTIPLIER,
   DEFAULT_WRITE_TTLS,
+  EMPTY_COUNTERS,
   EMPTY_TOTALS,
   SAVINGS_EXPIRY_MARGIN_MS,
   ESTIMATED_RESCUE_FACTOR,

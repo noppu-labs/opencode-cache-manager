@@ -5,6 +5,7 @@ import {
   type ProfilePattern,
 } from '../models/cache.ts';
 import { isRecord } from '../utils/is-record.ts';
+import { modelKey } from '../utils/model-key.ts';
 
 const REGEX_LITERAL = /^\/(?<body>.+)\/(?<flags>[a-z]*)$/u;
 const REGEX_SPECIALS = /[.*+?^${}()|[\]\\]/gu;
@@ -53,7 +54,7 @@ export function parseCacheProfiles(value: unknown): ProfilePattern[] {
     patterns.push({
       matches: (ref) => {
         test.lastIndex = 0;
-        return test.test(`${ref.providerID}/${ref.id}`);
+        return test.test(modelKey(ref));
       },
       ...entry,
     });

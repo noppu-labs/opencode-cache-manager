@@ -8,9 +8,9 @@ import {
 import type { KV } from '../models/storage.ts';
 import { isNonEmptyString } from '../utils/is-non-empty-string.ts';
 import { isRecord } from '../utils/is-record.ts';
+import { modelKey } from '../utils/model-key.ts';
 
 const STORAGE_KEY = 'learned-models';
-const key = (ref: ModelRef): string => `${ref.providerID}/${ref.id}`;
 
 /** The profile a response's resolved `model` / `provider` points at. */
 function profileForIdentity(
@@ -45,7 +45,7 @@ export class ProfileStore {
   }
 
   public get(ref: ModelRef): CacheProfileId | undefined {
-    return this.learned.get(key(ref));
+    return this.learned.get(modelKey(ref));
   }
 
   /**
@@ -61,8 +61,8 @@ export class ProfileStore {
       const { model, provider } = identity ?? {};
       if (!isNonEmptyString(model) && !isNonEmptyString(provider)) return;
       const profile = profileForIdentity(model, provider);
-      if (this.learned.get(key(ref)) === profile) return;
-      this.learned.set(key(ref), profile);
+      if (this.learned.get(modelKey(ref)) === profile) return;
+      this.learned.set(modelKey(ref), profile);
       await this.persist();
     } catch {
       // The in-memory value stays; only persistence is lost.
@@ -72,7 +72,7 @@ export class ProfileStore {
   /** Drops the learned entry for `ref`, so classification falls back to name and patterns. Never rejects. */
   public async forget(ref: ModelRef): Promise<void> {
     try {
-      if (!this.learned.delete(key(ref))) return;
+      if (!this.learned.delete(modelKey(ref))) return;
       await this.persist();
     } catch {
       // The entry stays dropped in memory; only persistence is lost.

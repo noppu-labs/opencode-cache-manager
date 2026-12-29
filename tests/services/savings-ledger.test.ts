@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
-import type { CacheUsage } from '../../src/models/cache.ts';
+import { EMPTY_TOTALS } from '../../src/constants/savings.ts';
+import type { CacheUsage, ModelRef } from '../../src/models/cache.ts';
 import type { ModelPrice } from '../../src/models/savings.ts';
 import { LedgerStore } from '../../src/services/ledger-store.ts';
 import { SavingsLedger } from '../../src/services/savings-ledger.ts';
@@ -19,17 +20,24 @@ const usage: CacheUsage = {
 };
 const price: ModelPrice = { cacheRead: 0.3, cacheWrite: 3.75, input: 3, output: 15 };
 const model = { ref: { id: 'claude-sonnet-4-5', providerID: 'anthropic' } };
+const a: ModelRef = { id: 'a', providerID: 'p' };
+const b: ModelRef = { id: 'b', providerID: 'p' };
 
-function setup(lookup?: (tokens: number) => Promise<ModelPrice | undefined>) {
-  const store = new LedgerStore(memoryKv().kv);
+function setup(
+  lookup?: (tokens: number, ref: ModelRef) => Promise<ModelPrice | undefined>,
+  seed: Record<string, unknown> = {}
+) {
+  const { kv, data } = memoryKv();
+  for (const [key, value] of Object.entries(seed)) data.set(key, value);
+  const store = new LedgerStore(kv);
   const lookups: number[] = [];
   const changes: string[] = [];
   const ledger = new SavingsLedger({
     onChange: (id) => changes.push(id),
     prices: {
-      lookup: async (_ref, tokens) => {
+      lookup: async (ref, tokens) => {
         lookups.push(tokens);
-        return lookup === undefined ? price : lookup(tokens);
+        return lookup === undefined ? price : lookup(tokens, ref);
       },
     },
     store,
@@ -141,5 +149,87 @@ describe('SavingsLedger', () => {
     await ledger.stretchRescued('s', model, 1000, '5m', 1000);
     expect(store.peek('s')).toMatchObject({ pings: 1, rescues: 1, unpricedEvents: 2, pingUsd: 0 });
     expect(ledger.readout('s')?.priced).toBe(false);
+  });
+
+  test('modelReadout is null while every ping was on the asked model', async () => {
+    const { ledger, store } = setup();
+    await store.load('s');
+    await ledger.pingCharged('s', { ref: a }, usage, '5m');
+    expect(ledger.modelReadout('s', a)).toBeNull();
+  });
+
+  test('after a switch each model reads its own totals', async () => {
+    const { ledger, store } = setup();
+    await store.load('s');
+    await ledger.pingCharged('s', { ref: a }, usage, '5m');
+    await ledger.stretchRescued('s', { ref: a }, 50_000, '5m', 60_000);
+    await ledger.pingCharged('s', { ref: b }, usage, '5m');
+    expect(ledger.modelReadout('s', b)).toMatchObject({
+      pings: 1,
+      rescues: 0,
+      returnRatio: null,
+      stretchUsd: null,
+    });
+    expect(ledger.modelReadout('s', a)).toMatchObject({
+      avoidedTokens: 50_000,
+      pings: 1,
+      rescues: 1,
+      stretchUsd: null,
+    });
+    expect(ledger.readout('s')).toMatchObject({ pings: 2, rescues: 1 });
+  });
+
+  test('a model without pings reads as empty once another model was pinged', async () => {
+    const { ledger, store } = setup();
+    await store.load('s');
+    await ledger.pingCharged('s', { ref: a }, usage, '5m');
+    expect(ledger.modelReadout('s', b)).toMatchObject({
+      netUsd: null,
+      pings: 0,
+      priced: false,
+      rescues: 0,
+    });
+  });
+
+  test('one unpriced model leaves the other priced', async () => {
+    const { ledger, store } = setup(async (_tokens, ref) => (ref.id === 'a' ? undefined : price));
+    await store.load('s');
+    await ledger.pingCharged('s', { ref: a }, usage, '5m');
+    await ledger.pingCharged('s', { ref: b }, usage, '5m');
+    expect(ledger.readout('s')?.priced).toBe(false);
+    expect(ledger.modelReadout('s', b)?.priced).toBe(true);
+  });
+
+  test('the same model ID under two providers is two models', async () => {
+    const { ledger, store } = setup();
+    await store.load('s');
+    await ledger.pingCharged('s', { ref: a }, usage, '5m');
+    expect(ledger.modelReadout('s', { id: 'a', providerID: 'q' })).toMatchObject({ pings: 0 });
+  });
+
+  test('the reported model does not split a model', async () => {
+    const { ledger, store } = setup();
+    await store.load('s');
+    await ledger.pingCharged('s', { ref: a, reportedModel: 'one' }, usage, '5m');
+    await ledger.pingCharged('s', { ref: a, reportedModel: 'two' }, usage, '5m');
+    expect(ledger.modelReadout('s', a)).toBeNull();
+  });
+
+  test('an incomplete split never yields a model readout', async () => {
+    const { ledger, store } = setup(undefined, { 'ledger/s': { ...EMPTY_TOTALS, pings: 4 } });
+    await store.load('s');
+    await ledger.pingCharged('s', { ref: a }, usage, '5m');
+    await ledger.pingCharged('s', { ref: b }, usage, '5m');
+    expect(ledger.modelReadout('s', b)).toBeNull();
+    expect(ledger.readout('s')?.pings).toBe(6);
+  });
+
+  test('modelReadout before the totals are loaded is null and starts the load', async () => {
+    const { changes, ledger } = setup();
+    expect(ledger.modelReadout('s', a)).toBeNull();
+    expect(ledger.modelReadout('s', a)).toBeNull();
+    await Bun.sleep(5);
+    expect(changes).toEqual(['s']);
+    expect(ledger.readout('s')).not.toBeNull();
   });
 });

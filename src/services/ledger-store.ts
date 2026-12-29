@@ -1,14 +1,14 @@
-import { EMPTY_TOTALS } from '../constants/savings.ts';
-import type { LedgerTotals } from '../models/savings.ts';
+import { EMPTY_COUNTERS, EMPTY_TOTALS } from '../constants/savings.ts';
+import type { LedgerCounters, LedgerTotals } from '../models/savings.ts';
 import type { KV } from '../models/storage.ts';
 import { isRecord } from '../utils/is-record.ts';
 
 const LEDGER_KEY_PREFIX = 'ledger/';
 const ledgerKey = (sessionID: string): string => `${LEDGER_KEY_PREFIX}${sessionID}`;
 
-type CounterField = Exclude<keyof LedgerTotals, 'version'>;
+type CounterField = keyof LedgerCounters;
 
-// A Record, so a counter added to LedgerTotals fails to compile until it is listed here.
+// A Record, so a counter added to LedgerCounters fails to compile until it is listed here.
 const COUNTERS: Record<CounterField, true> = {
   avoidedTokens: true,
   avoidedUnits: true,
@@ -40,17 +40,37 @@ function applyAll(totals: LedgerTotals, changes: readonly Change[]): LedgerTotal
   return result;
 }
 
-/** Stored totals when well-formed; anything else is `EMPTY_TOTALS`. */
-function parseTotals(stored: unknown): LedgerTotals {
-  if (!isRecord(stored) || stored.version !== 1) return EMPTY_TOTALS;
+function parseCounters(stored: unknown): LedgerCounters | undefined {
+  if (!isRecord(stored)) return undefined;
   const values = COUNTER_FIELDS.map((field) => stored[field]);
   if (!values.every((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0)) {
-    return EMPTY_TOTALS;
+    return undefined;
   }
   return {
-    ...EMPTY_TOTALS,
+    ...EMPTY_COUNTERS,
     ...Object.fromEntries(COUNTER_FIELDS.map((field, index) => [field, values[index]])),
   };
+}
+
+/** The per-model map, or undefined unless every entry is well-formed. */
+function parseModels(stored: unknown): Record<string, LedgerCounters> | undefined {
+  if (!isRecord(stored)) return undefined;
+  const models: [string, LedgerCounters][] = [];
+  for (const [key, entry] of Object.entries(stored)) {
+    const counters = parseCounters(entry);
+    if (counters === undefined) return undefined;
+    models.push([key, counters]);
+  }
+  return Object.fromEntries(models);
+}
+
+/** Stored totals when well-formed; anything else is `EMPTY_TOTALS`. A bad per-model map is dropped alone. */
+function parseTotals(stored: unknown): LedgerTotals {
+  if (!isRecord(stored) || stored.version !== 1) return EMPTY_TOTALS;
+  const counters = parseCounters(stored);
+  if (counters === undefined) return EMPTY_TOTALS;
+  const models = parseModels(stored.models);
+  return { ...counters, version: 1, ...(models !== undefined && { models }) };
 }
 
 /** Per-session savings totals, kept in memory and mirrored to plugin storage. */

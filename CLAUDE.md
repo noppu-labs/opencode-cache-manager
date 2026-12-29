@@ -57,7 +57,7 @@ src/
 ├── models/
 │   ├── cache.ts               # CacheTtlMode, Ttl, CacheUsage, Wire, CacheProfileId, ModelRef, ResponseIdentity, ObservedResponse, ResponseParsers, KeepWarmReason, KeepWarm, ProfileMatch, ProfilePattern
 │   ├── profile.ts             # CacheProfile interface and RewriteContext
-│   ├── savings.ts             # WriteBasis, ModelPrice, LedgerTotals, SavingsReadout
+│   ├── savings.ts             # WriteBasis, ModelPrice, LedgerCounters, LedgerTotals, SavingsReadout
 │   ├── keepalive.ts           # KeepaliveSnapshot, KeepaliveRecord, KeptWarm, PrimaryMessages, CacheReadout, SkipReason, PingSkip, TtlSource, RequestKind
 │   ├── socket.ts              # WsHandshakeEvent, WsSendEvent, WsReceiveEvent: the socket hook events' fields the plugin uses
 │   └── storage.ts             # KV and ScannableKV plugin storage interfaces
@@ -118,6 +118,7 @@ src/
     ├── is-record.ts
     ├── node-modules.ts        # isInsideNodeModules: whether a module URL was loaded from node_modules
     ├── is-process-alive.ts    # whether a process is running under a PID
+    ├── model-key.ts           # modelKey: <providerID>/<id> of a ModelRef
     ├── num.ts                 # finite-number coercion for usage fields
     └── request-path.ts        # POST-to-path-suffix check used by the classifier
 scripts/
