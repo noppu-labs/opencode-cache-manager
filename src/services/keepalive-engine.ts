@@ -133,7 +133,7 @@ interface SessionState {
    * ESTIMATED_RESCUE_FACTOR times an estimated one, which the cache may well outlive.
    */
   originalExpiry: number | null;
-  /** Hit pings since the latest real request. */
+  /** Hit pings on the stretch's model since the latest real request. */
   stretchHits: number;
   /** A ping was charged since the ledger last heard of a new stretch. */
   stretchCharged: boolean;
@@ -487,7 +487,8 @@ class KeepaliveEngine {
       state,
       info.usage,
       inflight.contextBefore,
-      inflight.sentAt ?? inflight.firedAt
+      inflight.sentAt ?? inflight.firedAt,
+      info.model
     );
   }
 
@@ -503,7 +504,7 @@ class KeepaliveEngine {
       dbg('engine.pingObserved.noInflight', { hostRetry: sentAt !== null, sessionID });
       return;
     }
-    await this.judgePing(sessionID, state, info.usage, state.contextTokens, sentAt);
+    await this.judgePing(sessionID, state, info.usage, state.contextTokens, sentAt, info.model);
   }
 
   private async judgePing(
@@ -511,7 +512,8 @@ class KeepaliveEngine {
     state: SessionState,
     usage: CacheUsage,
     contextBefore: number | null,
-    sentAt: number
+    sentAt: number,
+    model: ModelRef | undefined
   ): Promise<void> {
     const before = contextBefore ?? contextTokens(usage);
     const hit = usage.cacheReadTokens >= HIT_RATIO * before;
@@ -519,7 +521,9 @@ class KeepaliveEngine {
     if (hit) {
       state.lastRequestAt = sentAt;
       state.confirmedAt = state.lastRequestAt;
-      state.stretchHits++;
+      if (model === undefined || state.model === null || sameModel(model, state.model)) {
+        state.stretchHits++;
+      }
     }
     state.lastPing = hit ? 'hit' : 'miss';
     state.missed = !hit;

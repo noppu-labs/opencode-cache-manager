@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- If you pick another model without sending a message, pings go to that model. Their hits no longer
+  count as savings when you return on the model you used before.
+
 ## [1.0.0] - 2026-12-26
 
 No setting has to change. If your `plugins` entry has a version range, change it to `^1.0.0`, because

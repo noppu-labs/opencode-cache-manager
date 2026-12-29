@@ -56,6 +56,8 @@ function world(settings: Partial<Settings> = {}) {
   const records = new Map<string, KeepaliveRecord>();
   const rescues: unknown[][] = [];
   let writes = 0;
+  // The host sends a ping to the session's model.
+  let sessionModel = MODEL;
 
   function boot() {
     const timers = new Map<number, { at: number; fn: () => void }>();
@@ -84,7 +86,7 @@ function world(settings: Partial<Settings> = {}) {
         await engine.responseObserved(sessionID, {
           isPing: true,
           kind: 'generate',
-          model: MODEL,
+          model: sessionModel,
           ok: true,
           usage: hit,
         });
@@ -130,6 +132,7 @@ function world(settings: Partial<Settings> = {}) {
         keptWarm?: KeptWarm,
         model: ModelRef = MODEL
       ) {
+        sessionModel = model;
         engine.requestSent(sessionID, {
           keptWarm,
           isPing: false,

@@ -120,7 +120,7 @@ The TUI subscribes to `keepalive.updated` events and also fetches snapshots with
 
 ### Counting savings
 
-The engine tells the savings ledger about each ping and each idle stretch a ping rescued (`src/services/savings-ledger.ts`). A stretch counts as rescued only when the session returns on the model that was pinged (same provider ID and model ID). The ledger prices them from OpenCode's model catalog (`src/services/model-prices.ts`) and stores totals per session. With `modelsDevPrices` on, a model the catalog has no price for is looked up in a copy of the models.dev list, fetched at most once a day (`src/services/models-dev.ts`). This is the only network request the plugin makes itself.
+The engine tells the savings ledger about each ping and each idle stretch a ping rescued (`src/services/savings-ledger.ts`). A stretch counts as rescued only when the session returns on the model that was pinged (same provider ID and model ID). A ping hit on another model, which happens when the user picks one without sending a turn, doesn't count toward it. The ledger prices them from OpenCode's model catalog (`src/services/model-prices.ts`) and stores totals per session. With `modelsDevPrices` on, a model the catalog has no price for is looked up in a copy of the models.dev list, fetched at most once a day (`src/services/models-dev.ts`). This is the only network request the plugin makes itself.
 
 ### Starting and stopping
 

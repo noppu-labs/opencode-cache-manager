@@ -393,7 +393,7 @@ Below `pings`, the sidebar shows what keepalive has saved in this session. The f
 
 A rewrite counts as saved when all four hold:
 
-- at least one ping in the idle stretch was a hit;
+- at least one ping in the idle stretch was a hit on the model of your last turn;
 - your next prompt (or a compaction) came more than 30 seconds after the cache would have expired without pings. On an estimated lifetime the cache may well outlive it, so the return must come later than three times the lifetime (90 minutes for Savant), plus those 30 seconds;
 - that request went to the model that was pinged;
 - it read at least 90% of the context from cache.

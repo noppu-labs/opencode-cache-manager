@@ -126,11 +126,11 @@ function fakeLedger() {
 }
 
 type Behavior =
-  | { kind: 'respond'; usage?: CacheUsage; ok?: boolean }
+  | { kind: 'respond'; usage?: CacheUsage; ok?: boolean; model?: ModelRef }
   | { kind: 'reject' }
   | { kind: 'notok-then-reject' }
   | { kind: 'silent' }
-  | { kind: 'hold' }
+  | { kind: 'hold'; model?: ModelRef }
   | { kind: 'respond-then-hold' }
   /**
    * The host builds the ping's HTTP request: `before` runs first (time passing, a real request), then the request hook
@@ -262,6 +262,7 @@ function harness(
           ok: true,
           isPing: true,
           kind: 'generate',
+          model: behavior.model,
         });
         return;
       }
@@ -334,6 +335,7 @@ function harness(
           ok: behavior.ok ?? true,
           isPing: true,
           kind: 'generate',
+          model: behavior.model,
         });
         return;
       }
@@ -2426,6 +2428,39 @@ describe('keepalive engine: savings', () => {
       expect(rescues(h)).toEqual([]);
     });
 
+    test('a hit ping on a model picked without a turn earns no rescue on return', async () => {
+      const other: ModelRef = { ...MODEL, id: 'claude-opus-5-5' };
+      const h = harness({ requestedTtl: '5m' });
+      await h.request('s1', write5m, '5m', { model: MODEL });
+      h.queue.push({ kind: 'respond', model: other });
+      await h.advance(4 * MIN);
+      expect(h.engine.snapshot('s1').lastPing).toBe('hit');
+      await h.advance(3 * MIN);
+      await h.request('s1', pureRead, '5m', { model: MODEL });
+      expect(rescues(h)).toEqual([]);
+    });
+
+    test('a hit on the turn model still counts beside one on another model', async () => {
+      const other: ModelRef = { ...MODEL, id: 'claude-opus-5-5' };
+      const h = harness({ requestedTtl: '5m' });
+      await h.request('s1', write5m, '5m', { model: MODEL });
+      h.queue.push({ kind: 'respond', model: MODEL }, { kind: 'respond', model: other });
+      await h.advance(4 * MIN);
+      await h.advance(4 * MIN);
+      expect(h.pings).toHaveLength(2);
+      await h.request('s1', pureRead, '5m', { model: MODEL });
+      expect(rescues(h)).toHaveLength(1);
+    });
+
+    test('a ping whose model is unknown counts as before', async () => {
+      const h = harness({ requestedTtl: '5m' });
+      await h.request('s1', write5m, '5m', { model: MODEL });
+      await h.advance(4 * MIN);
+      await h.advance(3 * MIN);
+      await h.request('s1', pureRead, '5m', { model: MODEL });
+      expect(rescues(h)).toHaveLength(1);
+    });
+
     test('a stretch whose only ping missed is no rescue', async () => {
       const h = harness({ requestedTtl: '5m' });
       await h.request('s1', write5m);
@@ -2664,6 +2699,20 @@ describe('keepalive engine: savings', () => {
       await h.advance(MIN + MIN / 2);
       await h.request('s1', pureRead);
       expect(rescues(h)).toEqual([]);
+    });
+
+    test('a late ping is charged to the model it was sent to', async () => {
+      const other: ModelRef = { ...MODEL, id: 'claude-opus-5-5' };
+      const h = harness({ requestedTtl: '5m' });
+      await h.request('s1', write5m);
+      h.queue.push({ kind: 'hold', model: MODEL });
+      await h.advance(4 * MIN);
+      await h.request('s1', pureRead, '5m', { model: other });
+      h.held.shift()?.();
+      await h.flush();
+      expect(callsOf(h, 'pingCharged')).toEqual([
+        ['pingCharged', 's1', priced(), hit, '5m', false],
+      ]);
     });
 
     test("a ping answered after a real request leaves the new stretch's cost empty", async () => {
