@@ -54,7 +54,10 @@ interface HttpRequestEvent {
 
 interface RequestHookDeps {
   store: SettingsStore;
-  engine: Pick<KeepaliveEngine, 'isKeepingWarm' | 'pingSkipped' | 'pingVerdict' | 'requestSent'> & {
+  engine: Pick<
+    KeepaliveEngine,
+    'isKeepingWarm' | 'isOtherModel' | 'pingSkipped' | 'pingVerdict' | 'requestSent'
+  > & {
     snapshot: (sessionID: string) => Pick<KeepaliveSnapshot, 'skipReason'>;
   };
   pings: PingTracker;
@@ -111,7 +114,10 @@ async function answerLocally(
   }
 }
 
-/** Ends the schedule of a ping the plugin does not manage; the response hook reports a locally answered one again. */
+/**
+ * Ends the schedule of a ping that cannot keep the session's cache warm; the response hook reports a locally answered
+ * one again.
+ */
 function endSchedule(
   engine: Pick<RequestHookDeps['engine'], 'pingSkipped'>,
   sessionID: string,
@@ -125,18 +131,24 @@ function endSchedule(
 }
 
 /**
- * Sorts out a ping on a route that cannot keep the session warm; null for any other request. One to the model being
- * kept warm is `excepted` when only that model's learned profile may have changed: unless it is late or overtaken it
- * goes out, and its hit or miss decides. The prompt tells an `unmanaged` ping from another caller's `generate` made
- * while one is pending, which must go out and leave the schedule alone.
+ * Sorts out a ping that cannot keep the session's cache warm; null for any other request. On a route that can be
+ * pinged it is `other-model` when the session's latest turn went to another model. On any other route it is
+ * `unmanaged`, or `excepted` when it goes to the model being kept warm and only that model's learned profile may have
+ * changed: unless it is late or overtaken an `excepted` one goes out, and its hit or miss decides. The prompt tells an
+ * `unmanaged` or `other-model` ping from another caller's `generate` made while one is pending, which must go out and
+ * leave the schedule alone.
  */
 async function unpingable(
   { kind, model, request, sessionID }: HttpRequestEvent,
   route: Route,
   { engine, options, pings }: Pick<RequestHookDeps, 'engine' | 'options' | 'pings'>
-): Promise<'excepted' | 'unmanaged' | null> {
-  if (!pings.isPing(kind, sessionID) || canBePinged(route, options.openaiCompatible)) return null;
+): Promise<'excepted' | 'unmanaged' | 'other-model' | null> {
+  if (!pings.isPing(kind, sessionID)) return null;
   try {
+    if (canBePinged(route, options.openaiCompatible)) {
+      const elsewhere = engine.isOtherModel(sessionID, model) && (await carriesPingPrompt(request));
+      return elsewhere ? 'other-model' : null;
+    }
     if (
       dependsOnLearning(route, model, options.cacheProfiles) &&
       engine.isKeepingWarm(sessionID, model)
@@ -224,7 +236,8 @@ async function sentInfo(
 /**
  * `http.request`: aligns pings with the last primary request, rewrites cache TTLs, and records the request. A ping whose
  * request the plugin does not manage (its model changed without a turn, or `openaiCompatible` was turned off over a
- * restart) ends the session's schedule, and is answered here when it can be.
+ * restart), or that goes to a managed model other than the latest turn's, ends the session's schedule, and is answered
+ * here when it can be.
  */
 function createRequestHook({
   answeredElsewhere,
@@ -357,7 +370,7 @@ function createRequestHook({
     };
     const route = routeRequest(input);
     const ping = await unpingable(evt, route, { engine, options, pings });
-    if (ping !== 'unmanaged') {
+    if (ping === null || ping === 'excepted') {
       // `send` asks for the verdict only on a route that can be pinged, so an excepted ping gets it here.
       const skipped =
         ping === 'excepted' ? await answerLocally(evt, { engine, pings }, route.wire) : null;
@@ -365,13 +378,13 @@ function createRequestHook({
       return;
     }
 
-    const answered = await answerLocally(evt, { engine, pings }, route.wire, 'unmanaged');
+    const answered = await answerLocally(evt, { engine, pings }, route.wire, ping);
     if (answered === null) {
       await send(evt, input, route);
       if (route.observedWire === undefined) markSent(evt, engine);
     }
     // Last, since it drops the stored messages that `send` aligns the ping with.
-    endSchedule(engine, evt.sessionID, answered ?? 'unmanaged');
+    endSchedule(engine, evt.sessionID, answered ?? ping);
   };
 }
 

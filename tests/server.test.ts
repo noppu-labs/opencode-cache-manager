@@ -1780,15 +1780,43 @@ describe('keepalive wiring', () => {
       });
     });
 
+    describe('after a switch to another managed model without a turn', () => {
+      const SONNET: Model = { ...CLAUDE, modelID: 'claude-sonnet-5-5' };
+
+      test.each([
+        ['a host that offers response sends no ping', false, 0],
+        ['an older host sends one, which is charged', true, 1],
+      ])('%s', async (_host, legacyHost, sent) => {
+        const host = await start({ defaultMode: '1h' });
+        await roundTrip(host, call(CLAUDE, 'again', 0));
+        await flush();
+        const { expiresAt } = lastSnapshot(host);
+        const reached = pingsGoTo(host, SONNET, { legacyHost });
+
+        await advance(2 * FIFTY_MIN);
+
+        expect(host.generate).toHaveBeenCalledTimes(1);
+        expect(reached).toHaveLength(sent);
+        expect(lastSnapshot(host)).toMatchObject({
+          expiresAt,
+          lastPing: null,
+          pingsUsed: sent,
+          skipReason: 'other-model',
+        });
+        const totals = host.store.get('ledger/ses_a') as { pings: number } | undefined;
+        expect(totals?.pings ?? 0).toBe(sent);
+      });
+    });
+
     /*
-     * The ping goes to the session's own model, which stays managed, so it is sent. The mock host answers it with a
-     * small read, as if only the system prompt and tools were still cached.
+     * The ping goes to the session's own model, while the latest turn, and so the cache being kept warm, is the
+     * compaction agent's.
      */
     test.each([
       ['Savant in a Claude session', CLAUDE, SAVANT],
       ['Claude in a Savant session', SAVANT, CLAUDE],
     ])(
-      'compaction on %s costs at most one missed ping, and the next turn has its own schedule',
+      'compaction on %s sends no ping, and the next turn has its own schedule',
       async (_label, session, compactor) => {
         const host = await start({ defaultMode: '1h' });
         await roundTrip(host, call(session, 'again', 0));
@@ -1796,11 +1824,15 @@ describe('keepalive wiring', () => {
         const own = lastSnapshot(host).ttl;
         await roundTrip(host, { ...call(compactor, 'compact', 0), kind: 'compaction' });
         await flush();
-        const reached = pingsGoTo(host, session, { read: 10_000 });
+        const reached = pingsGoTo(host, session);
 
         await advance(2 * FIFTY_MIN);
-        expect(reached).toHaveLength(1);
-        expect(lastSnapshot(host)).toMatchObject({ lastPing: null, skipReason: 'other-model' });
+        expect(reached).toEqual([]);
+        expect(lastSnapshot(host)).toMatchObject({
+          lastPing: null,
+          pingsUsed: 0,
+          skipReason: 'other-model',
+        });
 
         await roundTrip(host, call(session, 'after', 0));
         await flush();
