@@ -155,4 +155,4 @@ class LedgerStore {
   }
 }
 
-export { LEDGER_KEY_PREFIX, LedgerStore };
+export { COUNTER_FIELDS, LEDGER_KEY_PREFIX, LedgerStore };

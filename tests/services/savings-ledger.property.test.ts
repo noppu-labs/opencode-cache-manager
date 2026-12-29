@@ -5,7 +5,7 @@ import * as fc from 'fast-check';
 import { EMPTY_COUNTERS } from '../../src/constants/savings.ts';
 import type { CacheUsage, ModelRef } from '../../src/models/cache.ts';
 import type { LedgerCounters, ModelPrice, WriteBasis } from '../../src/models/savings.ts';
-import { LedgerStore } from '../../src/services/ledger-store.ts';
+import { COUNTER_FIELDS, LedgerStore } from '../../src/services/ledger-store.ts';
 import { SavingsLedger } from '../../src/services/savings-ledger.ts';
 import { avoidedUnits, avoidedUsd, pingUnits, pingUsd } from '../../src/services/savings-math.ts';
 import { cacheUsage, modelPrice, writeBasis } from '../helpers/arbitraries.ts';
@@ -20,9 +20,8 @@ const refs: readonly ModelRef[] = [
   { id: 'm', providerID: 'q' },
 ];
 const eventModel = fc.constantFrom(...refs);
-const counterKeys = Object.keys(EMPTY_COUNTERS) as (keyof LedgerCounters)[];
 const expectNoneLower = (next: LedgerCounters, previous: LedgerCounters): void => {
-  for (const key of counterKeys) expect(next[key]).toBeGreaterThanOrEqual(previous[key]);
+  for (const key of COUNTER_FIELDS) expect(next[key]).toBeGreaterThanOrEqual(previous[key]);
 };
 const event = fc.oneof(
   fc.record({
@@ -161,7 +160,7 @@ describe('SavingsLedger properties', () => {
         for (const e of events) await fire(ledger, e);
         const totals = await store.load('s');
         const entries = Object.values(totals.models ?? {});
-        for (const key of counterKeys) {
+        for (const key of COUNTER_FIELDS) {
           const sum = entries.reduce((total, entry) => total + entry[key], 0);
           if (key.endsWith('Units') || key.endsWith('Usd')) {
             expect(sum).toBeCloseTo(totals[key], 3);
