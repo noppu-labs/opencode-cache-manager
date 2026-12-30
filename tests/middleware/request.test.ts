@@ -97,8 +97,10 @@ function harness(
     },
   } satisfies RequestHookDeps['engine'];
   const answeredElsewhere = new WeakSet<Request>();
+  const cachingOff = new WeakSet<Request>();
   const hook = createRequestHook({
     answeredElsewhere,
+    cachingOff,
     engine,
     options,
     pings,
@@ -153,6 +155,7 @@ function harness(
     pings,
     primaryMessages,
     answeredElsewhere,
+    cachingOff,
     sent,
     skipped,
     reports,
@@ -275,6 +278,7 @@ describe('createRequestHook TTL rewrite', () => {
     };
     const hook = createRequestHook({
       answeredElsewhere: new WeakSet(),
+      cachingOff: new WeakSet(),
       store,
       engine: {
         isKeepingWarm: () => false,
@@ -1820,6 +1824,7 @@ describe('createRequestHook with the real keepalive engine', () => {
     };
     const hook = createRequestHook({
       answeredElsewhere: new WeakSet(),
+      cachingOff: new WeakSet(),
       store,
       engine,
       pings: new PingTracker(),
@@ -1959,6 +1964,49 @@ describe('createRequestHook with the openai profile', () => {
     });
   });
 
+  test.each(['title', 'generate'] as const)(
+    'a %s sent with caching off is marked and not reported to the engine',
+    async (kind) => {
+      const h = harness();
+      const evt = await h.dispatch(post(CHAT_URL, chatBody()), { ...gpt, kind });
+      expect(h.sent).toEqual([]);
+      expect(h.cachingOff.has(evt.request)).toBe(true);
+    }
+  );
+
+  test.each([
+    ['an input list', [{ content: [{ text: 'hi', type: 'input_text' }], role: 'user' }]],
+    ['a plain input string', 'hi'],
+  ])('so is one on the Responses wire with %s', async (_label, input) => {
+    const h = harness();
+    const request = post(RESPONSES_URL, { input, model: 'openai/gpt-6-luna' });
+    const evt = await h.dispatch(request, { ...gpt, kind: 'generate' });
+    expect(h.sent).toEqual([]);
+    expect(h.cachingOff.has(evt.request)).toBe(true);
+  });
+
+  test('a one-off request that had caching off already is not reported either', async () => {
+    const h = harness();
+    const request = post(CHAT_URL, { ...chatBody(), prompt_cache_options: { mode: 'explicit' } });
+    const evt = await h.dispatch(request, { ...gpt, kind: 'generate' });
+    expect(evt.request).toBe(request);
+    expect(h.sent).toEqual([]);
+    expect(h.cachingOff.has(request)).toBe(true);
+  });
+
+  test('session turns and pings are reported and not marked', async () => {
+    const h = harness();
+    const events = [
+      await h.dispatch(post(CHAT_URL, chatBody()), gpt),
+      await h.dispatch(post(CHAT_URL, chatBody()), { ...gpt, kind: 'compaction' }),
+      await h.duringPing('ses_a', () =>
+        h.dispatch(post(CHAT_URL, chatBody()), { ...gpt, kind: 'generate' })
+      ),
+    ];
+    expect(h.sent.map(({ info }) => info.isPing)).toEqual([false, false, true]);
+    expect(events.some(({ request }) => h.cachingOff.has(request))).toBe(false);
+  });
+
   test('a ping is aligned with the primary and otherwise untouched', async () => {
     const h = harness();
     await h.store.setSession('ses_a', { mode: '1h' });
@@ -2092,6 +2140,33 @@ describe('createRequestHook rewrite failures', () => {
       expect(h.sent[0]?.info.requestedTtl).toBe('12h');
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  test('a one-off request whose rewrite threw went out with caching on, so it is reported', async () => {
+    const rewrite = spyOn(openaiProfile, 'rewrite').mockImplementation(() => {
+      throw new Error('boom');
+    });
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const h = harness();
+      const request = new Request('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        body: JSON.stringify({
+          model: 'openai/gpt-6-luna',
+          messages: [{ role: 'user', content: 'hi' }],
+        }),
+      });
+      await h.dispatch(request, {
+        kind: 'generate',
+        modelID: 'openai/gpt-6-luna',
+        providerID: 'openrouter',
+      });
+      expect(h.sent.map(({ info }) => info.kind)).toEqual(['generate']);
+      expect(h.cachingOff.has(request)).toBe(false);
+    } finally {
+      rewrite.mockRestore();
+      warn.mockRestore();
     }
   });
 

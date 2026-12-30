@@ -157,8 +157,10 @@ faq:
       providers to HTTP from the next turn.
   - q: Can I use it with OpenCode's `warming` option?
     a: >-
-      Use one or the other. With `warming: true` on as well, both would ping the same session and
-      you'd pay for every ping twice.
+      Use one or the other. The plugin stays within `maxPings`, but each of its pings restarts
+      OpenCode's 30-minute warming window, so an idle session is pinged for far longer than with
+      either alone. Check for `warming` at the top level of the config and for `cache.warming` on
+      your providers and models.
   - q: What about OpenCode's `cache.ttl` setting?
     a: >-
       On Claude the plugin sets every breakpoint to the session's mode, so a `cache.ttl` of `1h`

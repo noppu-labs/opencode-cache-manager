@@ -4,7 +4,7 @@ import { OPENAI_TTL_FOR_MODE } from '../../../src/constants/openai.ts';
 import type { CacheTtlMode } from '../../../src/models/cache.ts';
 import type { RequestKind } from '../../../src/models/keepalive.ts';
 import type { RewriteContext } from '../../../src/models/profile.ts';
-import { openaiProfile } from '../../../src/services/profiles/openai.ts';
+import { cachesNothing, openaiProfile } from '../../../src/services/profiles/openai.ts';
 
 type Rec = Record<string, unknown>;
 type OpenAiWire = 'openai-chat' | 'openai-responses';
@@ -503,5 +503,28 @@ describe('openai profile', () => {
         expect(body).toEqual({ instructions: 'x' });
       }
     });
+  });
+});
+
+describe('cachesNothing', () => {
+  test.each(['title', 'generate'] as const)('is true for a rewritten %s', (kind) => {
+    for (const mode of MODES) {
+      const body = chatBody();
+      openaiProfile.rewrite(body, ctx('openai-chat', mode, kind));
+      expect(cachesNothing(body)).toBe(true);
+    }
+  });
+
+  test('is false with automatic caching', () => {
+    expect(cachesNothing(chatBody())).toBe(false);
+    expect(cachesNothing({ ...chatBody(), prompt_cache_options: { ttl: '30m' } })).toBe(false);
+  });
+
+  test('is false for explicit mode with a breakpoint', () => {
+    const body: Rec = {
+      messages: [{ role: 'user', content: [text('hi', { prompt_cache_breakpoint: BP })] }],
+      prompt_cache_options: { mode: 'explicit' },
+    };
+    expect(cachesNothing(body)).toBe(false);
   });
 });

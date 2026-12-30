@@ -33,6 +33,7 @@ import { answerPing, carriesPingPrompt } from '../services/ping-answer.ts';
 import type { PingTracker } from '../services/ping-tracker.ts';
 import type { ProfileStore } from '../services/profile-store.ts';
 import { profileFor } from '../services/profiles/index.ts';
+import { cachesNothing } from '../services/profiles/openai.ts';
 import { type SentTurn, buildRequestInfo } from '../services/request-info.ts';
 import type { SettingsStore } from '../services/settings-store.ts';
 import { dbg, dbgUrl } from '../utils/debug-log.ts';
@@ -67,6 +68,8 @@ interface RequestHookDeps {
   primaryMessages: Map<string, PrimaryMessages>;
   /** Requests an earlier plugin answered, so the response hook leaves their answers alone; shared with it. */
   answeredElsewhere: WeakSet<Request>;
+  /** One-off requests sent with caching off, so the response hook keeps them from the engine too; shared with it. */
+  cachingOff: WeakSet<Request>;
 }
 
 /** Traces a request no profile applies to, so it can be told apart from one that never reached the hook. */
@@ -221,6 +224,21 @@ function keptWarmBy({ keepWarm, wire }: Route): KeptWarm | undefined {
   return keepWarm === undefined || wire === undefined ? undefined : { by: keepWarm.by, wire };
 }
 
+/** Whether `request` is a one-off call of the `openai` profile and, as it goes out, has caching off. */
+async function sentWithCachingOff(
+  request: Request,
+  profile: CacheProfile,
+  { isPing, kind }: Pick<SentTurn, 'isPing' | 'kind'>
+): Promise<boolean> {
+  if (profile.id !== 'openai' || isPing || (kind !== 'title' && kind !== 'generate')) return false;
+  try {
+    const body: unknown = JSON.parse(await request.clone().text());
+    return isRecord(body) && cachesNothing(body);
+  } catch {
+    return false;
+  }
+}
+
 /** What the engine is told of a request that went out; `original` is the request as the host built it. */
 async function sentInfo(
   original: Request,
@@ -241,6 +259,7 @@ async function sentInfo(
  */
 function createRequestHook({
   answeredElsewhere,
+  cachingOff,
   store,
   engine,
   pings,
@@ -323,6 +342,11 @@ function createRequestHook({
       url: dbgUrl(request.url),
     });
     if (!observed) return;
+    // It touched no cache, so the session's expiry and next ping stay as they are.
+    if (await sentWithCachingOff(request, profile, { isPing, kind: evt.kind })) {
+      cachingOff.add(request);
+      return;
+    }
 
     try {
       if (evt.kind === 'compaction') primaryMessages.delete(sessionID);

@@ -1225,6 +1225,134 @@ describe('keepalive engine: ping outcomes', () => {
   });
 });
 
+describe('keepalive engine: one-off requests between pings', () => {
+  const oneOff = ['title', 'generate'] as const;
+
+  test.each(oneOff)('a %s after every ping does not restore the ping budget', async (kind) => {
+    const h = harness({ settings: { maxPings: 2 } });
+    await h.request('s1', write1h);
+    for (let i = 0; i < 6; i++) {
+      await h.advance(51 * MIN);
+      await h.request('s1', pureRead, '1h', { kind });
+    }
+    expect(h.pings).toHaveLength(2);
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      lastPing: 'hit',
+      nextPingAt: null,
+      pingsUsed: 2,
+      skipReason: 'exhausted',
+    });
+  });
+
+  test.each(oneOff)('a %s moves the expiry and the next ping', async (kind) => {
+    const h = harness();
+    await h.request('s1', write1h);
+    await h.advance(60 * MIN);
+    await h.request('s1', pureRead, '1h', { kind });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      expiresAt: 120 * MIN,
+      lastPing: 'hit',
+      nextPingAt: 110 * MIN,
+      pingsUsed: 1,
+      skipReason: null,
+    });
+  });
+
+  test.each(oneOff)('a %s after a miss leaves keepalive stopped', async (kind) => {
+    const h = harness();
+    await h.request('s1', write1h);
+    h.queue.push({ kind: 'respond', usage: miss });
+    await h.advance(51 * MIN);
+    const before = h.changes.length;
+    await h.request('s1', pureRead, '1h', { kind });
+    // Every snapshot on the way, since the sidebar shows them all.
+    expect(h.changes.length).toBeGreaterThan(before);
+    for (const snapshot of h.changes.slice(before)) {
+      expect(snapshot).toMatchObject({ lastPing: 'miss', pingsUsed: 1, skipReason: 'missed' });
+    }
+    await h.advance(120 * MIN);
+    expect(h.pings).toHaveLength(1);
+  });
+
+  test.each(oneOff)('a %s after a failed ping replaces its retry', async (kind) => {
+    const h = harness();
+    await h.request('s1', write1h);
+    h.queue.push({ kind: 'reject' });
+    await h.advance(50 * MIN);
+    await h.advance(RETRY_DELAY_MS / 2);
+    const sentAt = h.clock;
+    await h.request('s1', pureRead, '1h', { kind });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      lastPing: 'failed',
+      nextPingAt: sentAt + PING_OFFSET_MS['1h'],
+      pingsUsed: 1,
+    });
+    await h.advance(PING_OFFSET_MS['1h'] - 1);
+    expect(h.pings).toHaveLength(1);
+    await h.advance(1);
+    expect(h.pings).toHaveLength(2);
+  });
+
+  test("the host's retry of a failed ping is still judged after a title", async () => {
+    const h = harness();
+    await h.request('s1', write1h);
+    h.queue.push({ kind: 'reject' });
+    await h.advance(50 * MIN);
+    h.pass(1000);
+    await h.request('s1', pureRead, '1h', { kind: 'title' });
+    h.pass(1000);
+    const sentAt = h.clock;
+    h.engine.requestSent('s1', { isPing: true, pingPrompt: true, requestedTtl: '1h' });
+    await h.engine.responseObserved('s1', {
+      isPing: true,
+      kind: 'generate',
+      ok: true,
+      usage: hit,
+    });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      lastPing: 'hit',
+      lastRequestAt: sentAt,
+      nextPingAt: sentAt + PING_OFFSET_MS['1h'],
+      pingsUsed: 1,
+    });
+  });
+
+  test("a title during an in-flight ping keeps the ping counted and drops the ping's verdict", async () => {
+    const h = harness();
+    await h.request('s1', write1h);
+    h.queue.push({ kind: 'hold' });
+    await h.advance(50 * MIN);
+    h.pass(1000);
+    const sentAt = h.clock;
+    await h.request('s1', pureRead, '1h', { kind: 'title' });
+    h.held[0]();
+    await h.flush();
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      lastPing: null,
+      lastRequestAt: sentAt,
+      nextPingAt: sentAt + PING_OFFSET_MS['1h'],
+      pingsUsed: 1,
+    });
+  });
+
+  test.each(['primary', 'compaction'] as const)(
+    'a %s request restores the ping budget and clears a miss',
+    async (kind) => {
+      const h = harness();
+      await h.request('s1', write1h);
+      h.queue.push({ kind: 'respond', usage: miss });
+      await h.advance(51 * MIN);
+      await h.request('s1', write1h, '1h', { kind });
+      expect(h.engine.snapshot('s1')).toMatchObject({
+        lastPing: null,
+        nextPingAt: 101 * MIN,
+        pingsUsed: 0,
+        skipReason: null,
+      });
+    }
+  );
+});
+
 describe('keepalive engine: pings answered locally', () => {
   test('a ping built on time and not overtaken is sent', async () => {
     const h = harness({ requestedTtl: '5m' });

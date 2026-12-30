@@ -289,7 +289,10 @@ class KeepaliveEngine {
 
   public constructor(private readonly deps: EngineDeps) {}
 
-  /** `kind` defaults to `primary`; only `primary` and `compaction` requests decide the session's requested TTL. */
+  /**
+   * `kind` defaults to `primary`; only `primary` and `compaction` requests decide the session's requested TTL and
+   * restore its pings. A title or another caller's `generate` moves the expiry, and with it the next ping.
+   */
   public requestSent(sessionID: string, info: RequestInfo): void {
     if (this.disposed) return;
     const state = this.state(sessionID);
@@ -323,16 +326,19 @@ class KeepaliveEngine {
       state.modelChanged = false;
       // Left in place, it would be emitted and make the server drop the primary messages this request just stored.
       if (state.skipReason === 'other-model') state.skipReason = null;
+      state.pingsUsed = 0;
+      state.lastPing = null;
+      state.missed = false;
+      if (state.skipReason === 'missed' || state.skipReason === 'exhausted') {
+        state.skipReason = null;
+      }
       followRequest(state, info);
     }
     if (kind === 'primary' && info.model) state.turnModel = info.model;
-    state.pingsUsed = 0;
-    state.lastPing = null;
-    state.missed = false;
     state.busy = false;
+    // The retry was timed for the old expiry; without it a failed ping is followed by one at the usual offset.
     state.retryAt = null;
     state.nextPingAt = null;
-    if (state.skipReason === 'missed' || state.skipReason === 'exhausted') state.skipReason = null;
     // A stale `implicit` here would make the server drop the primary messages this request just stored.
     if (state.skipReason === 'implicit' && state.requestedTtl !== null) state.skipReason = null;
     this.commit(sessionID, state);

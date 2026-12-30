@@ -1,7 +1,7 @@
 import { OPENAI_TTL_FOR_MODE } from '../../constants/openai.ts';
 import type { CacheProfile, RewriteContext } from '../../models/profile.ts';
 import { isRecord } from '../../utils/is-record.ts';
-import { stripBreakpoints } from '../openai-breakpoints.ts';
+import { latestBreakpoint, stripBreakpoints } from '../openai-breakpoints.ts';
 import { lastTextPart, leadingPrefixEnd } from '../openai-cache-ttl.ts';
 import { lastInputText, responsesPrefixText } from '../openai-responses-cache.ts';
 
@@ -57,6 +57,10 @@ const hasLongBreakpoint = (part: Rec): boolean => {
 const hasExplicitMode = (body: Rec): boolean =>
   isRecord(body.prompt_cache_options) && body.prompt_cache_options.mode === 'explicit';
 
+/** Whether a request with this body neither reads nor writes a cache: explicit mode with no breakpoint. */
+const cachesNothing = (body: Rec): boolean =>
+  hasExplicitMode(body) && latestBreakpoint(body) === undefined;
+
 /** One-off calls (title, generate) cache nothing: explicit mode with no breakpoint. */
 function disableCaching(body: Rec): boolean {
   const stripped = stripBreakpoints(body);
@@ -71,7 +75,7 @@ function disableCaching(body: Rec): boolean {
 }
 
 /** OpenAI GPT-5.6+ caching: automatic 30m, or a per-breakpoint 12h `prompt_cache_breakpoint`. */
-export const openaiProfile: CacheProfile = {
+const openaiProfile: CacheProfile = {
   id: 'openai',
   pings: true,
   rewrite(body, ctx) {
@@ -90,3 +94,5 @@ export const openaiProfile: CacheProfile = {
   ttlForMode: (mode) => OPENAI_TTL_FOR_MODE[mode],
   wires: ['openai-chat', 'openai-responses'],
 };
+
+export { cachesNothing, openaiProfile };

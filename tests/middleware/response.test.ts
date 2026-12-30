@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 
 import { parseCacheProfiles } from '../../src/config/model-patterns.ts';
 import type { PluginOptions } from '../../src/config/settings.ts';
@@ -88,11 +88,20 @@ function harness(config: { options?: Partial<PluginOptions> } = {}) {
   } as unknown as KeepaliveEngine;
   const pings = new PingTracker();
   const answeredElsewhere = new WeakSet<Request>();
-  const hook = createResponseHook({ answeredElsewhere, engine, pings, options, profiles });
+  const cachingOff = new WeakSet<Request>();
+  const hook = createResponseHook({
+    answeredElsewhere,
+    cachingOff,
+    engine,
+    pings,
+    options,
+    profiles,
+  });
   return {
     hook,
     pings,
     answeredElsewhere,
+    cachingOff,
     observed,
     skipped,
     fake,
@@ -440,6 +449,7 @@ describe('createResponseHook on openai-chat', () => {
     const reported: unknown[] = [];
     const throwing = createResponseHook({
       answeredElsewhere: new WeakSet(),
+      cachingOff: new WeakSet(),
       engine: {
         responseObserved: async (_: string, info: unknown) => {
           reported.push(info);
@@ -951,6 +961,46 @@ describe('createResponseHook on a request another plugin answered', () => {
     await h.hook(event());
     await flush();
     expect(h.observed).toHaveLength(1);
+  });
+});
+
+describe('createResponseHook on a request sent with caching off', () => {
+  const model = { id: 'openai/gpt-6-luna', providerID: 'openrouter' };
+  const chatEvent = (h: ReturnType<typeof harness>, status = 200) => {
+    const request = new Request('https://openrouter.ai/api/v1/chat/completions', {
+      body: '{}',
+      method: 'POST',
+    });
+    h.cachingOff.add(request);
+    const answer = { model: 'openai/gpt-6-luna', usage: openaiUsage.lunaRead };
+    return event({ kind: 'generate', model, request, response: jsonResponse(answer, status) });
+  };
+
+  test.each([200, 500])('a %i answer does not reach the engine', async (status) => {
+    const h = harness();
+    await h.hook(chatEvent(h, status));
+    await flush();
+    expect(h.observed).toEqual([]);
+  });
+
+  test('its model is still learned', async () => {
+    const h = harness();
+    await h.hook(chatEvent(h));
+    await flush();
+    expect(h.learnCalls).toMatchObject([{ identity: { model: 'openai/gpt-6-luna' }, ref: model }]);
+  });
+
+  test('one answered while a ping is pending is not taken for the ping', async () => {
+    const h = harness();
+    const { open, promise } = gate();
+    const responded = spyOn(h.pings, 'responded');
+    const sending = h.pings.send('ses_a', async () => promise);
+    await h.hook(chatEvent(h));
+    await flush();
+    expect(h.observed).toEqual([]);
+    expect(responded).not.toHaveBeenCalled();
+    open();
+    await sending;
   });
 });
 

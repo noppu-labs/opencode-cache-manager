@@ -32,6 +32,8 @@ interface HttpResponseEvent {
 interface ResponseHookDeps {
   /** Requests an earlier plugin answered, filled by the request hook. */
   answeredElsewhere: WeakSet<Request>;
+  /** One-off requests sent with caching off, filled by the request hook. */
+  cachingOff: WeakSet<Request>;
   engine: KeepaliveEngine;
   pings: PingTracker;
   options: PluginOptions;
@@ -52,9 +54,13 @@ const PARSERS_BY_WIRE: Record<Wire, ResponseParsers> = {
  * A response to a request an earlier plugin answered passes through untouched: it says nothing about the provider or
  * its cache. For a ping the engine hears nothing, so the ping counts as failed once its call settles and is retried
  * within `maxPings`; that plugin answers each retry too, at no cost.
+ *
+ * A response to a one-off request sent with caching off is only learned from: the engine was not told of the request,
+ * and either outcome would move the session's expiry.
  */
 function createResponseHook({
   answeredElsewhere,
+  cachingOff,
   engine,
   pings,
   options,
@@ -70,7 +76,8 @@ function createResponseHook({
       // A ping the request hook answered never reached the provider: report the skip, read nothing, learn nothing.
       // The in-memory record still identifies it when another plugin rebuilt the response without the marker header.
       const { kind, sessionID } = evt;
-      const isPing = pings.isPing(kind, sessionID);
+      const uncached = cachingOff.has(evt.request);
+      const isPing = !uncached && pings.isPing(kind, sessionID);
       const recorded = isPing ? pings.takeAnswered(evt.request) : undefined;
       const skipped = isPing ? (skippedPingReason(evt.response) ?? recorded) : undefined;
       if (skipped) {
@@ -140,6 +147,7 @@ function createResponseHook({
             .catch(() => false)
         : Promise.resolve(false);
 
+      if (uncached) return;
       const reported = Promise.all([
         observed.usage,
         observed.stopReason,

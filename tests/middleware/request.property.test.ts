@@ -73,6 +73,7 @@ describe('createRequestHook properties on a kept-warm model', () => {
           await store.setSession('ses_a', { mode: sessionMode });
           const hook = createRequestHook({
             answeredElsewhere: new WeakSet(),
+            cachingOff: new WeakSet(),
             engine,
             options: {
               cacheProfiles: [],
@@ -144,6 +145,7 @@ describe('createRequestHook properties on a kept-warm model', () => {
             const pings = new PingTracker();
             const hook = createRequestHook({
               answeredElsewhere: new WeakSet(),
+              cachingOff: new WeakSet(),
               engine,
               options: {
                 cacheProfiles: parseCacheProfiles({ kimi: { keepWarm: '30m' } }),
@@ -223,6 +225,7 @@ describe('createRequestHook properties on pings that are not sent', () => {
     const profiles = new ProfileStore(kv);
     const shared = {
       answeredElsewhere: new WeakSet<Request>(),
+      cachingOff: new WeakSet<Request>(),
       options: {
         cacheProfiles: parseCacheProfiles({ kimi: { keepWarm: '30m' } }),
         modelsDevPrices: false,
