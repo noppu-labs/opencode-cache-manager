@@ -72,6 +72,9 @@ function keepaliveRows(
       },
     ];
   }
+  if (snapshot.skipReason === 'insufficient-cache') {
+    return [{ right: 'off · too little cached', text: 'keepalive', tone: 'base' }];
+  }
   if (snapshot.skipReason === 'disabled') {
     return [{ right: 'off · disabled', text: 'keepalive', tone: 'base' }];
   }

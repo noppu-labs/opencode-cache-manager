@@ -19,6 +19,7 @@ import type { SavingsReadout } from '../../src/models/savings.ts';
 import { type EngineDeps, KeepaliveEngine } from '../../src/services/keepalive-engine.ts';
 import { LedgerStore } from '../../src/services/ledger-store.ts';
 import { SavingsLedger } from '../../src/services/savings-ledger.ts';
+import { parseOpenAiUsageFromJson } from '../../src/services/usage-openai.ts';
 import { useDebugTrace } from '../helpers/debug-log.ts';
 import { memoryKv, outageKv } from '../helpers/memory-kv.ts';
 
@@ -455,6 +456,81 @@ function harness(
 }
 
 describe('keepalive engine: scheduling', () => {
+  test('does not ping a partially cached first turn when writes are explicitly zero', async () => {
+    const h = harness({ settings: { minContextTokens: 1000 } });
+    const usage = parseOpenAiUsageFromJson({
+      usage: {
+        prompt_tokens: 21_882,
+        prompt_tokens_details: { cached_tokens: 7551, cache_write_tokens: 0 },
+      },
+    });
+    await h.request('s1', usage, '5m');
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      contextTokens: 21_882,
+      lastCache: { read: 7551, total: 21_882 },
+      nextPingAt: null,
+      skipReason: 'insufficient-cache',
+    });
+    await h.advance(4 * MIN);
+    expect(h.pings).toHaveLength(0);
+  });
+
+  test('a later turn with enough cache coverage resumes the schedule at the hit threshold', async () => {
+    const h = harness({ settings: { minContextTokens: 1000 } });
+    const partial: CacheUsage = {
+      ...pureRead,
+      inputTokens: 2000,
+      cacheReadTokens: 8000,
+      cacheWriteReported: true,
+    };
+    await h.request('s1', partial, '5m');
+    expect(h.engine.snapshot('s1').skipReason).toBe('insufficient-cache');
+    await h.request('s1', { ...partial, inputTokens: 1000, cacheWriteTokens: 1000 }, '5m');
+    expect(h.engine.snapshot('s1')).toMatchObject({ skipReason: null, nextPingAt: 4 * MIN });
+  });
+
+  test('a read-only usage report does not prove that fresh input was not cached', async () => {
+    const h = harness({ settings: { minContextTokens: 1000 } });
+    const usage = parseOpenAiUsageFromJson({
+      usage: { prompt_tokens: 21_882, prompt_tokens_details: { cached_tokens: 7551 } },
+    });
+    await h.request('s1', usage, '5m');
+    expect(h.engine.snapshot('s1')).toMatchObject({ skipReason: null, nextPingAt: 4 * MIN });
+  });
+
+  test('a kept-warm model keeps its existing schedule even with explicit zero writes', async () => {
+    const h = harness({ settings: { minContextTokens: 1000 } });
+    await h.request('s1', { ...noCache, cacheWriteReported: true }, '30m', {
+      keptWarm: { by: 'savant', wire: 'openai-chat' },
+    });
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      skipReason: null,
+      nextPingAt: PING_OFFSET_MS['30m'],
+    });
+  });
+
+  test('a compaction can stop an armed schedule, and title usage cannot restart it', async () => {
+    const h = harness();
+    await h.request('s1', write1h);
+    expect(h.timerCount).toBe(1);
+    await h.request(
+      's1',
+      { ...pureRead, inputTokens: 60_000, cacheReadTokens: 30_000, cacheWriteReported: true },
+      '1h',
+      {
+        kind: 'compaction',
+      }
+    );
+    expect(h.engine.snapshot('s1')).toMatchObject({
+      skipReason: 'insufficient-cache',
+      nextPingAt: null,
+    });
+    await h.request('s1', write1h, '1h', { kind: 'title' });
+    expect(h.engine.snapshot('s1').skipReason).toBe('insufficient-cache');
+    await h.advance(50 * MIN);
+    expect(h.pings).toHaveLength(0);
+  });
+
   test('1h detected: pings at 50m, 100m, ... and stops after maxPings', async () => {
     const h = harness();
     await h.request('s1', write1h);

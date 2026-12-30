@@ -52,6 +52,13 @@ describe('parseUsageFromJson', () => {
     expect(hasCacheActivity(usage)).toBe(true);
   });
 
+  test('distinguishes a reported zero write from an absent write', () => {
+    expect(
+      parseUsageFromJson({ usage: { cache_creation_input_tokens: 0 } })?.cacheWriteReported
+    ).toBe(true);
+    expect(parseUsageFromJson({ usage: { input_tokens: 5 } })?.cacheWriteReported).toBeUndefined();
+  });
+
   test('no activity when read and write are both zero', () => {
     const usage = parseUsageFromJson({ usage: { input_tokens: 5 } })!;
     expect(hasCacheActivity(usage)).toBe(false);

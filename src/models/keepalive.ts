@@ -15,6 +15,7 @@ const SKIP_REASON_VALUES = [
   'busy',
   'exhausted',
   'no-cache-seen',
+  'insufficient-cache',
   'missed',
   /** No ping can reach the provider before the cache expires, so none is scheduled. */
   'too-late',

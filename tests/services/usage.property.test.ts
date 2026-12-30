@@ -79,6 +79,7 @@ describe('ANTHROPIC_PARSERS properties', () => {
       fc.property(counts, (c) => {
         expect(ANTHROPIC_PARSERS.fromJson({ usage: wireUsage(c) }).usage).toEqual({
           cacheReadTokens: c.read,
+          cacheWriteReported: true,
           cacheWriteTokens: c.write,
           inputTokens: c.input,
           outputTokens: c.output,
@@ -105,6 +106,7 @@ describe('ANTHROPIC_PARSERS properties', () => {
             `event: message_delta\ndata: ${JSON.stringify({ type: 'message_delta', usage: delta })}\n\n`;
           expect(ANTHROPIC_PARSERS.fromSse(text).usage).toEqual({
             cacheReadTokens: delta.cache_read_input_tokens ?? c.read,
+            cacheWriteReported: true,
             cacheWriteTokens: c.write,
             inputTokens: delta.input_tokens ?? c.input,
             outputTokens: delta.output_tokens ?? c.output,

@@ -110,10 +110,12 @@ function breakpoints(body: Rec): unknown[] {
   return out;
 }
 
-/** Every field a parser reported is a finite number. */
+/** Every token count a parser reported is a finite number. */
 function expectFiniteUsage(usage: CacheUsage | undefined): void {
   if (!usage) return;
-  for (const value of Object.values(usage)) {
+  const { cacheWriteReported, ...counts } = usage;
+  if (cacheWriteReported !== undefined) expect(cacheWriteReported).toBe(true);
+  for (const value of Object.values(counts)) {
     if (value !== undefined) expect(Number.isFinite(value)).toBe(true);
   }
 }

@@ -58,6 +58,7 @@ const known = fc
   .map(({ extra, read, write }) => ({
     expected: {
       cacheReadTokens: read,
+      cacheWriteReported: true,
       cacheWriteTokens: write,
       inputTokens: extra,
       outputTokens: 0,

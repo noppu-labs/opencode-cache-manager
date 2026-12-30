@@ -22,10 +22,12 @@ function readResponsesUsage(raw: unknown): CacheUsage | undefined {
   if (inputTokens === undefined) return undefined;
   const details = isRecord(raw.input_tokens_details) ? raw.input_tokens_details : {};
   const read = num(details.cached_tokens) ?? 0;
-  const write = num(details.cache_write_tokens) ?? 0;
+  const reportedWrite = num(details.cache_write_tokens);
+  const write = reportedWrite ?? 0;
   return {
     cacheReadTokens: read,
     cacheWriteTokens: write,
+    ...(reportedWrite === undefined ? {} : { cacheWriteReported: true }),
     inputTokens: Math.max(0, inputTokens - read - write),
     outputTokens: num(raw.output_tokens) ?? 0,
     write1hTokens: undefined,
