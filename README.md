@@ -199,7 +199,7 @@ A ping that reads at least 90% of the context from cache is a hit. If it reads l
 Keepalive skips:
 
 - subagent (child) sessions
-- sessions waiting on a tool call, such as a running subagent or a long build; they are pinged again once the next request has gone out
+- sessions waiting on a tool call, such as a running subagent or a long build; they are pinged again once the next tool-loop request, prompt or compaction has gone out
 - sessions whose context is below `minContextTokens` (default 50,000)
 - sessions with keepalive turned off
 - sessions where no cache activity has been seen, such as sessions on models without prompt caching (a kept-warm model needs none, see below)
