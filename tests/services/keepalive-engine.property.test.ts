@@ -5,6 +5,7 @@ import * as fc from 'fast-check';
 import { BUILTIN_DEFAULTS } from '../../src/config/settings.ts';
 import { TTL_MS } from '../../src/constants/keepalive.ts';
 import type { CacheUsage } from '../../src/models/cache.ts';
+import type { KeepaliveSnapshot } from '../../src/models/keepalive.ts';
 import { KeepaliveEngine } from '../../src/services/keepalive-engine.ts';
 
 const SESSION = 'ses_a';
@@ -23,7 +24,7 @@ const usageOf = (read: number, write: number): CacheUsage => ({
 const WRITE = usageOf(0, CONTEXT);
 const HIT = usageOf(CONTEXT, 0);
 
-type Outcome = 'hit' | 'miss' | 'failed';
+type Outcome = NonNullable<KeepaliveSnapshot['lastPing']>;
 
 /** An engine on a fake clock whose pings end as `outcomes` says, in order, then hit. */
 function fakeHost(maxPings: number, outcomes: readonly Outcome[]) {

@@ -32,7 +32,7 @@ interface HttpResponseEvent {
 interface ResponseHookDeps {
   /** Requests an earlier plugin answered, filled by the request hook. */
   answeredElsewhere: WeakSet<Request>;
-  /** One-off requests sent with caching off, filled by the request hook. */
+  /** `generate` requests sent with caching off, filled by the request hook. */
   cachingOff: WeakSet<Request>;
   engine: KeepaliveEngine;
   pings: PingTracker;
@@ -55,8 +55,8 @@ const PARSERS_BY_WIRE: Record<Wire, ResponseParsers> = {
  * its cache. For a ping the engine hears nothing, so the ping counts as failed once its call settles and is retried
  * within `maxPings`; that plugin answers each retry too, at no cost.
  *
- * A response to a one-off request sent with caching off is only learned from: the engine was not told of the request,
- * and either outcome would move the session's expiry.
+ * A response to a `generate` sent with caching off is only learned from: the engine was not told of the request, and
+ * either outcome can move the session's expiry.
  */
 function createResponseHook({
   answeredElsewhere,

@@ -12,8 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With OpenCode's own `warming` also on, an idle session was pinged without end, because each warming
   request reset the plugin's ping count. Now only your prompt, a tool-loop request or a compaction
   resets it. Still use one or the other: together they ping for far longer than either alone.
-- On GPT-5.6+, a session title or another one-off request no longer moves the cache expiry and the next
-  ping. Those requests are sent with caching off, so the next ping could come after the cache was gone.
+- A session title no longer moves the cache expiry and the next ping, on any model, and neither does
+  another one-off request on GPT-5.6+. They never read the session's cache, so the next ping could come
+  after it was gone.
+- A title or another one-off request no longer starts pings in a session that is waiting on a tool call.
+- When a reply took longer than the time to the next ping, the ping sent meanwhile was forgotten and
+  another could go out as soon as the reply ended. Now the first one counts.
 
 ## [1.1.0] - 2026-12-29
 

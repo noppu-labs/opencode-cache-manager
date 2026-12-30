@@ -1964,15 +1964,12 @@ describe('createRequestHook with the openai profile', () => {
     });
   });
 
-  test.each(['title', 'generate'] as const)(
-    'a %s sent with caching off is marked and not reported to the engine',
-    async (kind) => {
-      const h = harness();
-      const evt = await h.dispatch(post(CHAT_URL, chatBody()), { ...gpt, kind });
-      expect(h.sent).toEqual([]);
-      expect(h.cachingOff.has(evt.request)).toBe(true);
-    }
-  );
+  test('a generate sent with caching off is marked and not reported to the engine', async () => {
+    const h = harness();
+    const evt = await h.dispatch(post(CHAT_URL, chatBody()), { ...gpt, kind: 'generate' });
+    expect(h.sent).toEqual([]);
+    expect(h.cachingOff.has(evt.request)).toBe(true);
+  });
 
   test.each([
     ['an input list', [{ content: [{ text: 'hi', type: 'input_text' }], role: 'user' }]],
@@ -1985,7 +1982,7 @@ describe('createRequestHook with the openai profile', () => {
     expect(h.cachingOff.has(evt.request)).toBe(true);
   });
 
-  test('a one-off request that had caching off already is not reported either', async () => {
+  test('a generate that had caching off already is not reported either', async () => {
     const h = harness();
     const request = post(CHAT_URL, { ...chatBody(), prompt_cache_options: { mode: 'explicit' } });
     const evt = await h.dispatch(request, { ...gpt, kind: 'generate' });
@@ -1994,17 +1991,33 @@ describe('createRequestHook with the openai profile', () => {
     expect(h.cachingOff.has(request)).toBe(true);
   });
 
-  test('session turns and pings are reported and not marked', async () => {
-    const h = harness();
-    const events = [
-      await h.dispatch(post(CHAT_URL, chatBody()), gpt),
-      await h.dispatch(post(CHAT_URL, chatBody()), { ...gpt, kind: 'compaction' }),
-      await h.duringPing('ses_a', () =>
-        h.dispatch(post(CHAT_URL, chatBody()), { ...gpt, kind: 'generate' })
-      ),
-    ];
-    expect(h.sent.map(({ info }) => info.isPing)).toEqual([false, false, true]);
-    expect(events.some(({ request }) => h.cachingOff.has(request))).toBe(false);
+  describe('with caching already off in the body, still reported and not marked', () => {
+    const uncached = (model = 'openai/gpt-6-luna') =>
+      post(CHAT_URL, { ...chatBody(), model, prompt_cache_options: { mode: 'explicit' } });
+
+    test.each(['primary', 'compaction'] as const)('a %s', async (kind) => {
+      const h = harness();
+      const evt = await h.dispatch(uncached(), { ...gpt, kind });
+      expect(h.sent.map(({ info }) => info.kind)).toEqual([kind]);
+      expect(h.cachingOff.has(evt.request)).toBe(false);
+    });
+
+    test('a ping', async () => {
+      const h = harness();
+      const evt = await h.duringPing('ses_a', () =>
+        h.dispatch(uncached(), { ...gpt, kind: 'generate' })
+      );
+      expect(h.sent.map(({ info }) => info.isPing)).toEqual([true]);
+      expect(h.cachingOff.has(evt.request)).toBe(false);
+    });
+
+    test('a generate on a model of another profile', async () => {
+      const h = harness();
+      const modelID = 'anthropic/claude-sonnet-5.5';
+      const evt = await h.dispatch(uncached(modelID), { ...gpt, kind: 'generate', modelID });
+      expect(h.sent.map(({ info }) => info.kind)).toEqual(['generate']);
+      expect(h.cachingOff.has(evt.request)).toBe(false);
+    });
   });
 
   test('a ping is aligned with the primary and otherwise untouched', async () => {
@@ -2143,7 +2156,7 @@ describe('createRequestHook rewrite failures', () => {
     }
   });
 
-  test('a one-off request whose rewrite threw went out with caching on, so it is reported', async () => {
+  test('a generate whose rewrite threw went out with caching on, so it is reported', async () => {
     const rewrite = spyOn(openaiProfile, 'rewrite').mockImplementation(() => {
       throw new Error('boom');
     });

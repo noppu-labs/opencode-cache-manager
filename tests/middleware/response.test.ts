@@ -964,7 +964,7 @@ describe('createResponseHook on a request another plugin answered', () => {
   });
 });
 
-describe('createResponseHook on a request sent with caching off', () => {
+describe('createResponseHook on a generate sent with caching off', () => {
   const model = { id: 'openai/gpt-6-luna', providerID: 'openrouter' };
   const chatEvent = (h: ReturnType<typeof harness>, status = 200) => {
     const request = new Request('https://openrouter.ai/api/v1/chat/completions', {
@@ -995,8 +995,11 @@ describe('createResponseHook on a request sent with caching off', () => {
     const { open, promise } = gate();
     const responded = spyOn(h.pings, 'responded');
     const sending = h.pings.send('ses_a', async () => promise);
-    await h.hook(chatEvent(h));
+    const evt = chatEvent(h);
+    evt.response.headers.set(SKIPPED_PING_HEADER, 'too-late');
+    await h.hook(evt);
     await flush();
+    expect(h.skipped).toEqual([]);
     expect(h.observed).toEqual([]);
     expect(responded).not.toHaveBeenCalled();
     open();

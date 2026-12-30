@@ -299,6 +299,8 @@ describe('keepalive wiring', () => {
     status?: number;
     body?: Record<string, unknown>;
     responseText?: string;
+    /** Another plugin's later hook puts a new request object in place of this plugin's. */
+    replaced?: boolean;
   }
 
   /** Runs the request hook, then the response hook, the way the host does for one model call. */
@@ -316,6 +318,7 @@ describe('keepalive wiring', () => {
     });
     const requestEvt = { sessionID, kind, model, request };
     await host.hook()(requestEvt);
+    if (turn.replaced === true) requestEvt.request = new Request(requestEvt.request);
     const original = turn.responseText ?? JSON.stringify({ usage: turn.usage ?? WRITE_1H });
     const responseEvt = {
       sessionID,
@@ -430,7 +433,7 @@ describe('keepalive wiring', () => {
     expect(lastSnapshot(host, 'ses_b')).toMatchObject({ pingsUsed: 1, lastPing: 'hit' });
     expect(lastSnapshot(host, 'ses_a')).toMatchObject({ pingsUsed: 1, nextPingAt: null });
 
-    // Another caller's request: it moves the next ping, as the answer to a ping that is not pending could not.
+    // `ses_b` has no ping pending, so this is another caller's request: it moves the next ping.
     jest.advanceTimersByTime(60_000);
     await roundTrip(host, { sessionID: 'ses_b', kind: 'generate', usage: WRITE_1H });
     await flush();
@@ -571,6 +574,43 @@ describe('keepalive wiring', () => {
       expect(lastSnapshot(host)).toMatchObject({ lastPing: 'hit', pingsUsed: 1 });
     });
 
+    /** Answers every ping of a GPT session with a cache read. */
+    const pingChat = (host: MockCtx, model: string) => {
+      host.generate.mockImplementation(async (input: { prompt: string; sessionID: string }) => {
+        await roundTrip(host, {
+          ...chatTurn(model, { sse: [READ_CHAT] }),
+          sessionID: input.sessionID,
+          kind: 'generate',
+          body: chatBody(model, input.prompt),
+        });
+        return {};
+      });
+    };
+
+    test("a GPT generate whose request another plugin replaced does not undo a ping's expiry", async () => {
+      const host = await start();
+      const model = 'gpt-6-luna';
+      const twentyFiveMin = 1_500_000;
+      pingChat(host, model);
+      await roundTrip(host, chatTurn(model));
+      await flush();
+      jest.advanceTimersByTime(twentyFiveMin);
+      await flush();
+      const before = lastSnapshot(host);
+      expect(before).toMatchObject({
+        expiresAt: T0 + twentyFiveMin + 1_800_000,
+        lastPing: 'hit',
+      });
+
+      jest.advanceTimersByTime(120_000);
+      await roundTrip(
+        host,
+        chatTurn(model, { kind: 'generate', replaced: true, sse: [READ_CHAT] })
+      );
+      await flush();
+      expect(lastSnapshot(host)).toEqual(before);
+    });
+
     test.each([
       ['title', 200],
       ['title', 500],
@@ -582,15 +622,7 @@ describe('keepalive wiring', () => {
         const host = await start();
         const model = 'gpt-6-luna';
         const twentyFiveMin = 1_500_000;
-        host.generate.mockImplementation(async (input: any) => {
-          await roundTrip(host, {
-            ...chatTurn(model, { sse: [READ_CHAT] }),
-            sessionID: input.sessionID,
-            kind: 'generate',
-            body: chatBody(model, PING_PROMPT),
-          });
-          return {};
-        });
+        pingChat(host, model);
         await roundTrip(host, chatTurn(model));
         await flush();
         jest.advanceTimersByTime(twentyFiveMin);

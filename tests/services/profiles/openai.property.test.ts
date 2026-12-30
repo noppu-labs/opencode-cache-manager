@@ -4,7 +4,7 @@ import * as fc from 'fast-check';
 
 import type { RequestKind } from '../../../src/models/keepalive.ts';
 import type { RewriteContext } from '../../../src/models/profile.ts';
-import { openaiProfile } from '../../../src/services/profiles/openai.ts';
+import { cachesNothing, openaiProfile } from '../../../src/services/profiles/openai.ts';
 import { isRecord } from '../../../src/utils/is-record.ts';
 import {
   anyBody,
@@ -193,6 +193,7 @@ describe('openai profile rewrite properties', () => {
           openaiProfile.rewrite(body, ctx);
           expect(body.prompt_cache_options).toEqual({ mode: 'explicit' });
           expect(breakpoints(body)).toEqual([]);
+          expect(cachesNothing(body)).toBe(true);
         }
       )
     );

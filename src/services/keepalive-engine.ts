@@ -96,7 +96,7 @@ interface SessionState {
   /** Set when the latest primary or compaction request had an assumed lifetime; `ttlSource` says whether that is the TTL in use. */
   keptWarm: KeptWarm | undefined;
   lastRequestAt: number | null;
-  /** Send time of the latest non-ping request, whether or not it has succeeded yet. */
+  /** Send time of the latest request that was neither a ping nor a title, whether or not it has succeeded yet. */
   requestSentAt: number | null;
   /** Send time of the latest request (real or ping) the provider answered ok; the cache expiry is anchored here. */
   confirmedAt: number | null;
@@ -112,7 +112,7 @@ interface SessionState {
   missed: boolean;
   /** A ping went, or would have gone, to another model; cleared by the next session turn. */
   modelChanged: boolean;
-  /** The last primary response stopped for a tool call; cleared by the next real request. */
+  /** The last primary response stopped for a tool call; cleared by the next session turn. */
   busy: boolean;
   retryAt: number | null;
   inflight: PingInFlight | null;
@@ -131,8 +131,8 @@ interface SessionState {
   lastEmitted: string;
   showSavings: boolean;
   /**
-   * When the cache is gone without pings: the latest real primary or compaction confirmation plus its TTL, or plus
-   * ESTIMATED_RESCUE_FACTOR times an estimated one, which the cache may well outlive.
+   * When the cache is gone without pings: the send time of the latest confirmed primary or compaction plus its TTL, or
+   * plus ESTIMATED_RESCUE_FACTOR times an estimated one, which the cache may well outlive.
    */
   originalExpiry: number | null;
   /** Hit pings on the stretch's model since the latest session turn. */
@@ -156,7 +156,7 @@ interface SessionState {
   turnModel: ModelRef | null;
   /** The model of the latest primary or compaction response the provider answered ok; null before one. */
   confirmedModel: ModelRef | null;
-  /** The latest non-ping request failed; cleared by the next session turn sent or answered ok. */
+  /** The latest request that was neither a ping nor a title failed; cleared by the next session turn sent or answered ok. */
   lastTurnFailed: boolean;
   /** The record last handed to `persist`, serialized; null when none is stored. */
   lastPersisted: string | null;
@@ -182,9 +182,9 @@ function countsAsCached(state: SessionState, usage: CacheUsage): boolean {
 }
 
 function expiryWithoutPings(state: SessionState): number | null {
-  if (state.ttl === null || state.confirmedAt === null) return null;
+  if (state.ttl === null || state.requestSentAt === null) return null;
   const lifetimes = isOnEstimate(state) ? ESTIMATED_RESCUE_FACTOR : 1;
-  return state.confirmedAt + lifetimes * TTL_MS[state.ttl];
+  return state.requestSentAt + lifetimes * TTL_MS[state.ttl];
 }
 
 /** The turn moves to another model, or its requested TTL to the other family (5m/1h vs 30m/12h). */
@@ -291,10 +291,11 @@ class KeepaliveEngine {
 
   /**
    * `kind` defaults to `primary`; only `primary` and `compaction` requests decide the session's requested TTL and
-   * restore its pings. A title or another caller's `generate` moves the expiry, and with it the next ping.
+   * restore its pings. Another caller's `generate` moves the expiry, and with it the next ping. A title is ignored:
+   * OpenCode builds it from its own prompt, so it never reads the session's cache.
    */
   public requestSent(sessionID: string, info: RequestInfo): void {
-    if (this.disposed) return;
+    if (this.disposed || info.kind === 'title') return;
     const state = this.state(sessionID);
 
     if (info.isPing) {
@@ -311,6 +312,7 @@ class KeepaliveEngine {
 
     this.cancelTimer(state);
     state.generation++;
+    // A ping or host retry sent before this request: its hit would move the anchor back.
     state.inflight = null;
     state.hostRetrySentAt = null;
     state.lastRequestAt = this.deps.now();
@@ -318,7 +320,7 @@ class KeepaliveEngine {
     const kind = info.kind ?? 'primary';
     const sessionTurn = kind === 'primary' || kind === 'compaction';
     if (sessionTurn) {
-      // Only a session turn overtakes an earlier pending return and ends the stretch; title and generate calls do neither.
+      // Only a session turn overtakes an earlier pending return and ends the stretch; a generate call does neither.
       state.pendingReturn = this.returnCheck(state, state.lastRequestAt, info.split === true);
       this.startStretch(sessionID, state);
       state.split = info.split === true;
@@ -329,14 +331,14 @@ class KeepaliveEngine {
       state.pingsUsed = 0;
       state.lastPing = null;
       state.missed = false;
+      state.busy = false;
       if (state.skipReason === 'missed' || state.skipReason === 'exhausted') {
         state.skipReason = null;
       }
       followRequest(state, info);
     }
     if (kind === 'primary' && info.model) state.turnModel = info.model;
-    state.busy = false;
-    // The retry was timed for the old expiry; without it a failed ping is followed by one at the usual offset.
+    // The retry was timed for the old expiry. The next ping follows the anchor, which goes back if this request fails.
     state.retryAt = null;
     state.nextPingAt = null;
     // A stale `implicit` here would make the server drop the primary messages this request just stored.
@@ -345,9 +347,12 @@ class KeepaliveEngine {
     void this.schedule(sessionID);
   }
 
-  /** `unmanaged` on a primary or compaction response stops keeping the session warm until the next request sets a TTL. */
+  /**
+   * `unmanaged` on a primary or compaction response stops keeping the session warm until the next request sets a TTL. A
+   * title's response is ignored, as its request is.
+   */
   public async responseObserved(sessionID: string, info: ResponseInfo): Promise<void> {
-    if (this.disposed) return;
+    if (this.disposed || info.kind === 'title') return;
     const state = this.state(sessionID);
     if (
       info.unmanaged === true &&
@@ -574,14 +579,15 @@ class KeepaliveEngine {
     const pending = state.pendingReturn;
     state.pendingReturn = null;
     if (state.requestSentAt !== null) {
-      state.confirmedAt = state.requestSentAt;
-      state.lastRequestAt = state.requestSentAt;
+      // A ping can hit before a slow answer arrives, or before one whose request was never reported here.
+      state.confirmedAt = Math.max(state.confirmedAt ?? state.requestSentAt, state.requestSentAt);
+      state.lastRequestAt = state.confirmedAt;
     }
     if (info.usage && info.kind === 'primary') {
       const total = contextTokens(info.usage);
       state.lastCache = total > 0 ? { read: info.usage.cacheReadTokens, total } : null;
     }
-    // Title and third-party generate calls use other prompts; they say nothing about this session's cache.
+    // Another caller's generate uses its own prompt; its usage says nothing about this session's cache.
     const sessionTurn = info.kind === 'primary' || info.kind === 'compaction';
     if (info.usage && sessionTurn) {
       state.contextTokens = contextTokens(info.usage);

@@ -68,7 +68,7 @@ interface RequestHookDeps {
   primaryMessages: Map<string, PrimaryMessages>;
   /** Requests an earlier plugin answered, so the response hook leaves their answers alone; shared with it. */
   answeredElsewhere: WeakSet<Request>;
-  /** One-off requests sent with caching off, so the response hook keeps them from the engine too; shared with it. */
+  /** `generate` requests sent with caching off, so the response hook keeps them from the engine too; shared with it. */
   cachingOff: WeakSet<Request>;
 }
 
@@ -224,13 +224,16 @@ function keptWarmBy({ keepWarm, wire }: Route): KeptWarm | undefined {
   return keepWarm === undefined || wire === undefined ? undefined : { by: keepWarm.by, wire };
 }
 
-/** Whether `request` is a one-off call of the `openai` profile and, as it goes out, has caching off. */
+/**
+ * Whether `request` is a `generate` of the `openai` profile and, as it goes out, has caching off. Titles need no check:
+ * the engine ignores them all.
+ */
 async function sentWithCachingOff(
   request: Request,
   profile: CacheProfile,
   { isPing, kind }: Pick<SentTurn, 'isPing' | 'kind'>
 ): Promise<boolean> {
-  if (profile.id !== 'openai' || isPing || (kind !== 'title' && kind !== 'generate')) return false;
+  if (profile.id !== 'openai' || isPing || kind !== 'generate') return false;
   try {
     const body: unknown = JSON.parse(await request.clone().text());
     return isRecord(body) && cachesNothing(body);
