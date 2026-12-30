@@ -67,6 +67,19 @@ describe('sidebarLines', () => {
     expect(lines(snap({ ...noResponse, contextTokens: 1200 }))).toEqual([]);
   });
 
+  test('shows the partial cache readout and why no ping is scheduled', () => {
+    const result = lines(
+      snap({
+        skipReason: 'insufficient-cache',
+        lastCache: { read: 7551, total: 21_882 },
+      })
+    );
+    expect(result[0]).toEqual(TITLE);
+    expect(result.find((line) => line.text === 'cached')?.right).toStartWith('34%');
+    expect(result.find((line) => line.text === 'keepalive')?.right).toBe('off · too little cached');
+    expect(result.some((line) => line.text === 'next ping')).toBe(false);
+  });
+
   test('shows a waiting line while the first response is outstanding', () => {
     expect(lines(snap({ ...noResponse, contextTokens: null }))).toEqual(WAITING);
   });

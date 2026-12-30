@@ -199,6 +199,18 @@ const STATES: readonly Block[] = [
     }),
   },
   {
+    caption: 'Too little of the context cached',
+    snapshot: snapshot({
+      contextTokens: 21_882,
+      lastCache: { read: 7551, total: 21_882 },
+      lastPing: null,
+      minContextTokens: 1000,
+      nextPingAt: null,
+      pingsUsed: 0,
+      skipReason: 'insufficient-cache',
+    }),
+  },
+  {
     caption: 'Keepalive turned off',
     snapshot: snapshot({ lastPing: null, nextPingAt: null, pingsUsed: 0, skipReason: 'disabled' }),
   },

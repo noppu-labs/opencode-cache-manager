@@ -109,6 +109,8 @@ interface SessionState {
   contextTokens: number | null;
   lastCache: CacheReadout | null;
   cacheSeen: boolean;
+  /** The latest confirmed session turn explicitly reported too little cached context for a hit. */
+  insufficientCache: boolean;
   missed: boolean;
   /** A ping went, or would have gone, to another model; cleared by the next session turn. */
   modelChanged: boolean;
@@ -596,6 +598,11 @@ class KeepaliveEngine {
       if (pending) this.resolveReturn(sessionID, state, pending, info);
     }
     if (sessionTurn) {
+      state.insufficientCache =
+        state.keptWarm === undefined &&
+        info.usage?.cacheWriteReported === true &&
+        info.usage.cacheReadTokens + info.usage.cacheWriteTokens <
+          HIT_RATIO * contextTokens(info.usage);
       confirmTurn(state, info.model ?? state.model, info.usage);
       state.originalExpiry = expiryWithoutPings(state);
     }
@@ -756,6 +763,7 @@ class KeepaliveEngine {
       generation: 0,
       hostRetrySentAt: null,
       inflight: null,
+      insufficientCache: false,
       keptWarm: undefined,
       lastCache: null,
       lastEmitted: '',
@@ -976,6 +984,7 @@ class KeepaliveEngine {
     if (!settings.keepalive) return 'disabled';
     if (noCacheSeen(state)) return 'no-cache-seen';
     if ((state.contextTokens ?? 0) < settings.minContextTokens) return 'small-context';
+    if (state.insufficientCache) return 'insufficient-cache';
     if (state.modelChanged) return 'other-model';
     if (state.missed) return 'missed';
     if (state.pingsUsed >= settings.maxPings) return 'exhausted';

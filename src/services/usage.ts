@@ -18,7 +18,7 @@ function grantedTtl(usage: CacheUsage): Ttl | undefined {
   return WRITE_TTLS.find(([, field]) => (usage[field] ?? 0) > 0)?.[0];
 }
 
-type PartialUsage = Partial<CacheUsage>;
+type PartialUsage = Partial<Omit<CacheUsage, 'cacheWriteReported'>>;
 
 /** Claude's 5m/1h write split from a `cache_creation` record; both `undefined` when `raw` is not a record. */
 function readEphemeralBreakdown(raw: unknown): Pick<CacheUsage, 'write1hTokens' | 'write5mTokens'> {
@@ -46,6 +46,7 @@ function finalize(partial: PartialUsage): CacheUsage {
   return {
     cacheReadTokens: partial.cacheReadTokens ?? 0,
     cacheWriteTokens: partial.cacheWriteTokens ?? 0,
+    ...(partial.cacheWriteTokens === undefined ? {} : { cacheWriteReported: true }),
     inputTokens: partial.inputTokens ?? 0,
     outputTokens: partial.outputTokens ?? 0,
     write1hTokens: partial.write1hTokens,

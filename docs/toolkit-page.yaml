@@ -46,9 +46,9 @@ highlights:
     - label: keepalive
       title: Keepalive pings
       body: >-
-        A hidden ping goes out shortly before the cache expires and restarts its TTL, for about the
-        cost of a cache read. Nothing is added to the conversation. Pings stop after 5 in one idle
-        stretch by default, or as soon as one misses the cache.
+        A hidden ping refreshes the cache just before expiry, without adding to the conversation.
+        Pings stop after 5 in one idle stretch by default or on a miss, and are skipped when reported
+        cache coverage is insufficient.
     - label: sidebar
       title: Cache status in the sidebar
       body: >-

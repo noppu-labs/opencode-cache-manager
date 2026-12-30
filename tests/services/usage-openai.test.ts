@@ -17,6 +17,7 @@ describe('parseOpenAiUsageFromJson', () => {
     expect(usage).toEqual({
       inputTokens: 1698,
       cacheReadTokens: 0,
+      cacheWriteReported: true,
       cacheWriteTokens: 14_845,
       write5mTokens: undefined,
       write30mTokens: undefined,
@@ -32,6 +33,7 @@ describe('parseOpenAiUsageFromJson', () => {
     const expected = {
       inputTokens: 11,
       cacheReadTokens: 0,
+      cacheWriteReported: true,
       cacheWriteTokens: 30_626,
       outputTokens: 6,
       write5mTokens: 0,
@@ -95,6 +97,7 @@ describe('parseOpenAiUsageFromJson', () => {
     expect(parseOpenAiUsageFromJson({ usage: openaiUsage.lunaSplitWrite })).toEqual({
       inputTokens: 3,
       cacheReadTokens: 0,
+      cacheWriteReported: true,
       cacheWriteTokens: 27_910,
       outputTokens: 6,
       write5mTokens: undefined,
@@ -102,6 +105,18 @@ describe('parseOpenAiUsageFromJson', () => {
       write30mTokens: 7,
       write12hTokens: 27_903,
     });
+  });
+
+  test('distinguishes an explicit zero write from missing write reporting', () => {
+    for (const raw of [
+      { prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 30, cache_write_tokens: 0 } },
+      { prompt_tokens: 100, cache_creation_input_tokens: 0 },
+    ]) {
+      expect(parseOpenAiUsageFromJson({ usage: raw })?.cacheWriteReported).toBe(true);
+      expect(parseOpenAiUsageFromSse(openaiSse(raw))?.cacheWriteReported).toBe(true);
+    }
+    const readOnly = { prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 30 } };
+    expect(parseOpenAiUsageFromJson({ usage: readOnly })?.cacheWriteReported).toBeUndefined();
   });
 
   test('OmniRoute auto/ read', () => {

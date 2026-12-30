@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Keepalive skips pings when the latest turn reports cache writes but reads and writes cover less than 90% of the context. The sidebar shows why pings are off, and pings resume when a later turn caches enough. Models kept warm automatically and providers that omit cache writes keep their existing behavior.
+
 ## [1.1.1] - 2026-12-30
 
 ### Fixed

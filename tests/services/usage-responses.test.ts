@@ -6,6 +6,7 @@ import { responsesSse, responsesUsage } from '../helpers/fixtures.ts';
 const writeParsed = {
   inputTokens: 3,
   cacheReadTokens: 0,
+  cacheWriteReported: true,
   cacheWriteTokens: 8885,
   write5mTokens: undefined,
   write30mTokens: undefined,
@@ -16,6 +17,7 @@ const writeParsed = {
 const readParsed = {
   inputTokens: 3,
   cacheReadTokens: 8885,
+  cacheWriteReported: true,
   cacheWriteTokens: 19,
   write5mTokens: undefined,
   write30mTokens: undefined,
@@ -36,6 +38,7 @@ describe('RESPONSES_PARSERS.fromJson', () => {
   const breakdownParsed = {
     inputTokens: 3,
     cacheReadTokens: 0,
+    cacheWriteReported: true,
     cacheWriteTokens: 8160,
     outputTokens: 5,
     write5mTokens: undefined,
@@ -83,6 +86,22 @@ describe('RESPONSES_PARSERS.fromJson', () => {
   test('reads cache writes and reads from input_tokens_details', () => {
     expect(RESPONSES_PARSERS.fromJson(jsonBody(responsesUsage.write)).usage).toEqual(writeParsed);
     expect(RESPONSES_PARSERS.fromJson(jsonBody(responsesUsage.read)).usage).toEqual(readParsed);
+  });
+
+  test('distinguishes a reported zero write from a missing write count', () => {
+    const readOnly = { input_tokens: 100, input_tokens_details: { cached_tokens: 30 } };
+    const zeroWrite = {
+      ...readOnly,
+      input_tokens_details: { ...readOnly.input_tokens_details, cache_write_tokens: 0 },
+    };
+    expect(
+      RESPONSES_PARSERS.fromJson(jsonBody(readOnly)).usage?.cacheWriteReported
+    ).toBeUndefined();
+    expect(RESPONSES_PARSERS.fromJson(jsonBody(zeroWrite)).usage?.cacheWriteReported).toBe(true);
+    expect(
+      observeResponsesEvent({ type: 'response.completed', response: jsonBody(zeroWrite) })?.usage
+        ?.cacheWriteReported
+    ).toBe(true);
   });
 
   test('without cache details the whole input is uncached', () => {
@@ -214,6 +233,7 @@ describe('observeResponsesEvent', () => {
     };
     expect(observeResponsesEvent(event)?.usage).toMatchObject({
       cacheReadTokens: 0,
+      cacheWriteReported: true,
       cacheWriteTokens: 8160,
       inputTokens: 3,
       outputTokens: 20,

@@ -126,6 +126,7 @@ describe('createWsReceiveHook on a completed turn', () => {
         unmanaged: false,
         usage: {
           cacheReadTokens: 0,
+          cacheWriteReported: true,
           cacheWriteTokens: 8885,
           inputTokens: 3,
           outputTokens: 5,

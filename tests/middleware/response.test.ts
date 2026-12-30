@@ -29,6 +29,7 @@ const WRITE_1H = {
 const WRITE_1H_PARSED = {
   inputTokens: 10,
   cacheReadTokens: 0,
+  cacheWriteReported: true,
   cacheWriteTokens: 60_000,
   outputTokens: 0,
   write5mTokens: 0,

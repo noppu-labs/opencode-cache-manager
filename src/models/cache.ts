@@ -32,6 +32,8 @@ interface CacheUsage {
   inputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** True when the provider explicitly reports a cache write count (including zero). */
+  cacheWriteReported?: boolean;
   /** Generated tokens; 0 when the provider omits them. */
   outputTokens: number;
   /** `undefined` when the provider omits the `cache_creation` breakdown. */

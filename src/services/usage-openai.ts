@@ -31,11 +31,13 @@ function readOpenAiUsage(raw: unknown): CacheUsage | undefined {
     num(raw.prompt_cache_hit_tokens) ??
     num(raw.cached_tokens) ??
     0;
-  const write = num(details.cache_write_tokens) ?? num(raw.cache_creation_input_tokens) ?? 0;
+  const reportedWrite = num(details.cache_write_tokens) ?? num(raw.cache_creation_input_tokens);
+  const write = reportedWrite ?? 0;
   const writeInPrompt = details.cache_creation_in_prompt === false ? 0 : write;
   return {
     cacheReadTokens: read,
     cacheWriteTokens: write,
+    ...(reportedWrite === undefined ? {} : { cacheWriteReported: true }),
     inputTokens: Math.max(0, promptTokens - read - writeInPrompt),
     outputTokens: num(raw.completion_tokens) ?? 0,
     ...readEphemeralBreakdown(

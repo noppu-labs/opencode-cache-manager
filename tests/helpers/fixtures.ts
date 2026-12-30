@@ -177,6 +177,7 @@ const fullUsage = {
 const fullParsed: CacheUsage = {
   inputTokens: 10,
   cacheReadTokens: 60_000,
+  cacheWriteReported: true,
   cacheWriteTokens: 500,
   outputTokens: 0,
   write5mTokens: 0,

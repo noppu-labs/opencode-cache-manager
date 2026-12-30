@@ -185,6 +185,8 @@ describe('renderScreen', () => {
       '  keepalive   stopped · model changed',
       '  keepalive   waiting · session busy',
       '  keepalive   off · 31k < 50k',
+      '# Too little of the context cached',
+      '  keepalive   off · too little cached',
       '  keepalive   off · disabled',
       '  cached      87% · 14k / 16k',
       '  keepalive   n/a · implicit cache',

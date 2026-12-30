@@ -196,6 +196,27 @@ describe('keepalive engine: surviving a plugin reload', () => {
     expect(first.pings).toEqual([]);
   });
 
+  test('a partially cached turn removes an armed record, so a reload cannot resume pings', async () => {
+    const w = world({ minContextTokens: 1000 });
+    const first = w.boot();
+    await first.request('s1');
+    expect(w.records.has('s1')).toBe(true);
+    await first.request('s1', {
+      ...hit,
+      inputTokens: 14_331,
+      cacheReadTokens: 7551,
+      cacheWriteReported: true,
+    });
+    expect(first.engine.snapshot('s1')).toMatchObject({
+      nextPingAt: null,
+      skipReason: 'insufficient-cache',
+    });
+    expect(w.records.has('s1')).toBe(false);
+    const next = await first.reload();
+    await next.advance(PING_OFFSET_MS['5m']);
+    expect(next.pings).toEqual([]);
+  });
+
   test('after a restart the model readout is asked for the restored model', async () => {
     const w = world();
     const first = w.boot();
