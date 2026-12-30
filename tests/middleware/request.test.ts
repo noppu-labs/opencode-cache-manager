@@ -1866,21 +1866,27 @@ describe('createRequestHook with the real keepalive engine', () => {
     expect(snapshot.nextPingAt).not.toBeNull();
   });
 
-  test('a Claude title request after a GPT primary request never schedules a ping', async () => {
-    const h = real();
-    await h.send('primary', 'openai/gpt-5.5');
-    await h.send('title', 'anthropic/claude-haiku-5.5');
-    expect(await h.respond()).toMatchObject({ skipReason: 'implicit', nextPingAt: null });
-  });
+  test.each(['title', 'generate'] as const)(
+    'a Claude %s request after a GPT primary request never schedules a ping',
+    async (kind) => {
+      const h = real();
+      await h.send('primary', 'openai/gpt-5.5');
+      await h.send(kind, 'anthropic/claude-haiku-5.5');
+      expect(await h.respond()).toMatchObject({ skipReason: 'implicit', nextPingAt: null });
+    }
+  );
 
-  test('a GPT title request after a Claude primary request still schedules a ping', async () => {
-    const h = real();
-    await h.send('primary', 'anthropic/claude-sonnet-5.5');
-    await h.send('title', 'openai/gpt-5-mini');
-    const snapshot = await h.respond();
-    expect(snapshot.skipReason).toBeNull();
-    expect(snapshot.nextPingAt).not.toBeNull();
-  });
+  test.each(['title', 'generate'] as const)(
+    'a GPT %s request after a Claude primary request still schedules a ping',
+    async (kind) => {
+      const h = real();
+      await h.send('primary', 'anthropic/claude-sonnet-5.5');
+      await h.send(kind, 'openai/gpt-5-mini');
+      const snapshot = await h.respond();
+      expect(snapshot.skipReason).toBeNull();
+      expect(snapshot.nextPingAt).not.toBeNull();
+    }
+  );
 });
 
 describe('createRequestHook with the openai profile', () => {

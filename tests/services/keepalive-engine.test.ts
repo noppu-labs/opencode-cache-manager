@@ -1672,18 +1672,21 @@ describe('keepalive engine: pings answered locally', () => {
     expect(h.pings).toHaveLength(2);
   });
 
-  test('a title request does not overtake a ping', async () => {
-    const h = harness({ requestedTtl: '5m' });
-    await h.request('s1', write5m);
-    h.queue.push({
-      kind: 'check',
-      before: () => {
-        h.engine.requestSent('s1', { requestedTtl: null, isPing: false, kind: 'title' });
-      },
-    });
-    await h.advance(PING_OFFSET_MS['5m']);
-    expect(h.verdicts).toEqual([null]);
-  });
+  test.each(['title', 'generate'] as const)(
+    'a %s request does not overtake a ping',
+    async (kind) => {
+      const h = harness({ requestedTtl: '5m' });
+      await h.request('s1', write5m);
+      h.queue.push({
+        kind: 'check',
+        before: () => {
+          h.engine.requestSent('s1', { requestedTtl: null, isPing: false, kind });
+        },
+      });
+      await h.advance(PING_OFFSET_MS['5m']);
+      expect(h.verdicts).toEqual([null]);
+    }
+  );
 
   test('an unknown or disposed session gets no verdict', async () => {
     const h = harness({ requestedTtl: '5m' });
@@ -1712,10 +1715,10 @@ describe('keepalive engine: the model a session is kept warm for', () => {
     expect(h.engine.isKeepingWarm('s1', MODEL)).toBe(false);
   });
 
-  test('is not moved by a title request', async () => {
+  test.each(['title', 'generate'] as const)('is not moved by a %s request', async (kind) => {
     const h = harness();
     await h.request('s1', write1h);
-    await h.request('s1', noCache, null, { kind: 'title', model: OTHER });
+    await h.request('s1', noCache, null, { kind, model: OTHER });
     expect(h.engine.isKeepingWarm('s1', MODEL)).toBe(true);
     expect(h.engine.isKeepingWarm('s1', OTHER)).toBe(false);
   });
@@ -1964,9 +1967,9 @@ describe('keepalive engine: pings on another model', () => {
     expect(h.timerCount).toBe(0);
   });
 
-  test('a title call does not bring it back', async () => {
+  test.each(['title', 'generate'] as const)('a %s call does not bring it back', async (kind) => {
     const h = await stopped();
-    await h.request('s1', noCache, null, { kind: 'title', model: MODEL });
+    await h.request('s1', noCache, null, { kind, model: MODEL });
     expect(h.engine.snapshot('s1')).toMatchObject(ENDED);
     await h.advance(60 * MIN);
     expect(h.pings).toHaveLength(1);
@@ -2648,20 +2651,23 @@ describe('keepalive engine: implicit-cache sessions', () => {
     expect(h.changes.at(-1)?.skipReason).toBe('implicit');
   });
 
-  test('a title request with a TTL does not turn an implicit primary session into a scheduled one', async () => {
-    const h = harness();
-    h.engine.requestSent('s1', { requestedTtl: null, isPing: false, kind: 'primary' });
-    h.engine.requestSent('s1', { requestedTtl: '1h', isPing: false, kind: 'title' });
-    await h.engine.responseObserved('s1', {
-      usage: pureRead,
-      ok: true,
-      isPing: false,
-      kind: 'primary',
-    });
-    await h.flush();
-    expect(h.engine.snapshot('s1')).toMatchObject({ skipReason: 'implicit', nextPingAt: null });
-    expect(h.timerCount).toBe(0);
-  });
+  test.each(['title', 'generate'] as const)(
+    'a %s request with a TTL does not turn an implicit primary session into a scheduled one',
+    async (kind) => {
+      const h = harness();
+      h.engine.requestSent('s1', { requestedTtl: null, isPing: false, kind: 'primary' });
+      h.engine.requestSent('s1', { requestedTtl: '1h', isPing: false, kind });
+      await h.engine.responseObserved('s1', {
+        usage: pureRead,
+        ok: true,
+        isPing: false,
+        kind: 'primary',
+      });
+      await h.flush();
+      expect(h.engine.snapshot('s1')).toMatchObject({ skipReason: 'implicit', nextPingAt: null });
+      expect(h.timerCount).toBe(0);
+    }
+  );
 
   test('a title or generate request without a TTL does not turn a scheduled session implicit', async () => {
     const h = harness();
@@ -2704,25 +2710,28 @@ describe('keepalive engine: implicit-cache sessions', () => {
     expect(h.pings).toHaveLength(0);
   });
 
-  test('unmanaged on a title response leaves the session scheduled', async () => {
-    const h = harness();
-    h.engine.requestSent('s1', { requestedTtl: '1h', isPing: false, kind: 'primary' });
-    await h.engine.responseObserved('s1', {
-      usage: write1h,
-      ok: true,
-      isPing: false,
-      kind: 'primary',
-    });
-    await h.engine.responseObserved('s1', {
-      usage: write1h,
-      ok: true,
-      isPing: false,
-      kind: 'title',
-      unmanaged: true,
-    });
-    await h.flush();
-    expect(h.engine.snapshot('s1')).toMatchObject({ skipReason: null, nextPingAt: 50 * MIN });
-  });
+  test.each(['title', 'generate'] as const)(
+    'unmanaged on a %s response leaves the session scheduled',
+    async (kind) => {
+      const h = harness();
+      h.engine.requestSent('s1', { requestedTtl: '1h', isPing: false, kind: 'primary' });
+      await h.engine.responseObserved('s1', {
+        usage: write1h,
+        ok: true,
+        isPing: false,
+        kind: 'primary',
+      });
+      await h.engine.responseObserved('s1', {
+        usage: write1h,
+        ok: true,
+        isPing: false,
+        kind,
+        unmanaged: true,
+      });
+      await h.flush();
+      expect(h.engine.snapshot('s1')).toMatchObject({ skipReason: null, nextPingAt: 50 * MIN });
+    }
+  );
 
   test('implicit is checked right after child', async () => {
     const h = harness({ child: true });
@@ -3025,14 +3034,17 @@ describe('keepalive engine: savings', () => {
       expect(rescues(h)).toHaveLength(1);
     });
 
-    test('a title call inside the stretch neither ends it nor overtakes the return', async () => {
-      const h = await pingedStretch();
-      await h.advance(MIN / 2);
-      await h.request('s1', pureRead, '5m', { kind: 'title' });
-      await h.advance(2 * MIN);
-      await h.request('s1', pureRead);
-      expect(rescues(h)).toEqual([['stretchRescued', 's1', priced(), 80_000, '5m', 80_100]]);
-    });
+    test.each(['title', 'generate'] as const)(
+      'a %s call inside the stretch neither ends it nor overtakes the return',
+      async (kind) => {
+        const h = await pingedStretch();
+        await h.advance(MIN / 2);
+        await h.request('s1', pureRead, '5m', { kind });
+        await h.advance(2 * MIN);
+        await h.request('s1', pureRead);
+        expect(rescues(h)).toEqual([['stretchRescued', 's1', priced(), 80_000, '5m', 80_100]]);
+      }
+    );
 
     test('a return that fails is no rescue, and neither is the request after it', async () => {
       const h = await pingedStretch();
@@ -3392,13 +3404,16 @@ describe('keepalive engine: savings', () => {
       expect(h.ledger.modelReadoutCalls.at(-1)).toEqual(['s1', otherModel]);
     });
 
-    test('a title request on another model does not move modelSavings', async () => {
-      const h = harness();
-      await h.request('s1', write1h);
-      await h.request('s1', write1h, '1h', { kind: 'title', model: otherModel });
-      h.engine.snapshot('s1');
-      expect(h.ledger.modelReadoutCalls.at(-1)).toEqual(['s1', MODEL]);
-    });
+    test.each(['title', 'generate'] as const)(
+      'a %s request on another model does not move modelSavings',
+      async (kind) => {
+        const h = harness();
+        await h.request('s1', write1h);
+        await h.request('s1', write1h, '1h', { kind, model: otherModel });
+        h.engine.snapshot('s1');
+        expect(h.ledger.modelReadoutCalls.at(-1)).toEqual(['s1', MODEL]);
+      }
+    );
 
     test('a compaction on another model does not move modelSavings', async () => {
       const h = harness();
@@ -3585,19 +3600,22 @@ describe('keepalive engine: estimated lifetimes', () => {
     expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '5m', ttlSource: 'estimated' });
   });
 
-  test('a title call between a turn and its response leaves the turn estimated', async () => {
-    const h = harness();
-    const turn = { isPing: false, kind: 'primary', model: SAVANT } as const;
-    h.engine.requestSent('s1', { ...turn, keptWarm: KEPT_WARM, requestedTtl: '30m' });
-    h.engine.requestSent('s1', {
-      isPing: false,
-      kind: 'title',
-      model: MODEL,
-      requestedTtl: '5m',
-    });
-    await h.engine.responseObserved('s1', { ...turn, ok: true, usage: uncached });
-    expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'estimated' });
-  });
+  test.each(['title', 'generate'] as const)(
+    'a %s call between a turn and its response leaves the turn estimated',
+    async (kind) => {
+      const h = harness();
+      const turn = { isPing: false, kind: 'primary', model: SAVANT } as const;
+      h.engine.requestSent('s1', { ...turn, keptWarm: KEPT_WARM, requestedTtl: '30m' });
+      h.engine.requestSent('s1', {
+        isPing: false,
+        kind,
+        model: MODEL,
+        requestedTtl: '5m',
+      });
+      await h.engine.responseObserved('s1', { ...turn, ok: true, usage: uncached });
+      expect(h.engine.snapshot('s1')).toMatchObject({ ttl: '30m', ttlSource: 'estimated' });
+    }
+  );
 
   test.each([
     ['a first turn', false],

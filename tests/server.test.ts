@@ -1341,21 +1341,24 @@ describe('keepalive wiring', () => {
     expect(lastSnapshot(host)).toMatchObject({ skipReason: null });
   });
 
-  test('a title response does not overwrite the context size or TTL', async () => {
-    const host = await start();
-    await roundTrip(host);
-    await flush();
-    await roundTrip(host, {
-      kind: 'title',
-      usage: {
-        input_tokens: 10,
-        cache_creation_input_tokens: 500,
-        cache_creation: { ephemeral_5m_input_tokens: 500 },
-      },
-    });
-    await flush();
-    expect(lastSnapshot(host)).toMatchObject({ ttl: '1h', contextTokens: 60_010 });
-  });
+  test.each(['title', 'generate'] as const)(
+    'a %s response does not overwrite the context size or TTL',
+    async (kind) => {
+      const host = await start();
+      await roundTrip(host);
+      await flush();
+      await roundTrip(host, {
+        kind,
+        usage: {
+          input_tokens: 10,
+          cache_creation_input_tokens: 500,
+          cache_creation: { ephemeral_5m_input_tokens: 500 },
+        },
+      });
+      await flush();
+      expect(lastSnapshot(host)).toMatchObject({ ttl: '1h', contextTokens: 60_010 });
+    }
+  );
 
   describe('pings answered locally', () => {
     const ONE_HOUR = 3_600_000;
