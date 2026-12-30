@@ -299,6 +299,8 @@ describe('keepalive wiring', () => {
     status?: number;
     body?: Record<string, unknown>;
     responseText?: string;
+    /** Another plugin's later hook puts a new request object in place of this plugin's. */
+    replaced?: boolean;
   }
 
   /** Runs the request hook, then the response hook, the way the host does for one model call. */
@@ -316,6 +318,7 @@ describe('keepalive wiring', () => {
     });
     const requestEvt = { sessionID, kind, model, request };
     await host.hook()(requestEvt);
+    if (turn.replaced === true) requestEvt.request = new Request(requestEvt.request);
     const original = turn.responseText ?? JSON.stringify({ usage: turn.usage ?? WRITE_1H });
     const responseEvt = {
       sessionID,
@@ -430,9 +433,15 @@ describe('keepalive wiring', () => {
     expect(lastSnapshot(host, 'ses_b')).toMatchObject({ pingsUsed: 1, lastPing: 'hit' });
     expect(lastSnapshot(host, 'ses_a')).toMatchObject({ pingsUsed: 1, nextPingAt: null });
 
+    // `ses_b` has no ping pending, so this is another caller's request: it moves the next ping.
+    jest.advanceTimersByTime(60_000);
     await roundTrip(host, { sessionID: 'ses_b', kind: 'generate', usage: WRITE_1H });
     await flush();
-    expect(lastSnapshot(host, 'ses_b')).toMatchObject({ pingsUsed: 0, lastPing: null });
+    expect(lastSnapshot(host, 'ses_b')).toMatchObject({
+      lastPing: 'hit',
+      nextPingAt: T0 + FIFTY_MIN + 60_000 + FIFTY_MIN,
+      pingsUsed: 1,
+    });
 
     release();
     await flush();
@@ -564,6 +573,83 @@ describe('keepalive wiring', () => {
       expect(pings[0]).toEqual(chatBody(model, PING_PROMPT));
       expect(lastSnapshot(host)).toMatchObject({ lastPing: 'hit', pingsUsed: 1 });
     });
+
+    /** Answers every ping of a GPT session with a cache read. */
+    const pingChat = (host: MockCtx, model: string) => {
+      host.generate.mockImplementation(async (input: { prompt: string; sessionID: string }) => {
+        await roundTrip(host, {
+          ...chatTurn(model, { sse: [READ_CHAT] }),
+          sessionID: input.sessionID,
+          kind: 'generate',
+          body: chatBody(model, input.prompt),
+        });
+        return {};
+      });
+    };
+
+    test("a GPT generate whose request another plugin replaced does not undo a ping's expiry", async () => {
+      const host = await start();
+      const model = 'gpt-6-luna';
+      const twentyFiveMin = 1_500_000;
+      pingChat(host, model);
+      await roundTrip(host, chatTurn(model));
+      await flush();
+      jest.advanceTimersByTime(twentyFiveMin);
+      await flush();
+      const before = lastSnapshot(host);
+      expect(before).toMatchObject({
+        expiresAt: T0 + twentyFiveMin + 1_800_000,
+        lastPing: 'hit',
+      });
+
+      jest.advanceTimersByTime(120_000);
+      await roundTrip(
+        host,
+        chatTurn(model, { kind: 'generate', replaced: true, sse: [READ_CHAT] })
+      );
+      await flush();
+      expect(lastSnapshot(host)).toEqual(before);
+    });
+
+    test.each([
+      ['title', 200],
+      ['title', 500],
+      ['generate', 200],
+      ['generate', 500],
+    ])(
+      'a GPT %s sent with caching off and answered %i leaves the schedule as the last ping set it',
+      async (kind, status) => {
+        const host = await start();
+        const model = 'gpt-6-luna';
+        const twentyFiveMin = 1_500_000;
+        pingChat(host, model);
+        await roundTrip(host, chatTurn(model));
+        await flush();
+        jest.advanceTimersByTime(twentyFiveMin);
+        await flush();
+        const before = lastSnapshot(host);
+        expect(before).toMatchObject({
+          expiresAt: T0 + twentyFiveMin + 1_800_000,
+          lastPing: 'hit',
+          nextPingAt: T0 + 2 * twentyFiveMin,
+          pingsUsed: 1,
+        });
+        const emitted = snapshots(host).length;
+
+        jest.advanceTimersByTime(FIVE_MIN);
+        await roundTrip(host, chatTurn(model, { kind, status, sse: [READ_CHAT] }));
+        await flush();
+
+        expect(lastSnapshot(host)).toEqual(before);
+        expect(snapshots(host)).toHaveLength(emitted);
+        jest.advanceTimersByTime(twentyFiveMin - FIVE_MIN - 1);
+        await flush();
+        expect(host.generate).toHaveBeenCalledTimes(1);
+        jest.advanceTimersByTime(1);
+        await flush();
+        expect(host.generate).toHaveBeenCalledTimes(2);
+      }
+    );
 
     test('a DeepSeek session is observed but never pings', async () => {
       const host = await start({ defaultMode: '1h' });
@@ -1255,21 +1341,24 @@ describe('keepalive wiring', () => {
     expect(lastSnapshot(host)).toMatchObject({ skipReason: null });
   });
 
-  test('a title response does not overwrite the context size or TTL', async () => {
-    const host = await start();
-    await roundTrip(host);
-    await flush();
-    await roundTrip(host, {
-      kind: 'title',
-      usage: {
-        input_tokens: 10,
-        cache_creation_input_tokens: 500,
-        cache_creation: { ephemeral_5m_input_tokens: 500 },
-      },
-    });
-    await flush();
-    expect(lastSnapshot(host)).toMatchObject({ ttl: '1h', contextTokens: 60_010 });
-  });
+  test.each(['title', 'generate'] as const)(
+    'a %s response does not overwrite the context size or TTL',
+    async (kind) => {
+      const host = await start();
+      await roundTrip(host);
+      await flush();
+      await roundTrip(host, {
+        kind,
+        usage: {
+          input_tokens: 10,
+          cache_creation_input_tokens: 500,
+          cache_creation: { ephemeral_5m_input_tokens: 500 },
+        },
+      });
+      await flush();
+      expect(lastSnapshot(host)).toMatchObject({ ttl: '1h', contextTokens: 60_010 });
+    }
+  );
 
   describe('pings answered locally', () => {
     const ONE_HOUR = 3_600_000;

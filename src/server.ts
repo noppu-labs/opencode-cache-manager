@@ -87,6 +87,7 @@ export default Plugin.define({
     const primaryMessages = new Map<string, PrimaryMessages>();
     const turns = new SocketTurns({ backOff: PROCESS_BACK_OFF, now: () => Date.now() });
     const answeredElsewhere = new WeakSet<Request>();
+    const cachingOff = new WeakSet<Request>();
 
     const modelsDev = options.modelsDevPrices
       ? new ModelsDevPrices({
@@ -229,6 +230,7 @@ export default Plugin.define({
       'http.request',
       createRequestHook({
         answeredElsewhere,
+        cachingOff,
         engine,
         options,
         pings,
@@ -239,7 +241,7 @@ export default Plugin.define({
     );
     await ctx.session.hook(
       'http.response',
-      createResponseHook({ answeredElsewhere, engine, options, pings, profiles })
+      createResponseHook({ answeredElsewhere, cachingOff, engine, options, pings, profiles })
     );
     await optionalHook(async () =>
       ctx.session.hook('experimental.ws.handshake', createWsHandshakeHook({ options, turns }))
